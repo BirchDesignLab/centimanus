@@ -22,6 +22,11 @@
 // IT IS IN MEMORY, one at a time, and written to `<data>/go/ahead.json` for what the yes was and what came of
 // it. A server started anew never goes on from that file: it says that the go-ahead ended with it. No key and no
 // ticket is in the file, a log line or an error.
+//
+// ONE FOR ALL SERVERS OVER A DATA FOLDER. The file names the server that has it and when that was last at work, at
+// least once a minute. While its process is there and that is under three minutes ago, any other server shows it as
+// that one's, and neither looks, begins nor writes. Reading the file writes nothing: a server may read it and then
+// find its port taken.
 
 import crypto from 'node:crypto'
 import fs from 'node:fs'
@@ -29,7 +34,7 @@ import path from 'node:path'
 import type { Engine, Started } from './child.ts'
 import { ROOT } from './config.ts'
 import { ENGINE_RUN_ID, readEngineJournal, readRegistration } from './engine.ts'
-import { TICKET_MS, fields, hashOf, isCap, NAMES, parsed, refused, SHOW_MS, word, wordsOf } from './go.ts'
+import { TICKET_MS, fields, hashOf, isCap, lives, NAMES, parsed, refused, SHOW_MS, word, wordsOf } from './go.ts'
 import type { GoWay } from './go.ts'
 import type { Ahead, AheadCovers, AheadLook, AheadLookAnswer, AheadStarted, AheadStep, AheadWhat, GoActAnswer, WorkLaunch, WorkProgramAnswer, WorkStep, WorkView } from './types.ts'
 import { workName } from './work.ts'
@@ -39,6 +44,8 @@ export const LOOK_MS = 60_000
 // looks again meanwhile: the last of these over and over.
 export const GRACE_MS = 2 * 60_000
 const SOON_MS = [10_000, 20_000, 30_000]
+// How long a server that says nothing is still taken to be at work.
+export const GONE_MS = 3 * LOOK_MS
 const HOUR = 3_600_000
 const MOST_STEPS = 50
 const LONGEST_WHY = 600
@@ -166,6 +173,8 @@ export async function paidBy(data: string, s: { pid: number; at: number; run: st
 export interface AheadOptions {
   // The data folder: what the yes was is kept under it, and the engine's runs are read there.
   data: string
+  // Where this server listens, for another one to say.
+  port: number
   engine: Pick<Engine, 'ask'>
   work: { anew(project: string, name: string): Promise<WorkProgramAnswer> }
   way: GoWay
@@ -206,7 +215,9 @@ const digestOf = (file: string): string | null => {
   }
 }
 const lines = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string')
-const LIVE = 'a go-ahead is live already, and there is one at a time: end it first'
+
+// What the file is: the go-ahead, and the server that has it.
+type Kept = Ahead & { server: { pid: number; port: number | null; at: number } }
 
 // What it has used of its cap: what was paid, and the most of each that is out or that nobody can read.
 const used = (all: AheadStarted[]): number => all.reduce((n, r) => n + (r.spent ?? r.most), 0)
@@ -220,10 +231,27 @@ export function createAhead(o: AheadOptions): AheadGo {
   const file = path.join(o.data, 'go', 'ahead.json')
   const tickets = new Map<string, Ticket>()
 
-  const write = (s: Ahead): boolean => {
+  // What is in the file, or null for nothing that can be read as one.
+  function kept(): Kept | null {
     try {
+      const s = parsed(fs.readFileSync(file, 'utf8')) as Kept | null
+      return s && Array.isArray(s.started) && Array.isArray(s.look?.steps) && Array.isArray(s.left) && typeof s.live === 'boolean' && typeof s.server?.at === 'number' ? s : null
+    } catch {
+      return null
+    }
+  }
+  const isOther = (k: Kept): boolean => k.live && k.server.pid !== process.pid && lives(k.server.pid) && now() - k.server.at < GONE_MS
+  // Whether the file is another server's by now: one is live there, or was given after this one.
+  const lost = (s: Ahead): boolean => {
+    const k = kept()
+    return k !== null && k.server.pid !== process.pid && (isOther(k) || k.at > s.at)
+  }
+  const write = (s: Ahead): boolean => {
+    if (lost(s)) return false
+    try {
+      const k: Kept = { ...s, server: { pid: process.pid, port: o.port, at: now() } }
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(`${file}.tmp`, JSON.stringify(s, null, 2), { mode: 0o600 })
+      fs.writeFileSync(`${file}.tmp`, JSON.stringify(k, null, 2), { mode: 0o600 })
       fs.renameSync(`${file}.tmp`, file)
       return true
     } catch {
@@ -231,22 +259,27 @@ export function createAhead(o: AheadOptions): AheadGo {
     }
   }
 
-  // What the last server left. It is never gone on with.
-  function readBack(): Ahead | null {
-    let s: Ahead | null
-    try {
-      s = parsed(fs.readFileSync(file, 'utf8')) as Ahead | null
-    } catch {
-      return null
-    }
-    if (!s || !Array.isArray(s.started) || !Array.isArray(s.look?.steps) || !Array.isArray(s.left) || typeof s.live !== 'boolean') return null
+  // The last one that this server began.
+  let state: Ahead | null = null
+  // The one that is live, else the last one, whichever server's. One whose server is gone is over, and is never gone
+  // on with.
+  function read(): Ahead | null {
+    if (state?.live) return state
+    const k = kept()
+    if (!k || (state && state.at >= k.at)) return state
+    const { server, ...s } = k
     if (!s.live) return s
-    s = { ...s, live: false, waits: [], unknown: null, started: s.started.map((r) => ({ ...r, out: false })), ended: { at: now(), how: 'restart', step: null, why: 'the inbox was started again, and a go-ahead ends with it' } }
-    write(s)
-    return s
+    if (isOther(k)) return { ...s, other: { port: server.port } }
+    return { ...s, live: false, waits: [], unknown: null, started: s.started.map((r) => ({ ...r, out: false })), ended: { at: server.at, how: 'restart', step: null, why: 'the inbox it was given in was ended or started again, and a go-ahead ends with it' } }
   }
-  // The one that is live, else the last one.
-  let state = readBack()
+  // Why none can be looked at or begun now, or null.
+  const taken = (): string | null => {
+    const a = read()
+    if (!a?.live) return null
+    return a.other ? `a go-ahead is live in another inbox on this machine${a.other.port === null ? '' : `, on port ${a.other.port}`}, and there is one at a time: end it there first` : 'a go-ahead is live already, and there is one at a time: end it first'
+  }
+  // What says each minute that this server is at work, whatever a look or a start waits for meanwhile.
+  let beat: NodeJS.Timeout | undefined
   // Takes back the look that is to come.
   let cancel = (): void => {}
 
@@ -259,6 +292,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (!s.live) return
     Object.assign(s, { live: false, waits: [], unknown: null, ended: { at: now(), how, step, why: why.length > LONGEST_WHY ? `${why.slice(0, LONGEST_WHY)}...` : why } })
     cancel()
+    clearInterval(beat)
     changed(s)
   }
 
@@ -277,6 +311,7 @@ export function createAhead(o: AheadOptions): AheadGo {
     g.late = null
     const late = now() >= s.look.until
     if (!a.known || a.failed) return late ? { is: 'time' } : { is: 'not known', why: a.known ? (a.failed?.reason ?? '') : a.reason }
+    if (lost(s)) return { is: 'stop', step: null, why: 'another inbox on this machine has begun a go-ahead since' }
     if (a.view.version !== yes.version) return { is: 'stop', step: null, why: 'the program was written anew since your yes' }
     const steps = s.look.steps.map((x) => x.step)
     s.left = steps.filter((id) => a.view.steps.find((x) => x.step === id)?.eligibility.kind !== 'done')
@@ -432,7 +467,8 @@ export function createAhead(o: AheadOptions): AheadGo {
   }
 
   async function lookNow(what: AheadWhat): Promise<AheadLookAnswer> {
-    if (state?.live) return refused(LIVE)
+    const not = taken()
+    if (not !== null) return refused(not)
     const a = await o.work.anew(what.project, what.program)
     if (!a.known || a.failed) return refused(`where this build stands could not be read: ${a.known ? a.failed?.reason : a.reason}`)
     const { view } = a
@@ -463,12 +499,14 @@ export function createAhead(o: AheadOptions): AheadGo {
     const t = tickets.get(hashOf(ticket))
     tickets.delete(hashOf(ticket))
     if (!t || now() - t.at >= TICKET_MS) return refused('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
-    if (state?.live) return refused(LIVE)
+    const not = taken()
+    if (not !== null) return refused(not)
     const { project, program } = t.what
     const steps = t.look.steps.map((x) => x.step)
-    const s: Ahead = { project, program, asked: t.what.steps.filter((x) => steps.includes(x.id)), look: { ...t.look, until: now() + t.what.hours * HOUR }, at: now(), live: true, started: [], waits: [], unknown: null, ended: null, left: steps }
+    const s: Ahead = { project, program, asked: t.what.steps.filter((x) => steps.includes(x.id)), look: { ...t.look, until: now() + t.what.hours * HOUR }, at: now(), live: true, started: [], waits: [], unknown: null, ended: null, left: steps, other: null }
     if (!write(s)) return refused('what your yes is to could not be written down, so nothing was begun')
     state = s
+    beat = setInterval(() => void write(s), LOOK_MS).unref()
     o.onChange?.()
     void tick({ s, yes: t, looking: false, again: false, late: null })
     return { ok: true, line: 'it looks now, then each minute and when a run of it ends' }
@@ -478,11 +516,11 @@ export function createAhead(o: AheadOptions): AheadGo {
     look: ({ key, what }) => o.way.held('look', key, () => lookNow(what)),
     start: ({ key, ticket }) => o.way.held('start', key, async () => goNow(ticket)),
     stop: ({ key }) => o.way.held('ahead', key, async () => {
-      if (!state?.live) return refused('no go-ahead is live')
+      if (!state?.live) return refused(taken() ?? 'no go-ahead is live')
       end(state, 'you', 'you ended it')
       return { ok: true, line: 'nothing more is started' }
     }),
-    read: () => state,
+    read,
   }
 }
 const coversIn = (s: Ahead, step: string): AheadCovers => s.look.steps.find((x) => x.step === step) as AheadCovers

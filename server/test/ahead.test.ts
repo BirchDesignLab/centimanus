@@ -733,11 +733,13 @@ test('a server started anew does not go on: it says that the go-ahead ended with
   await r.settled()
   await r.finish('a', { calls: 2 })
   const was = r.state()
+  const file = fs.readFileSync(r.file, 'utf8')
   const next = r.make().ahead
   const s = next.read()
   assert.deepEqual([s?.live, s?.ended?.how, s?.started.map((x) => [x.step, x.run, x.spent, x.out]), s?.left], [false, 'restart', was.started.map((x) => [x.step, x.run, x.spent, false]), ['a', 'b', 'c', 'd']])
   assert.deepEqual(s?.asked, was.asked)
-  assert.deepEqual(JSON.parse(fs.readFileSync(r.file, 'utf8')), s)
+  assert.equal(s?.ended?.at, r.clock(), 'when it was last at work')
+  assert.equal(fs.readFileSync(r.file, 'utf8'), file, 'a read writes nothing: its port may be taken')
   assert.deepEqual(r.make().ahead.read(), s, 'and once more, the same')
   // Nothing of a file that is damaged.
   for (const text of ['', '{', '[]', '{"live":true}']) {

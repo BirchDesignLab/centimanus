@@ -47,7 +47,7 @@ const LOOK: AheadLook = { steps: [covers('b'), covers('c', { on: 'claude', cap: 
 const AHEAD: Ahead = {
   project: 'example', program: 'site', asked: [{ id: 'b', push: true }, { id: 'c', on: 'claude', cap: 4, push: true }], look: { ...LOOK, cap: 24 }, at: NOW, live: true,
   started: [{ step: 'b', run: 'en_first0000001', at: NOW, most: 3, spent: 2, out: false, ended: NOW }, { step: 'c', run: 'en_second000001', at: NOW, most: 5, spent: null, out: true, ended: null }],
-  waits: ['c: its <run> is at work'], unknown: null, ended: null, left: ['c'],
+  waits: ['c: its <run> is at work'], unknown: null, ended: null, left: ['c'], other: null,
 }
 const over = (how: NonNullable<Ahead['ended']>['how'], more: Partial<Ahead> = {}): Ahead => ({ ...AHEAD, live: false, waits: [], ended: { at: NOW, how, step: 'c', why: 'c: run en_second000001 asks: which <one>?' }, started: AHEAD.started.map((r) => ({ ...r, out: false })), ...more })
 
@@ -285,6 +285,16 @@ test('live: what it started, what it waits for, what is paid, held and left, its
   assert.match(await b.draw(), /You ended it/)
 })
 
+test('one that is live in another inbox is said to be that one\'s, on its port, with no way to end it from here and no form', async (t) => {
+  for (const [port, says] of [[7719, /in another inbox on this machine, on port 7719\. End it there\./], [null, /in another inbox on this machine\. End it there\./]] as const) {
+    const b = await browser(t, { ahead: () => ({ ...AHEAD, other: { port } }) })
+    const drawn = await b.draw()
+    assert.match(drawn.replace(/<[^>]*>/g, ''), says)
+    assert.match(drawn, /en_first0000001/)
+    assert.doesNotMatch(drawn, /<form|Start nothing more|Pairing key/)
+  }
+})
+
 test('one that is live in another build is said there, with the way to it, and no form', async (t) => {
   const b = await browser(t, { ahead: () => ({ ...AHEAD, program: 'other' }) })
   assert.match(await b.draw(), /aria-expanded="false"/)
@@ -307,7 +317,7 @@ test('over: why, that it does not go on by itself, and the rest is filled into t
   assert.deepEqual({ off, given: (given as { c: unknown }).c, push, cap, hours, seen }, { off: ['b', 'd', 'e', 'f'], given: { on: 'claude', cap: '4' }, push: true, cap: '17', hours: '6', seen: null })
   assert.deepEqual(b.posts, [])
 
-  for (const [how, says] of [['time', /Its time was over/], ['restart', /when the inbox was started again/], ['done', /It is through/]] as const) {
+  for (const [how, says] of [['time', /Its time was over/], ['restart', /It ended with the inbox it was given in/], ['done', /It is through/]] as const) {
     now = over(how, how === 'done' ? { left: [] } : {})
     await b.store.readAhead()
     b.store.openAhead(ID, true)

@@ -176,7 +176,7 @@ const HOW: Record<NonNullable<State['ended']>['how'], string> = {
   time: 'Its time was over',
   stop: 'It stopped',
   you: 'You ended it',
-  restart: 'It ended when the inbox was started again',
+  restart: 'It ended with the inbox it was given in',
 }
 
 function Started({ a }: { a: State }) {
@@ -202,6 +202,7 @@ function Standing({ id, a, box, now, lost }: { id: string; a: State; box: AheadB
       {lost !== null && <p className="build__away">The inbox has not answered since {clock(lost)}. This is how it was then.</p>}
       <p className="ahead__is" role="status">
         {ended ? `${HOW[ended.how]}, ${stamp(ended.at, now)}.` : `Live until ${stamp(a.look.until, now)}.`} {(ended?.how === 'stop' || ended?.how === 'restart') && a.left.length > 0 && 'It does not go on by itself.'}
+        {a.other && `It is in another inbox on this machine${a.other.port === null ? '' : `, on port ${a.other.port}`}. End it there.`}
       </p>
       {ended?.how === 'stop' && <p className="build__ask">{ended.why}</p>}
       {ended && out && <p className="build__text">What still runs is left to finish.</p>}
@@ -243,7 +244,7 @@ function Standing({ id, a, box, now, lost }: { id: string; a: State; box: AheadB
           </div>
         )}
       </dl>
-      {a.live && (
+      {a.live && !a.other && (
         <Own to="To end it here">
           <button type="button" className="btn ahead__act" disabled={box.busy !== null} onClick={() => void endAhead(id).then(toFold)}>
             {box.busy === 'stop' ? 'Ending it' : 'Start nothing more'}

@@ -31,11 +31,12 @@ export type End = { calls?: number; pr?: boolean; code?: number | null; runs?: n
 type Out = { step: string; run: string; pid: number; args: string[]; exit: (code: number | null) => void }
 const said = (v: unknown): Ran => ({ started: true, code: 0, stdout: typeof v === 'string' ? v : JSON.stringify(v), stderr: '', timedOut: false })
 
-export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOnce?: number; plan?: string; cap?: number } = {}) {
-  const data = fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-ahead-'))
-  t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))
+// `data`: the folder of another one, to be a second server over it.
+export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, unknown>[]; atOnce?: number; plan?: string; cap?: number; data?: string; port?: number } = {}) {
+  const data = o.data ?? fs.mkdtempSync(path.join(os.tmpdir(), 'inbox-ahead-'))
+  if (o.data === undefined) t.after(() => fs.rmSync(data, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }))
   const briefs = path.join(data, 'briefs')
-  fs.mkdirSync(briefs)
+  fs.mkdirSync(briefs, { recursive: true })
   const brief = (id: string): string => path.join(briefs, `${id}.md`)
   const steps = (o.steps ?? FOUR).map((s) => {
     if (s.kind !== 'session') return s
@@ -145,7 +146,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
       waitMs: 300,
     })
     const ahead = createAhead({
-      data, engine, work, way: go.way, now: () => at, onChange: () => void seen.notified++,
+      data, port: o.port ?? 7001, engine, work, way: go.way, now: () => at, onChange: () => void seen.notified++,
       later: (ms, fn) => {
         assert.equal(timer, null, 'one look to come')
         const mine = (timer = { ms, fn })
@@ -161,7 +162,7 @@ export function rig(t: TestContext, o: { steps?: Record<string, unknown>[]; atOn
   }
   const state = (): Ahead => ahead.read() ?? assert.fail('there is no go-ahead')
   // Until it has looked and waits for its next look, or is over.
-  const settled = (): Promise<void> => until('it did not settle', () => timer !== null || !state().live)
+  const settled = (): Promise<void> => until('it did not settle', () => timer !== null || !state().live || state().other !== null)
 
   // The time to its next look goes by, `ms` of it.
   const next = async (): Promise<{ ms: number; a: Ahead }> => {

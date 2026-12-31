@@ -983,6 +983,8 @@ export interface Ahead {
   ended: { at: number; how: 'done' | 'time' | 'stop' | 'you' | 'restart'; step: string | null; why: string } | null
   // The steps not done when it last looked.
   left: string[]
+  // Only while it is live in another inbox over the same data folder: that one's port, where it is known.
+  other: { port: number | null } | null
 }
 
 export interface Go {

@@ -42,7 +42,7 @@ const go = createGo({
   runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
 // One yes to several steps: each started by `go`, when it becomes clear.
-const ahead = createAhead({ data: dataDir(), engine: engineChild(dataDir()), work, way: go.way, onChange: () => app.notify() })
+const ahead = createAhead({ data: dataDir(), port: port(), engine: engineChild(dataDir()), work, way: go.way, onChange: () => app.notify() })
 const app = createApp({ store, desktop, token: secret, webRoot: path.join(ROOT, 'web', 'dist'), data: dataFolder(), log: (line) => console.error(line), engine, unread: () => codex.unread(), wire, key: wire.key, work, go, ahead, talk })
 
 app.server.on('error', (err: NodeJS.ErrnoException) => {

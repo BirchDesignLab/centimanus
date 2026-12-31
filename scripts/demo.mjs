@@ -285,7 +285,7 @@ const go = createGo({
   work,
   runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
-const ahead = createAhead({ data: dataDir, engine: demoEngine, work, way: go.way, onChange: () => notify() })
+const ahead = createAhead({ data: dataDir, port: Number(asked), engine: demoEngine, work, way: go.way, onChange: () => notify() })
 const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, key, work, go, ahead, talk })
 notify = () => app.notify()
 engine.start()

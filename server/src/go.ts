@@ -233,7 +233,7 @@ function broughtNotes(v: unknown): string[] {
 }
 
 // Whether a process of this id is there now. One that is not ours to signal is there too.
-function lives(pid: unknown): boolean {
+export function lives(pid: unknown): boolean {
   if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
