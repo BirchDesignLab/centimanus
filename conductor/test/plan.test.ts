@@ -510,3 +510,23 @@ test('plan --draft: what is left of a needs line after the last task it names is
   assert.match(s.out, /from a line of its section: 4 \(line 9\), 7 \(line 21\), 8 \(line 25\)\n/)
   assert.match(s.out, /no need read from a line, so the step before it: 1, 2, 3, 5, 6\n/)
 })
+
+test('plan: the versions of the plan record it writes over are said, one kept by hand and a split one too', () => {
+  const w = world()
+  w.write()
+  const hand = (body: string, over?: number[]): number => {
+    const r = w.inDb((db) => put(db, { project: 'harbor', kind: 'plan', name: 'build', body, ...(over ? { over } : {}), now: 1 }))
+    assert.ok(r.ok)
+    return r.id
+  }
+  const one = hand('kept by hand')
+  assert.match(w.first('--show').out, new RegExp(`go in as plan build, over version ${one}\\n`))
+  assert.match(w.first().out, new RegExp(`go in as plan build, over version ${one}\\n`))
+  const at = w.heads('plan', 'build')[0]?.id as number
+  const [x, y] = [hand('mine', [at]), hand('yours', [at])]
+  assert.match(w.plan().out, new RegExp(`the plan's words are new, over versions ${x} and ${y}\\n`))
+  assert.equal(w.heads('plan', 'build').length, 1)
+  const v = world()
+  v.write()
+  assert.match(v.first().out, /go in as plan build\n/)
+})
