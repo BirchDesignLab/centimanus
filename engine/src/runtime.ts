@@ -514,7 +514,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       } catch (e) {
         interrupt(`the run's id could not be written to ${o.registered?.file} (${message(e)}), so the run is ended before its first call`)
       }
-      // And `stop` can: a request it left is taken away, and the run is ended as by its terminal.
+      // `stop` can find the run from here: its request is taken away, and the run ends as by Ctrl+C.
       const request = stopFile(g.data, o.runId)
       asked = setInterval(() => {
         if (!fs.existsSync(request)) return
