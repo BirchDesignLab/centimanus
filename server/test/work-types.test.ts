@@ -2,6 +2,7 @@
 // holds them to each other: these lines do not type check when the two differ by a field or a value.
 
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { test } from 'node:test'
 import { parseFolder } from '../../engine/src/folder.ts'
 import type { Look } from '../../engine/src/show.ts'
@@ -38,6 +39,7 @@ test("the engine takes the arguments go.ts adds, as they are added", () => {
   assert.deepEqual([wave.then, wave.name], ['pr', 'wmyb2o28d'])
   assert.ok(JSON.stringify(wave).includes(digest))
   assert.throws(() => parseWave(['--plan', 'p.md', '--task', '1', '--repo', 'x', '--cap', '3', '--expect', digest, '--show'], {}, 0), /--show starts nothing/)
-  assert.deepEqual(Object.values(parseFolder(['--repo', 'C:/work/x', '--branch', 'b', '--base', 'main', '--at', 'C:/work/x-b'])).sort(), ['C:/work/x', 'C:/work/x-b', 'b', 'main'].sort())
+  const [repo, at] = [path.resolve('x'), path.resolve('x-b')]
+  assert.deepEqual(parseFolder(['--repo', repo, '--branch', 'b', '--base', 'main', '--at', at]), { repo, branch: 'b', base: 'main', at })
   assert.equal(parseStop(['en_abcdefgh00000001']), 'en_abcdefgh00000001')
 })
