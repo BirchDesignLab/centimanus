@@ -1,6 +1,7 @@
 // The demo's builds: four made-up programs kept in memory, answered in the shape the server's own
-// reader gives the page (server/src/types.ts, `Work`). No records file, no gh, no child process and
-// nothing read from this machine. What each step's state, what waits and the command lines come to is
+// reader gives the page (server/src/types.ts, `Work`). No records file, no gh and no child process, and
+// nothing read from this machine but the runs the demo's own stand-in made (scripts/demo-go.mjs) under
+// the demo's data folder, when one is given. A done or a ruling is kept in memory. What each step's state, what waits and the command lines come to is
 // worked out by the atlas and the conductor's own functions from made-up facts, so they say what the
 // real ones would.
 //
@@ -16,7 +17,10 @@ import { statementOf } from '../atlas/src/work/assignments.ts'
 import { rowOf } from '../atlas/src/work/programs.ts'
 import { viewOf } from '../atlas/src/work/view.ts'
 import { known, notKnown as notKnownFact } from '../conductor/src/known.ts'
+import { stepFolder } from '../conductor/src/main.ts'
 import { parseProgram } from '../conductor/src/program.ts'
+import { runsFor } from '../conductor/src/runs.ts'
+import { ASKING } from './demo-go.mjs'
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
@@ -71,7 +75,7 @@ const BROKEN = {
 }
 
 const LANES = [['maps', 'maps'], ['sync', 'sync'], ['voice', 'voice notes'], ['photos', 'photos'], ['offline', 'working offline']]
-const session = (id, what, needs) => ({ id, kind: 'session', branch: `kit-${id}`, on: 'codex', cap: 6, needs: needs.map((n) => `merged:${n}`), what })
+const session = (id, what, needs) => ({ id, kind: 'session', branch: `kit-${id}`, on: 'codex', cap: 6, needs: needs.map((n) => `merged:${n}`), what, brief: `docs/briefs/${id}.md` })
 const KIT = {
   version: 1,
   name: 'long-plan',
@@ -82,7 +86,8 @@ const KIT = {
     session('store', 'the store', []),
     session('commands', 'the commands', ['store']),
     session('pages', 'the pages', ['commands']),
-    ...LANES.map(([k, n]) => session(`${k}-1`, `${n}, first part`, ['pages'])),
+    // One leaves out who works on it and the cap, so the page asks.
+    ...LANES.map(([k, n]) => (k === 'offline' ? { ...session(`${k}-1`, `${n}, first part`, ['pages']), on: undefined, cap: undefined } : session(`${k}-1`, `${n}, first part`, ['pages']))),
     ...LANES.map(([k, n]) => session(`${k}-2`, `${n}, second part`, [`${k}-1`])),
     session('case', 'the case and its parts', ['maps-2', 'sync-2']),
     session('sound', 'sound and light', ['voice-2', 'photos-2']),
@@ -102,7 +107,7 @@ const pr = (project, number, branch, state, mergedAt = null) => ({ number, state
 // An engine run as the conductor reads one.
 const run = (runId, over) => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), next: known('nothing'), stopPoint: known(null), ...over })
 
-export function createDemoWork({ start = Date.now(), away = process.env.CENTIMANUS_DEMO_GITHUB === 'away' } = {}) {
+export function createDemoWork({ start = Date.now(), data = null, away = process.env.CENTIMANUS_DEMO_GITHUB === 'away' } = {}) {
   const merged = (days) => new Date(start - days * DAY).toISOString()
   let id = 100
   const said = (program, step, who, minutesAgo, body) => statementOf({ id: ++id, at: start - minutesAgo * MIN, project: 'harbor-site', name: `${program}/${step}`, how: 'add', body, meta: { who } })
@@ -139,7 +144,7 @@ export function createDemoWork({ start = Date.now(), away = process.env.CENTIMAN
       prs: [pr('harbor-site', 41, 'checkout-totals', 'MERGED', merged(1)), pr('harbor-site', 44, 'checkout-images', 'OPEN')],
       runs: {
         address: [run('en_demoaddr1', { ended: known(false), how: known(null), what: known(null), next: known(null), ownerAlive: known(true) })],
-        tax: [run('en_demotax01', { what: known('stopped'), asks: known(['The tax table has no rate for Norway. Charge no tax there, or block the order?']), next: known('answer'), stopPoint: known('implementer') })],
+        tax: [run(ASKING.id, { what: known('stopped'), asks: known([ASKING.question]), next: known('answer'), stopPoint: known('implementer') })],
       },
       statements: [
         said('checkout', 'summary', 'lead', 41, `offer summary-1; to: ${HOLDER}; branch: release/checkout-3`),
@@ -149,6 +154,14 @@ export function createDemoWork({ start = Date.now(), away = process.env.CENTIMAN
   ]
 
   const rows = () => kept.map((k) => rowOf({ project: k.project, name: k.program.name, written: k.written, body: JSON.stringify(k.program), split: false }))
+
+  // What was said done and ruled here: `project/program/step` and `project/ruling`.
+  const told = { done: new Set(), ruled: new Set() }
+  const names = (set, before) => [...set].filter((s) => s.startsWith(before)).map((s) => s.slice(before.length))
+  const ranIn = (step, k, program) => {
+    const made = data === null || step.kind === 'you' ? known([]) : runsFor(stepFolder(step, program), { data })
+    return made.known ? known([...made.value, ...(k.runs[step.id] ?? [])]) : made
+  }
 
   function view(k, program) {
     const at = Date.now()
@@ -160,9 +173,9 @@ export function createDemoWork({ start = Date.now(), away = process.env.CENTIMAN
       problem: null,
       facts: {
         prs: away ? notKnownFact('gh did not answer: could not connect to github.com') : known({ byBranch, truncated: false, complete: new Set() }),
-        rulings: known([]),
-        done: known([]),
-        runs: new Map(program.steps.map((s) => [s.id, known(k.runs[s.id] ?? [])])),
+        rulings: known(names(told.ruled, `${k.project}/`)),
+        done: known(names(told.done, `${k.project}/${program.name}/`)),
+        runs: new Map(program.steps.map((s) => [s.id, ranIn(s, k, program)])),
       },
       statements: known(k.statements),
       read: { records: at, runs: at, pulls: at },
@@ -174,7 +187,7 @@ export function createDemoWork({ start = Date.now(), away = process.env.CENTIMAN
 
   const notKnown = (reason) => ({ known: false, at: Date.now(), reason })
 
-  return {
+  const work = {
     programs: async () => ({ known: true, at: Date.now(), programs: rows(), failed: null }),
     async program(project, name) {
       const k = kept.find((x) => x.project === project && x.program.name === name)
@@ -184,5 +197,16 @@ export function createDemoWork({ start = Date.now(), away = process.env.CENTIMAN
       const made = view(k, parsed.program)
       return { known: true, at: made.at, view: made, failed: null }
     },
+    // Every reading is a new one here, so there is nothing to forget.
+    anew: (project, name) => work.program(project, name),
+    forget() {},
+    /** The conductor's `done` and `rule`, as go.ts calls them. */
+    async conduct([act, program, name, ...rest]) {
+      const project = rest[rest.indexOf('--project') + 1]
+      if (act === 'done') told.done.add(`${project}/${program}/${name}`)
+      else told.ruled.add(`${project}/${name}`)
+      return { started: true, code: 0, stdout: act === 'done' ? `${name} is said done` : `ruled ${name}`, stderr: '', timedOut: false }
+    },
   }
+  return work
 }

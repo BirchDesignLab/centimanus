@@ -1,0 +1,139 @@
+// The engine's place in the demo: what the page's controls start there. It is run as the engine is, with the
+// engine's arguments, by the server's own code (server/src/child.ts), and it answers in the engine's shapes.
+// It starts no program, asks no git, no vendor and no network, and pays for nothing: a "run" is a journal
+// of made-up lines under the demo's own data folder, which the demo's inbox then reads as it reads any.
+//
+//   folder ...            says that the folder was made. None is.
+//   brief|wave|continue ... --show    a look. One with `sync-2` in its command has a problem, to look at that.
+//   brief|wave|continue ... --expect <digest> --run-id-file <file>    a run of 25 seconds, ended by a stop
+//   stop <run id>         asks it to end
+//
+// The demo also has one run that stopped with a question, written by `writeAskingRun`.
+
+import crypto from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const SEC = 1000
+export const ASKING = { id: 'en_demotax01', folder: 'C:/work/harbor-site-checkout-tax', question: 'The tax table has no rate for Norway. Charge no tax there, or block the order?' }
+const HEAD = 'a1b2c3d4e5'.repeat(4)
+
+// A run on disk: where it is registered, and its journal, a line at a time. scripts/demo-work.mjs reads it as the
+// conductor does, by the folder it worked in.
+function book(data, runId, folder) {
+  const runDir = path.join(data, 'engine-run-folders', runId)
+  const reg = path.join(data, 'engine-runs')
+  fs.mkdirSync(runDir, { recursive: true })
+  fs.mkdirSync(reg, { recursive: true })
+  let seq = 0
+  return {
+    put: (t, type, more = {}) => fs.appendFileSync(path.join(runDir, 'journal.jsonl'), `${JSON.stringify({ seq: ++seq, t: new Date(t).toISOString(), type, ...more })}\n`),
+    register: () => fs.writeFileSync(path.join(reg, `${runId}.json`), JSON.stringify({ runId, runDir, repo: folder, lock: null }, null, 2)),
+    stop: path.join(reg, `${runId}.stop`),
+  }
+}
+
+/** The run of the checkout's tax step that stopped and asks. */
+export function writeAskingRun(data, now) {
+  const b = book(data, ASKING.id, ASKING.folder)
+  const t0 = now - 52 * 60 * SEC
+  b.put(t0, 'run_start', { runId: ASKING.id, script: 'sdd-wave.js', scriptHash: 'demo', cwd: ASKING.folder, argsFile: null, seatMap: {}, cap: 10, pid: 100000 })
+  b.put(t0, 'preflight_ok', { repo: ASKING.folder, head: HEAD, branch: 'checkout-tax', seatMap: {}, codex: null, fallback: null, sameVendor: false })
+  b.put(t0, 'workflow_start', { trail: 'sdd-wave', script: 'sdd-wave.js', scriptHash: 'demo' })
+  for (const [n, label] of ['verify-head-pre', 'implementer'].entries()) {
+    b.put(t0 + n * 60 * SEC, 'agent_reserved', { key: `k${n}`, trail: 'sdd-wave', label, phase: 'Implement', seat: 'claude', model: 'sonnet', effort: 'medium', attempt: 1, outDir: path.join(data, 'none') })
+    b.put(t0 + (n * 8 + 1) * 60 * SEC, 'agent_end', { key: `k${n}`, attempt: 1, ok: true, usageKnown: false, usage: null, costUsd: null, ms: 60 * SEC, denials: 0, output: {} })
+  }
+  b.put(t0 + 9 * 60 * SEC, 'run_end', { how: 'returned', next: 'answer', outcome: { what: 'stopped', stopPoint: 'implementer', task: 4, questions: 1, problem: ASKING.question } })
+  b.register()
+  return ASKING.id
+}
+
+const valueOf = (args, flag) => (args.includes(flag) ? args[args.lastIndexOf(flag) + 1] : null)
+const digestOf = (args) => crypto.createHash('sha256').update(JSON.stringify(args)).digest('hex')
+
+// What the command would start, from its arguments alone.
+function launchOf(args) {
+  const going = args[0] === 'continue'
+  const repo = going ? ASKING.folder : valueOf(args, '--repo')
+  const on = going || args[0] === 'wave' ? 'claude' : valueOf(args, '--on')
+  const cap = Number(valueOf(args, '--cap') ?? 8)
+  const model = valueOf(args, '--model') ?? (on === 'codex' ? 'gpt-6.3-astra' : 'sonnet')
+  return { going, repo, on, cap, model, effort: valueOf(args, '--effort') ?? 'high', title: going ? 'wave checkout: task 4, 5' : args[0] === 'wave' ? `wave: task ${valueOf(args, '--task')}` : path.basename(args[1] ?? '', '.md').replaceAll('-', ' ') }
+}
+
+function look(args) {
+  const l = launchOf(args)
+  const seat = l.on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
+  return {
+    digest: digestOf(args), title: l.title, name: l.title, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-/, ''), head: HEAD, cap: l.cap,
+    follows: l.going ? { run: args[1], answered: 1 } : null, then: valueOf(args, '--then'), wait: args.includes('--wait'),
+    seats: [`every label: ${l.on} ${l.model}/${l.effort}, ${seat}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)'],
+    problems: args.some((a) => a.includes('sync-2')) ? ['the tree is not clean: 2 files are changed in it. Commit or put them away first'] : [],
+    notes: ['A demo: nothing real is started, and nothing is paid for'],
+    notChecked: l.on === 'claude' ? ["Claude's figures are 71 min old: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show"] : [],
+  }
+}
+
+async function start(args, data) {
+  const at = args.indexOf('--expect')
+  // A wave's look gives a name, and the start says it: it is no part of what is compared here.
+  const own = args.slice(0, at)
+  if (![own, own.slice(0, -2)].some((a) => digestOf(a) === args[at + 1])) {
+    console.error('stopped at precondition:\n- this is not the launch that was looked at. Nothing was started. Look again with --show')
+    return 1
+  }
+  const l = launchOf(own)
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms))
+  // The checks before a run take a moment.
+  await pause(1500)
+  // An id of the engine's own shape, which has the time in it.
+  const runId = `en_${Date.now().toString(36).padStart(8, '0')}${crypto.randomBytes(4).toString('hex')}`
+  const b = book(data, runId, l.repo)
+  const t = () => Date.now()
+  b.put(t(), 'run_start', { runId, script: own[0] === 'brief' ? 'brief.js' : 'sdd-wave.js', scriptHash: 'demo', cwd: l.repo, argsFile: null, seatMap: {}, cap: l.cap, pid: process.pid })
+  b.put(t(), 'preflight_ok', { repo: l.repo, head: HEAD, branch: 'demo', seatMap: {}, codex: null, fallback: null, sameVendor: false })
+  b.register()
+  fs.writeFileSync(args.at(-1), `${runId}\n`, { flag: 'wx' })
+  b.put(t(), 'workflow_start', { trail: 'brief', script: 'brief.js', scriptHash: 'demo' })
+  b.put(t(), 'agent_reserved', { key: 'k1', trail: 'brief', label: 'brief', phase: 'Work', seat: l.on, model: l.model, effort: l.effort, attempt: 1, outDir: path.join(data, 'none') })
+  b.put(t(), 'agent_start', { key: 'k1', attempt: 1, pid: process.pid, startedAt: new Date().toISOString() })
+  let stopped = false
+  for (let i = 0; i < 100 && !stopped; i++) {
+    await pause(250)
+    stopped = fs.existsSync(b.stop)
+  }
+  b.put(t(), 'agent_end', { key: 'k1', attempt: 1, ok: !stopped, usageKnown: false, usage: null, costUsd: null, ms: 1000, denials: 0, output: {} })
+  b.put(t(), 'run_end', stopped ? { how: 'interrupted' } : { how: 'returned', next: 'nothing', outcome: { what: 'complete' } })
+  if (stopped) fs.rmSync(b.stop, { force: true })
+  return stopped ? 1 : 0
+}
+
+async function stop(runId, data) {
+  const file = path.join(data, 'engine-runs', `${path.basename(runId)}.stop`)
+  fs.writeFileSync(file, '')
+  for (let i = 0; i < 24; i++) {
+    await new Promise((r) => setTimeout(r, 250))
+    if (!fs.existsSync(file)) {
+      console.log(`run ${runId} has taken the request: the calls that are out are ended first`)
+      return 0
+    }
+  }
+  fs.rmSync(file, { force: true })
+  console.log(`run ${runId} is over. Nothing was changed`)
+  return 1
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()) {
+  const args = process.argv.slice(2)
+  const data = process.env.CENTIMANUS_DATA
+  if (args[0] === 'folder') console.log(JSON.stringify({ folder: valueOf(args, '--at'), made: true, branch: valueOf(args, '--branch'), head: HEAD, from: `origin/${valueOf(args, '--base')}` }))
+  else if (args[0] === 'stop') process.exitCode = await stop(args[1], data)
+  else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1))))
+  else if (args.includes('--expect')) process.exitCode = await start(args, data)
+  else {
+    console.error('the demo has nothing for that')
+    process.exitCode = 2
+  }
+}

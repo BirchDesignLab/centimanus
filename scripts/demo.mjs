@@ -26,7 +26,10 @@ import { createEngineRuns } from '../server/src/engine-runs.ts'
 import { createApp } from '../server/src/http.ts'
 import { buildRun, cutRun, readReplies } from '../server/src/run.ts'
 import { createRuns, summary } from '../server/src/runs.ts'
+import { engineChild } from '../server/src/child.ts'
+import { createGo, runWaits } from '../server/src/go.ts'
 import { writeEngineRun } from './demo-engine.mjs'
+import { writeAskingRun } from './demo-go.mjs'
 import { createDemoWire } from './demo-wire.mjs'
 import { createDemoWork } from './demo-work.mjs'
 import { Store } from '../server/src/store.ts'
@@ -220,6 +223,7 @@ const runNow = {
 }
 // The engine run is read as the real inbox reads one; the other two are the cut runs above.
 writeEngineRun(dataDir, now)
+writeAskingRun(dataDir, now)
 let notify = () => {}
 const engine = createEngineRuns({ store, dir: dataDir, onChange: () => notify() })
 const real = createRuns({ store, engine })
@@ -264,17 +268,29 @@ const wire = createDemoWire({ start: now, onChange: () => notify() })
 const { CENTIMANUS_TALK_LIVE: _, ...env } = process.env
 const talkDir = fs.mkdtempSync(path.join(dataDir, 'talk-'))
 const talk = createTalk({ data: talkDir, env: { ...env, CENTIMANUS_TALK: 'offline', CENTIMANUS_TALK_PACE: '650' } })
-const work = createDemoWork({ start: now })
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, work, talk })
+const work = createDemoWork({ start: now, data: dataDir })
+// The page's controls start scripts/demo-go.mjs in the engine's place, by the server's own code. The conductor is
+// not run: a done or a ruling is kept in memory. The one key that is right here is the one printed below.
+const PAIRING = 'demo'.repeat(8)
+const go = createGo({
+  data: dataDir,
+  db: path.join(dataDir, 'none.db'),
+  engine: engineChild(dataDir, path.join(root, 'scripts', 'demo-go.mjs')),
+  conduct: work.conduct,
+  key: async (key) => (key === PAIRING ? { ok: true } : { ok: false, error: 'that is not the key of this demo: it is printed where the demo was started', key: true }),
+  work,
+  runs: { waits: (run) => runWaits(store.all(), run), known: (run) => Boolean(store.get(run)?.engine), look: (run) => void engine.look(run) },
+})
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, work, go, talk })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.
 setInterval(() => app.notify(), 1000).unref()
 app.server.listen(door, () => {
   console.log(`demo inbox  http://127.0.0.1:${port}/`)
-  console.log('one session ("Live example") changes every few seconds; two show a workflow run; one is an engine run; the rest stand still')
+  console.log('one session ("Live example") changes every few seconds; two show a workflow run; two are engine runs, and one of them asks; the rest stand still')
   console.log(`the atlas   http://127.0.0.1:${port}/?atlas  (open Thread and say what you need; a script answers, and no model is called)`)
-  console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${'demo'.repeat(8)})`)
+  console.log(`the wire    http://127.0.0.1:${port}/#/wire  (made up; to pair this browser paste ${PAIRING})`)
   console.log(`the builds  http://127.0.0.1:${port}/api/work  (made up: three programs, one of them cannot be read)`)
 })
 
