@@ -1,10 +1,12 @@
 // The chosen step, or the chosen ruling, in full. What somebody else wrote is set as text, never as
-// markup, and only an https address becomes a link. Nothing here starts or answers anything: a command
-// is copied to be run in a terminal.
+// markup, and only an https address becomes a link. Each command can be copied to be run in a terminal,
+// and beside it are the controls of a paired browser that do the same (Go.tsx).
 
 import { useState } from 'react'
 import type { ReactNode } from 'react'
-import type { WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
+import type { RowEngine, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
+import { AnswerRun, DoneStep, Own, RuleOn, StartStep, StopRun, useSentOff, WentOn } from './Go.tsx'
+import { fillOf, leftOf, takesText } from './goWords.ts'
 import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
 import type { Stale } from './words.ts'
 
@@ -30,6 +32,19 @@ function Command({ text }: { text: string }) {
       </button>
     </div>
   )
+}
+
+/** The inbox's rows by id, with the engine's part of those that are a run of it. */
+export type Rows = ReadonlyMap<string, RowEngine | null>
+
+// What a paired browser does about one thing that waits, or null when that is done elsewhere.
+function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, onChanged: () => void): ReactNode {
+  if (stale || waitingCommands(view, w, stale).why !== null) return null
+  const at = { project: view.project, program: view.program }
+  if (w.kind === 'ruling' && w.ruling !== null) return <RuleOn key={itemKey(w)} at={at} ruling={w.ruling} onChanged={onChanged} />
+  if (w.kind === 'you' && w.step !== null) return <DoneStep key={itemKey(w)} at={at} step={w.step} onChanged={onChanged} />
+  const e = view.steps.find((s) => s.step === w.step)?.eligibility
+  return w.kind === 'answer' && w.runId !== null && e && takesText(e) ? <AnswerRun key={itemKey(w)} run={w.runId} left={leftOf(rows.get(w.runId))} onChanged={onChanged} /> : null
 }
 
 // The commands of one thing that waits, or why none is offered.
@@ -75,25 +90,27 @@ const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
   </dl>
 )
 
-type Props = { view: WorkView; pick: string; stale: Stale | null; now: number; rows: ReadonlySet<string> }
+type Props = { view: WorkView; pick: string; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }
 
-export function BuildDetail({ view, pick, stale, now, rows }: Props) {
+export function BuildDetail({ view, pick, stale, now, rows, onChanged }: Props) {
   const step = view.steps.find((s) => `step:${s.step}` === pick)
-  if (step) return <OneStep view={view} s={step} stale={stale} now={now} rows={rows} />
+  if (step) return <OneStep view={view} s={step} stale={stale} now={now} rows={rows} onChanged={onChanged} />
   const w = view.waiting.items.find((x) => `item:${itemKey(x)}` === pick)
   if (!w) return null
+  const act = actOn(view, w, stale, rows, onChanged)
   const needing = itemTargets(view, w).flatMap((id) => view.steps.find((s) => s.step === id) ?? [])
   return (
     <section className="build__one" aria-label="The chosen entry">
       <h2>{itemTitle(view, w)}</h2>
       <p className="build__why">{w.text}</p>
+      {act && <Own to="To do it here">{act}</Own>}
       <Waits view={view} w={w} stale={stale} />
       <Facts rows={[['Needed by', needing.map(stepName).join(', ') || 'no step']]} />
     </section>
   )
 }
 
-function OneStep({ view, s, stale, now, rows }: { view: WorkView; s: WorkStep; stale: Stale | null; now: number; rows: ReadonlySet<string> }) {
+function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: WorkStep; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }) {
   const e = s.eligibility
   const waits = view.waiting.items.filter((w) => itemTargets(view, w).includes(s.step))
   const offer = offerOf(view, s, stale)
@@ -101,6 +118,13 @@ function OneStep({ view, s, stale, now, rows }: { view: WorkView; s: WorkStep; s
   const pulls = s.evidence.pulls.known ? s.evidence.pulls.value : null
   const runs = s.evidence.runs.known ? s.evidence.runs.value : null
   const run = (id: string): ReactNode => (rows.has(id) ? <a href={`#/${id}`}>{id}</a> : id)
+
+  const acts = waits.map((w) => actOn(view, w, stale, rows, onChanged)).filter((a) => a !== null)
+  const live = stale ? [] : (runs ?? []).filter((r) => r.is === 'live')
+  const start = offer ? fillOf(s) : null
+  const at = { project: view.project, program: view.program }
+  // One that was sent off is shown to its end, also when the step has stopped being clear by it.
+  const starts = useSentOff(at, s.step) || start !== null
 
   const facts: [string, ReactNode][] = [
     [
@@ -173,6 +197,16 @@ function OneStep({ view, s, stale, now, rows }: { view: WorkView; s: WorkStep; s
           <Link url={e.pr.url}>Open pull request #{e.pr.number}</Link>. You merge it on GitHub.
         </p>
       )}
+      {(acts.length > 0 || live.length > 0 || starts) && (
+        <Own to="To do it here">
+          {acts}
+          {live.map((r) => (
+            <StopRun key={r.run} run={r.run} onChanged={onChanged} />
+          ))}
+          {starts && <StartStep at={at} step={s.step} fill={start} onChanged={onChanged} />}
+        </Own>
+      )}
+      {acts.length === 0 && (runs ?? []).map((r) => <WentOn key={r.run} run={r.run} />)}
       {waits.map((w) => (
         <Waits key={itemKey(w)} view={view} w={w} stale={stale} />
       ))}
@@ -181,7 +215,7 @@ function OneStep({ view, s, stale, now, rows }: { view: WorkView; s: WorkStep; s
           <Command text={offer.command} />
           {offer.folder && (
             <p className="build__note">
-              It runs in the worktree {offer.folder} on branch {offer.branch}. Make that first if it is not there.
+              It runs in the worktree {offer.folder} on branch {offer.branch}. In a terminal, make that first if it is not there.
             </p>
           )}
         </>

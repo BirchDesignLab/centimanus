@@ -3,6 +3,8 @@ import type { Detail } from '../../server/src/types.ts'
 import { useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Action } from './api.ts'
+import { AnswerRun, Own, StopRun, WentOn } from './build/Go.tsx'
+import { isLive, leftOf, waitsForText } from './build/goWords.ts'
 import { Prose } from './Prose.tsx'
 import { momentNow, RunList, RunView, useRun } from './Run.tsx'
 import { raisedBy } from './run/say.ts'
@@ -40,6 +42,8 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
   // Who raised the need, when it was one of the run's agents.
   const agent = open?.agent ?? null
   const raised = useMemo(() => (agent && fetched ? (raisedBy(momentNow(fetched)).find((r) => r.agentId === agent)?.text ?? null) : null), [agent, fetched])
+  // A run of the engine's that waits for words is answered here, by a paired browser.
+  const answered = open !== null && waitsForText(row.engine)
   const facts = [place(row), stateOf(row), detail.permissionMode ? `${detail.permissionMode} mode` : '', detail.turns ? `${detail.turns} ${detail.turns === 1 ? 'turn' : 'turns'}` : ''].filter(Boolean)
 
   return (
@@ -90,11 +94,24 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
           <p className="part__lead">{open.headline}</p>
           {open.detail && open.detail !== open.headline && <pre>{open.detail}</pre>}
           {open.agent && <p className="part__note">{raised ?? 'Raised by a subagent, not the main thread.'}</p>}
-          <p className="part__note">{row.link ? 'Answer it in the session. This page only watches.' : 'Answer it where the session runs. This page only watches.'}</p>
+          {answered ? (
+            <Own to="To answer here">
+              <AnswerRun run={row.id} left={leftOf(row.engine)} onChanged={() => {}} />
+            </Own>
+          ) : (
+            <p className="part__note">{row.link ? 'Answer it in the session. This page only watches.' : 'Answer it where the session runs. This page only watches.'}</p>
+          )}
         </section>
       )}
 
       {wireSection}
+
+      {row.engine && !answered && <WentOn run={row.id} />}
+      {isLive(row.engine) && (
+        <Own to="To stop it here">
+          <StopRun run={row.id} onChanged={() => {}} />
+        </Own>
+      )}
 
       {live && (
         <section className="part part--run">

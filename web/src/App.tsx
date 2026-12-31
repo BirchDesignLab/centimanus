@@ -433,7 +433,7 @@ export function App() {
               held={builds.held[buildKey(onBuild)]}
               reading={builds.reading.has(buildKey(onBuild))}
               now={now}
-              rows={new Set(rows.map((r) => r.id))}
+              rows={new Map(rows.map((r) => [r.id, r.engine]))}
               onRead={() => builds.read(onBuild, true)}
               onBack={() => select(null)}
             />

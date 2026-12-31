@@ -102,7 +102,7 @@ function clearRefusals(): void {
   for (const ask of boxes.keys()) setBox(ask, { error: null })
 }
 
-function PairingForm() {
+export function PairingForm() {
   const [key, setKey] = useState('')
   const [why, setWhy] = useState<string | null>(null)
   return (
