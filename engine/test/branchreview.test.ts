@@ -156,7 +156,7 @@ test('a reviewer whose vendor built part of the branch, by a fallback for one, i
 test('only a review that returned, was read and approved a whole commit approves one', () => {
   assert.deepEqual(approvedBy(approved), { sha: R1 })
   for (const [name, p] of Object.entries({
-    left, unwritten, unread: { ...approved, unread: true, next: null }, capped: { ...approved, how: 'capped' }, stopped: { ...approved, how: 'interrupted' },
+    left, unwritten, gone: { ...approved, result: undefined }, unread: { ...approved, unread: true, next: null }, capped: { ...approved, how: 'capped' }, stopped: { ...approved, how: 'interrupted' },
     short: { ...approved, outcome: { ...approved.outcome, head: R1.slice(0, 12) } }, wave: { ...approved, root: 'sdd-wave' }, none: { refused: 'it died' },
   })) assert.ok('not' in approvedBy(p), name)
 })

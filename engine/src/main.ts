@@ -552,14 +552,16 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   const own = o.who && (ownWork(buildersOf(dataDir(), o.repo, o.place.base, o.head), o.who.by) ?? (o.who.by === o.who.builder ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
   if (own) say(own)
   const ok = approvedBy(p)
+  const paid = `to review the branch again, which is paid for: ${o.line}`
   const stopped = await o.whole?.stopped()
   if ('not' in ok) {
+    // Complete by its journal alone: `continue` has nothing to go on with.
+    if (!('refused' in p) && p.next === 'nothing') return nothingPushed(ok.not, paid)
     if (!o.then) return got.code || 3
     if (!('refused' in p)) return nothingPushed(ok.not, AGAIN)
     return stopped ? nothingPushed('the launch was stopped', `to review the branch as it is: ${o.line}`) : nothingPushed(ok.not, `once that is mended: ${o.line}`)
   }
   const free = (pushed: boolean): string[] => freeLines({ repo: o.repo, sha: ok.sha, branch: o.place.branch, onto: o.place.onto, then: o.then, pushed })
-  const paid = `to review the branch again, which is paid for: ${o.line}`
   if (!o.then) {
     for (const line of free(false)) say(line)
     return 0

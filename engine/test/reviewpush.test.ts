@@ -422,6 +422,21 @@ test('a pull request that is open already is updated by the push: its address is
   }
 })
 
+test('an approval whose result is gone is no way to a push, and names no free command; a kept copy of its folder counts', async () => {
+  const s = setup()
+  const folder = (r: Setup): string => path.join(r.dir, 'sandbox', 'engine', idOf(r, 0))
+  when('complete: the review approves', () => fs.rmSync(path.join(folder(s), 'result.json')))
+  assert.equal(await reviewCommand([...alone(s), '--then', 'pr']), 3, text(s))
+  inOrder(text(s), [`nothing was pushed: the result of review ${idOf(s, 0)} is gone or cannot be read`, AGAIN])
+  assert.ok(!text(s).includes('git push'), text(s))
+  await assert.rejects(continueCommand([idOf(s, 0)]), (e: Error) => /is complete/.test(e.message) && !e.message.includes('git push'))
+  assert.deepEqual(s.outward, [])
+  const t = setup()
+  when('complete: the review approves', () => fs.rmSync(folder(t), { recursive: true }))
+  assert.equal(await reviewCommand([...alone(t), '--then', 'pr']), 0, text(t))
+  assert.deepEqual(t.outward, pushed(t))
+})
+
 // ---------- what the conductor makes of it ----------
 test('a wave whose review never began is said to be not reviewed, with the command, also when a retry completed it', async () => {
   const s = setup()

@@ -302,12 +302,14 @@ export function ownWork(b: { by: Map<string, string[]> }, by: Vendor): string | 
 }
 
 // ---------- the approval, and the push of that commit ----------
-// The commit a review's run approves, or why it approves none. Read anew from what the run left.
+// The commit a review's run approves, or why it approves none. Read anew from what the run left: a push stands
+// on the result itself, so a journal that calls it complete is not enough here, though readPrior goes by it.
 export function approvedBy(p: Prior | { refused: string }): { sha: string } | { not: string } {
   if ('refused' in p) return { not: p.refused }
   if (p.root !== REVIEW) return { not: `run ${p.runId} is no review` }
   const sha = p.outcome?.head
   if (p.how !== 'returned' || p.unread || p.next !== 'nothing' || p.outcome?.what !== 'complete' || typeof sha !== 'string' || !/^([0-9a-f]{40}|[0-9a-f]{64})$/i.test(sha)) return { not: `review ${p.runId} did not approve` }
+  if (p.result === undefined) return { not: `the result of review ${p.runId} is gone or cannot be read, and its approval stands on it: ${path.join(p.runDir, 'result.json')}` }
   return { sha: sha.toLowerCase() }
 }
 
