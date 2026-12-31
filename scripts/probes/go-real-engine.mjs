@@ -9,6 +9,10 @@
 // put in the tree, so the engine refuses it twice over (--expect, and a tree that is not clean) before any call.
 // The cap is 1, the model the cheapest and the brief read-only all the same. It asks Codex for its sign-in and
 // its windows, as `engine room` does. The atlas and the key are stand-ins: they are tested elsewhere.
+//
+// With `--kit <the kit's folder> --profile <name>` it also looks at a wave of one task, with the real kit put in
+// the throwaway step folder. The kit takes a profile by the repository's folder name, so the throwaway one is
+// called <name>, which must be in the kit's own profiles folder. A wave is only looked at, never started.
 
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -21,29 +25,38 @@ if (!process.argv.includes('--go')) {
   console.log('It would make a throwaway repository, look at a start with the real engine and have the engine refuse it. --go runs it.')
   process.exit(0)
 }
+const said = (flag) => (process.argv.includes(flag) ? process.argv[process.argv.indexOf(flag) + 1] : undefined)
+const kit = said('--kit')
+const work = said('--profile') ?? 'work'
+if (kit) process.env.CENTIMANUS_KIT = path.resolve(kit)
 const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'go-real-')))
 const at = (...n) => path.join(root, ...n)
 const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', windowsHide: true }).trim()
-fs.mkdirSync(at('work'))
-git(at('work'), 'init', '-q', '-b', 'main')
-git(at('work'), 'config', 'user.name', 'Probe')
-git(at('work'), 'config', 'user.email', 'probe@example.invalid')
-fs.writeFileSync(at('work', 'README.md'), 'A throwaway repository.\n')
-fs.writeFileSync(at('work', '.gitignore'), 'sandbox/\n')
-git(at('work'), 'add', '-A')
-git(at('work'), 'commit', '-q', '-m', 'Start')
+fs.mkdirSync(at(work))
+git(at(work), 'init', '-q', '-b', 'main')
+git(at(work), 'config', 'user.name', 'Probe')
+git(at(work), 'config', 'user.email', 'probe@example.invalid')
+fs.writeFileSync(at(work, 'README.md'), 'A throwaway repository.\n')
+fs.writeFileSync(at(work, '.gitignore'), 'sandbox/\n')
+git(at(work), 'add', '-A')
+git(at(work), 'commit', '-q', '-m', 'Start')
 git(root, 'init', '-q', '--bare', 'origin.git')
-git(at('work'), 'remote', 'add', 'origin', at('origin.git'))
-git(at('work'), 'push', '-q', 'origin', 'main')
+git(at(work), 'remote', 'add', 'origin', at('origin.git'))
+git(at(work), 'push', '-q', 'origin', 'main')
 const brief = at('brief.md')
 fs.writeFileSync(brief, '# A small thing\n\nAnswer with the word "fine" and do nothing else.\n')
 const data = at('data')
 fs.mkdirSync(data)
 
-const place = { repo: at('work'), branch: 'step/one', base: 'main', at: at('work-step-one') }
+const place = { repo: at(work), branch: 'step/one', base: 'main', at: at(`${work}-step-one`) }
 const args = ['brief', brief, '--on', 'codex', '--repo', place.at, '--model', 'gpt-6-luna', '--effort', 'low', '--read-only']
 const launch = { args, missing: [{ what: '--cap', hole: '<n>' }], then: null, place }
-const view = { known: true, at: Date.now(), failed: null, view: { steps: [{ step: 'one', dispatch: { answer: 'clear', reasons: [], command: '', launch } }] } }
+const step = (id, l) => ({ step: id, dispatch: { answer: 'clear', reasons: [], command: '', launch: l } })
+const plan = at('plan.md')
+fs.writeFileSync(plan, '# A plan\n\n## Task 1: a small file\n\nWrite `fine.txt` with the word "fine" in it.\n')
+const wavePlace = { ...place, branch: 'step/two', at: at(`${work}-step-two`) }
+const wave = { args: ['wave', '--plan', plan, '--task', '1', '--repo', wavePlace.at, '--name', 'two'], missing: [{ what: '--cap', hole: '<n>' }], then: null, place: wavePlace }
+const view = { known: true, at: Date.now(), failed: null, view: { steps: [step('one', launch), step('two', wave)] } }
 const go = createGo({
   data, db: at('data', 'records.db'), engine: engineChild(data), conduct: conductorChild(data),
   key: async () => ({ ok: true }), work: { anew: async () => view, forget() {} },
@@ -57,12 +70,18 @@ const time = async (name, p) => {
 }
 const what = { step: { project: 'p', program: 'q', id: 'one' }, cap: 1 }
 const seen = await time('look', go.look({ key: 'k', what }))
-console.log('\nworktrees:', git(at('work'), 'worktree', 'list').split(root.replace(/\\/g, '/')).join('<root>'))
+console.log('\nworktrees:', git(at(work), 'worktree', 'list').split(root.replace(/\\/g, '/')).join('<root>'))
 if (seen.ok && seen.ticket) {
   fs.appendFileSync(brief, '\nChanged after the look.\n')
   fs.writeFileSync(path.join(place.at, 'untracked.txt'), 'so that the tree is not clean\n')
   await time('go, after the brief was changed', go.start({ key: 'k', ticket: seen.ticket }))
   await time('the same ticket again', go.start({ key: 'k', ticket: seen.ticket }))
+}
+if (kit) {
+  const two = await time('look at a wave', go.look({ key: 'k', what: { step: { project: 'p', program: 'q', id: 'two' }, cap: 1 } }))
+  if (two.ok) console.log('\nthe tree after it:', git(wavePlace.at, 'status', '--short') || 'clean')
+  const again = await time('look at the wave again', go.look({ key: 'k', what: { step: { project: 'p', program: 'q', id: 'two' }, cap: 1 } }))
+  console.log('\nthe second look is the same launch:', JSON.stringify(again.look?.seats) === JSON.stringify(two.look?.seats))
 }
 await time('stop a run that is not there', go.stop({ key: 'k', run: 'en_doesnotexist0' }))
 console.log('\nin the data folder:', fs.readdirSync(data, { recursive: true }).join(', '))

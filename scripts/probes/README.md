@@ -583,4 +583,6 @@ It works in a throwaway copy of what is committed and downloads nothing. With a 
 
 - **The look did not work when this was first run.** A started engine printed the look's object on standard error, so the server could not read it. No test saw it, since each took what the engine said through a seam. Fixed: a test now starts the engine as a process.
 - **With that fixed in a throwaway copy, the rest held:** the folder was made from `origin/main`, the look gave a ticket, the changed brief was refused by `--expect` in the detached process, the ticket was good once, and a stop of a run that is not there was refused. Nothing was paid.
-- **Since that run**, the same ticket posted again is answered "this was started once already" and no longer "this look is no longer good".
+- **Run again with the fix committed:** the look gave its ticket in 2 s, the changed brief and the unclean tree were refused in the detached process, and the same ticket posted again was answered "this was started once already".
+- **A wave, with `--kit <the kit's folder> --profile <name>`:** the real sdd-kit (1.7.26) was put in the step's folder and a wave of one task looked at in 3 s, every seat named. The folder's tree stayed clean, and a second look said the same launch. No wave was started.
+- **Not looked at:** a start that goes through. That is paid.
