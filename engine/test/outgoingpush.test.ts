@@ -342,7 +342,7 @@ async function stoppedInLook(s: Setup, go: () => Promise<number>, slow: boolean,
   const out = path.join(tmp('engine-stop-'), 'out')
   const wait = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
   seams.git = (cwd) => (args, input) => {
-    if (args[0] === 'rev-list' && ++looks === nth) {
+    if (args.includes('--parents') && ++looks === nth) {
       const file = fs.openSync(out, 'w')
       const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(import.meta.dirname, '..', 'src', 'main.ts'), 'stop', idOf(s, run)], { env: { ...process.env, CENTIMANUS_DATA: s.data }, stdio: ['ignore', file, file], windowsHide: true })
       fs.closeSync(file)
@@ -373,7 +373,7 @@ for (const [name, { nth, run, reviews, go }] of Object.entries(STOPS)) for (cons
     const got = await stoppedInLook(s, () => go(s), slow, nth, run)
     assert.deepEqual([got.code, got.stop, s.codex.calls.length, s.outward, onOrigin(s)], [3, 0, reviews, [], [`main ${s.base}`]], `${got.out}\n${text(s)}`)
     assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
-    assert.match(got.out, slow ? /is over, and its launch was looking through what would go out, and hears nothing meanwhile\. The request stays: it is heard before anything is pushed or started/ : /is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed/)
+    assert.match(got.out, slow ? /is over, and its launch was looking through what would go out, and hears nothing meanwhile\. The request stays: if it still goes on, it hears it before anything is pushed or started/ : /is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed/)
     assert.deepEqual(fs.readdirSync(path.join(s.data, 'engine-runs')).filter((f) => /\.(stop|push)$/.test(f)), [], 'nothing of it is left')
   })
 }

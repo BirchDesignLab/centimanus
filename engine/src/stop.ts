@@ -56,7 +56,7 @@ export async function stopRun(runId: string, data: string, d: { owner: (runId: s
     }
     if (taken) at = pushing()
     if (!taken && at === 'look') {
-      d.say(`run ${runId} is over, and its launch was looking through what would go out, and hears nothing meanwhile. The request stays: it is heard before anything is pushed or started`)
+      d.say(`run ${runId} is over, and its launch was looking through what would go out, and hears nothing meanwhile. The request stays: if it still goes on, it hears it before anything is pushed or started`)
       return 0
     }
     if (taken ? at && at !== 'look' : at === 'push') {
