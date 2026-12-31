@@ -129,7 +129,7 @@ test('a folder is given back only with the right key and from this page: any oth
     runs: { waits: never, known: (run) => run === RUN, over: () => false, left: never, look: never },
   })
   const post = await appWith(t, go)
-  const clear = async (body: object, headers = OWN): Promise<number> => (await post('POST', '/api/go/clear', { run: RUN, ...body }, headers)).status
+  const clear = async (body: object, headers: Record<string, string> = OWN): Promise<number> => (await post('POST', '/api/go/clear', { run: RUN, ...body }, headers)).status
   assert.equal(await clear({ key: KEY, release: false }), 200)
   assert.equal(await clear({ release: true }), 400, 'no key')
   assert.equal(await clear({ key: '', release: true }), 400)
