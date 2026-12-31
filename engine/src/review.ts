@@ -177,7 +177,7 @@ export type Planned = {
 
 // `map`, `script`, `args`: the wave's own. `options`: the run's options the review is started with too.
 export async function planReview(o: {
-  asked: Asked; map: SeatMap; script: string; args: unknown; plan: string | null; repo: string; options: unknown
+  asked: Asked; map: SeatMap; script: string; args: unknown; plan: string | null; repo: string; options: Record<string, unknown>
   signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
   shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }
 }): Promise<Planned> {
@@ -203,7 +203,7 @@ export async function planReview(o: {
     if (!isSignedIn(state)) problems.push(signInRefusal(v, state))
     else {
       const no = o.noRoom(v)
-      if (no) notes.push(`the review before the pull request has no room now, and is refused if it has none once the wave is complete: ${no}`)
+      if (no) notes.push(`the review before the pull request has no room now, and ${o.options.wait ? 'waits for it' : 'is refused if it has none'} once the wave is complete: ${no}`)
     }
   }
   const args = reviewArgs({ repo: o.repo, plan: o.plan ?? '', head: '', folder: '', like: o.args, ...('problem' in place ? { branch: '', onto: '', base: '' } : place) })
