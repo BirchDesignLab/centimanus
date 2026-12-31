@@ -545,7 +545,7 @@ test('plan --show --json: one object with each step, what changes, what is kept 
   const s = w.first('--show', '--json')
   assert.equal(s.code, 0, s.err)
   const { digest, ...look } = json(s)
-  assert.match(digest, /^[0-9a-f]{32}(\.[0-9a-f]{32}){3}$/)
+  assert.match(digest, /^[0-9a-f]{32}(\.[0-9a-f]{32}){4}$/)
   assert.deepEqual(look, {
     ok: true,
     name: 'build',
@@ -659,6 +659,34 @@ test('plan --expect: another plan, another version of the program or another opt
   for (const bad of ['x', `${digest}0`, '']) assert.match(w.plan('--expect', bad).err, /--expect takes the digest that --show --json gives/)
   assert.match(w.plan('--expect', digest, '--show').err, /--expect is for a write/)
   assert.match(w.plan('--json', '--draft').err, /--json is not for --draft/)
+})
+
+test('plan --expect: other words of the plan kept since the look are not written over, whether some were kept before it or none', () => {
+  for (const kept of [true, false]) {
+    for (const late of [false, true]) {
+      const w = world()
+      w.write()
+      if (kept) assert.equal(w.first().code, 0)
+      const text = `${planText()}\nOne more line.\n`
+      w.write(text)
+      const { digest, writes } = json(w.first('--show', '--json'))
+      assert.deepEqual(writes, { program: !kept, plan: true })
+      const over = w.heads('plan', 'build').map((h) => h.id)
+      const other = (): void => {
+        const got = w.inDb((db) => put(db, { project: 'harbor', kind: 'plan', name: 'build', body: 'By another hand.\n', ...(over.length > 0 ? { over } : {}), now: 1 }))
+        assert.ok(got.ok)
+      }
+      const program = w.heads('program', 'build')[0]?.id
+      // Before the check, or after it and before the write.
+      if (late) w.hooks.beforeWrite = (n) => void (n === 1 && other())
+      else other()
+      const s = w.first('--expect', digest)
+      assert.equal(s.code, 2, s.out)
+      assert.match(s.err, /^not what was looked at, nothing was written: the kept words of the plan changed\. Look/)
+      assert.deepEqual(w.heads('plan', 'build').map((h) => h.body), ['By another hand.\n'])
+      assert.equal(w.heads('program', 'build')[0]?.id, program)
+    }
+  }
 })
 
 test('plan --expect: what changes after the check and before the write is seen too, and then neither record is written', () => {

@@ -9,7 +9,8 @@
 // written.
 //
 // `--json` says the same as one object, for a program that asks. With `--show` that has a digest of the
-// plan's bytes, the versions of the program it is written over, the options and the whole new program.
+// plan's bytes, the versions of the program and of the kept words it is written over, the options and the
+// whole new program.
 // `--expect <digest>` writes only what has that digest still: it is worked out again while this process
 // holds the file's write lock, and both records are written under it or neither.
 
@@ -71,8 +72,8 @@ type Made = {
   kept: Obj[]
   tasks: Task[]
   words: string
-  // Two digests are of one thing when all of their parts are the same: see PARTS.
-  digest: string
+  // The plan's file, as a full path.
+  file: string
   // The versions the program is written over: none for one that was never there.
   over: number[]
 }
@@ -124,13 +125,14 @@ function inThePlan(problem: Problem, rows: Row[], steps: Obj[]): Fault {
 }
 
 // What a digest covers, in the order of its parts, as a refusal names them.
-const PARTS = ['the words of the plan changed', 'the program that is there changed', 'the options are not the same', 'the program it makes is another one']
-const DIGEST = /^[0-9a-f]{32}(\.[0-9a-f]{32}){3}$/
+const PARTS = ['the words of the plan changed', 'the program that is there changed', 'the kept words of the plan changed', 'the options are not the same', 'the program it makes is another one']
+const DIGEST = /^[0-9a-f]{32}(\.[0-9a-f]{32}){4}$/
 const sha = (text: string): string => crypto.createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 32)
 
-function digestOf(a: Args, m: Omit<Made, 'digest'>, file: string, records: string): string {
+// Two are of one thing when all of their parts are the same.
+function digestOf(a: Args, m: Made, kept: Words, records: string): string {
   const options = [...a.value].filter(([k]) => k !== 'expect' && k !== 'db').sort(([x], [y]) => (x < y ? -1 : 1))
-  return [m.words, JSON.stringify(m.over), JSON.stringify([m.name, m.project, file, records, options]), JSON.stringify(m.next)].map(sha).join('.')
+  return [m.words, JSON.stringify(m.over), JSON.stringify(kept.over), JSON.stringify([m.name, m.project, m.file, records, options]), JSON.stringify(m.next)].map(sha).join('.')
 }
 
 // Why this is not what was looked at, or null. Where something before it differs, that says why the program does.
@@ -138,7 +140,7 @@ function notThat(expect: string | undefined, digest: string): string | null {
   if (expect === undefined || expect === digest) return null
   const [want, got] = [expect.split('.'), digest.split('.')]
   const other = PARTS.filter((_, i) => want[i] !== got[i])
-  return `not what was looked at, nothing was written: ${(other.length > 1 ? other.filter((p) => p !== PARTS[3]) : other).join('; ')}. Look at it again with --show`
+  return `not what was looked at, nothing was written: ${(other.length > 1 ? other.filter((p) => p !== PARTS.at(-1)) : other).join('; ')}. Look at it again with --show`
 }
 
 const said = (faults: Fault[]): string[] => [...faults].sort((a, b) => (a.line ?? 0) - (b.line ?? 0)).map((f) => (f.line === null ? f.text : `line ${f.line}: ${f.text}`))
@@ -229,8 +231,7 @@ function make(a: Args, name: string, given: string, records: string, cwd: string
   if (known && steps.some((s) => s.kind === 'wave') && breaks(file.replace(/\\/g, '/'))) wrong(unfit('the plan path', file.replace(/\\/g, '/')))
 
   if (faults.length > 0 || !parsed.ok) return stop()
-  const made = { name, project: kept.project ?? projectFor(parsed.program), program: parsed.program, was, next, rows, kept: unnamed, tasks, words: words.text, over: kept.heads.map((h) => h.id) }
-  return { ...made, digest: digestOf(a, made, file, records) }
+  return { name, project: kept.project ?? projectFor(parsed.program), program: parsed.program, was, next, rows, kept: unnamed, tasks, words: words.text, file, over: kept.heads.map((h) => h.id) }
 }
 
 // ---------- what changes ----------
@@ -372,9 +373,10 @@ function writeHeld(again: () => Made | NotMade, expect: string, a: Args, records
       return transaction(db, BUSY_MS, () => {
         const m = again()
         if ('problems' in m) throw new Not(`not what was looked at, nothing was written: ${m.problems.join('; ')}`)
-        const other = notThat(expect, m.digest)
+        const words = wordsIn(db, m)
+        const other = notThat(expect, digestOf(a, m, words, records))
         if (other !== null) throw new Not(other)
-        const done = puts(db, m, a, changesOf(m).program, wordsIn(db, m), io.cwd, () => now)
+        const done = puts(db, m, a, changesOf(m).program, words, io.cwd, () => now)
         if (done.why !== null) throw new Not(`Nothing was written: ${done.why}`)
         return done
       })
@@ -427,11 +429,12 @@ function keep(m: Made, again: () => Made | NotMade, a: Args, records: string, io
   const words = reading<Words | { why: string }>(records, { same: false, over: [] }, (db) => wordsIn(db, m))
   if ('why' in words) return refuse(words.why)
   const c = changesOf(m)
-  const other = notThat(expect, m.digest)
+  const digest = digestOf(a, m, words, records)
+  const other = notThat(expect, digest)
   if (other !== null) return refuse(other)
   if (show && json) {
     const { repo, base, atOnce } = m.program
-    object({ ok: true, name: m.name, project: m.project, repo, base, atOnce, plan: m.next.plan, writes: { program: c.program, plan: !words.same }, steps: (m.next.steps as Obj[]).map((s) => stepOf(m, s)), changes: c.lines.map(oneLine), notes: c.notes.map(oneLine), digest: m.digest })
+    object({ ok: true, name: m.name, project: m.project, repo, base, atOnce, plan: m.next.plan, writes: { program: c.program, plan: !words.same }, steps: (m.next.steps as Obj[]).map((s) => stepOf(m, s)), changes: c.lines.map(oneLine), notes: c.notes.map(oneLine), digest })
     return 0
   }
   const wrote = (w: Pick<Wrote, 'plan' | 'program' | 'splits'>): void => object({ ok: true, name: m.name, project: m.project, wrote: { program: w.program, plan: w.plan }, split: w.splits.map(splitWords) })

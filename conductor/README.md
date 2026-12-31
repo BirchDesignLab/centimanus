@@ -121,7 +121,7 @@ The first says what it would write. The second keeps the plan's words, writes th
 | `--json` | `ok: true`, `name`, `project`, `wrote` (the new version of `program` and of `plan`, null for one that was not written), `split` |
 | either, with a problem | `ok: false`, `problems`, `draft`: null, or for a plan with no table under `Steps` the one `--draft` makes, as `text` to copy and `says`, what to look at in it |
 
-`--expect <digest>` writes what was looked at and nothing else. The digest covers the plan's bytes, the versions of the program that are written over, the options (`--who` too) and the whole new program. It is worked out again while the write lock of the records is held. If it is another one the command says which of these differ, exits 2 and writes nothing; and the plan's words and the program are then written both or neither. Give it the same options as the look.
+`--expect <digest>` writes what was looked at and nothing else. The digest covers the plan's bytes, the versions of the program and of the plan's kept words that are written over, the options (`--who` too) and the whole new program. It is worked out again while the write lock of the records is held. If it is another one the command says which of these differ, exits 2 and writes nothing; and the plan's words and the program are then written both or neither. Give it the same options as the look.
 
 ### Printed commands
 

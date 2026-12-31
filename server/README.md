@@ -111,7 +111,7 @@ A paired browser may also turn an approved plan into a program, which is `conduc
 - **The key first,** for a look too, since that reads a file of this machine. With a wrong one nothing is said of the file.
 - **The file** is a full path on a disk of this machine that ends in `.md`: a file itself, no link, folder, share or device, of at most 1 MB. Anything else is refused before the conductor is started. The repository, where one is given, is a full path too.
 - **A look keeps nothing** (`--show --json`). It gives each step, what changes, what is kept and a digest, or every problem with its line and, for a plan with no table, a draft of one. For a file that is no plan the answer holds none of its text but what the conductor says of a plan: the names and lines of its `Task` headings, and a line under one that starts with `Needs` or `Depends on`.
-- **Keep is held to that look** (`--json --expect <digest>`). Another plan, another version of the program or other fields are refused, with what differs, and nothing is written.
+- **Keep is held to that look** (`--json --expect <digest>`). Another plan, another version of the program or of the plan's words that are kept, or other fields are refused, with what differs, and nothing is written.
 - **Not known is said.** A child that dies, runs over 60 seconds or says something else leaves it not known whether the plan was kept, with how to see.
 - One look and one Keep at a time. After a Keep the builds are read again. No log line has what was typed.
 
