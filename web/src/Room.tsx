@@ -95,7 +95,8 @@ function VendorPanel({ vendor, v, now, onChanged }: { vendor: Vendor; v: VendorR
       <dl className="room__windows">
         <div>
           <dt className="caps">Five-hour window</dt>
-          <dd>{windowText(v.windows.fiveHour.usedPercent, v.windows.fiveHour.resetsAt, now)}</dd>
+          {/* Codex figures that name the weekly window alone are of an account with no five-hour one. */}
+          <dd>{windowText(v.windows.fiveHour.usedPercent, v.windows.fiveHour.resetsAt, now, vendor === 'codex' && v.windows.weekly.usedPercent !== null)}</dd>
         </div>
         <div>
           <dt className="caps">Weekly window</dt>

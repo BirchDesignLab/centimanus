@@ -114,6 +114,12 @@ export function bothAt(of: Fields): string | null {
   const [five, week] = [record(windows.fiveHour).usedPercent, record(windows.weekly).usedPercent]
   return Number.isFinite(five) && Number.isFinite(week) ? `the five-hour window is at ${String(five)} percent, the weekly one at ${String(week)} percent` : null
 }
+/** The same of a Codex account with no five-hour window: the engine gives the weekly one alone. */
+function weeklyAt(of: Fields): string | null {
+  const windows = record(of.windows)
+  const [five, week] = [record(windows.fiveHour).usedPercent, record(windows.weekly).usedPercent]
+  return five === null && Number.isFinite(week) ? `there is no five-hour window, the weekly one is at ${String(week)} percent` : null
+}
 /** Whether one more call may start, by the engine's `mayStart`. `hangs` is what else has to be known for a yes and is not. */
 export function callItem(may: Fields, hangs: string | null): Item {
   const refusal = may.ok === false ? sentence(may.refusal) : ''
@@ -138,7 +144,7 @@ function roomItems(ran: Ran): Item[] {
     ]
   }
 
-  const at = bothAt(codex)
+  const at = bothAt(codex) ?? weeklyAt(codex)
   const old = codex.source === 'last call' && Number.isFinite(codex.ageMinutes)
   const figures = at && codex.source === 'live'
     ? item('windows', 'ready', `Read just now: ${at}.`)

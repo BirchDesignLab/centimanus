@@ -12,7 +12,7 @@ From the Centimanus root, run
 npm run engine -- room
 ```
 
-This can query accounts and read local usage records. It makes no model call. Check the vendor, source, age, five-hour and weekly windows, outstanding calls and refusal reason. A recorded figure may predate use outside Centimanus.
+This can query accounts and read local usage records. It makes no model call. Check the vendor, source, age, five-hour and weekly windows (a Codex account may have the weekly one alone), outstanding calls and refusal reason. A recorded figure may predate use outside Centimanus.
 
 | Control | What it actually bounds |
 | --- | --- |

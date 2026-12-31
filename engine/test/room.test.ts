@@ -56,7 +56,7 @@ test('missing: no figures is not room', () => {
   assert.match(r.why, /no figures/)
   const one = codexRoom({ at: NOW - 1000, windows: [{ usedPercent: 5, windowMinutes: 300, resetsAt: NOW + HOUR }] }, NOW)
   assert.equal(one.ok, false)
-  assert.match(one.why, /only one of its two windows/)
+  assert.match(one.why, /no weekly window/)
 })
 
 test('a window whose reset has passed is read as reset', () => {

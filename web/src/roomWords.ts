@@ -33,8 +33,9 @@ export function typed(text: string, low: number): number | null {
   return n >= low && n <= 100 ? n : null
 }
 
-export function windowText(used: number | null, resetsAt: number | null, now: number): string {
-  if (used === null) return 'not known'
+// `none`: the account has no such window, so there is no figure to know.
+export function windowText(used: number | null, resetsAt: number | null, now: number, none = false): string {
+  if (used === null) return none ? 'no five-hour window' : 'not known'
   return `${used} percent${resetsAt !== null && resetsAt > now ? `, resets ${stamp(resetsAt, now)}` : ''}`
 }
 
