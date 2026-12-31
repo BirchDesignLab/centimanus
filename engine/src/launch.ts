@@ -2,7 +2,7 @@
 // shown before anything is paid for. main.ts runs these; they write nothing and start nothing.
 
 import path from 'node:path'
-import type { Dispatched, Tier } from './kit.ts'
+import type { Ask, Dispatched } from './kit.ts'
 import { git, realOf, within } from './paths.ts'
 import { changedOn, fallbackOf, swapSeats, vendorsIn } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor } from './runtime.ts'
@@ -141,7 +141,7 @@ const context = (o: Shown): string => (o.lean ? 'lean context' : 'default contex
 
 // One seat as it would run: who, on what, and with which permissions. `kit`: the model and effort
 // the kit hands the call, when known; unknown, the script's choice is all that can be said.
-const SEAT_TEXT: Record<Vendor, (r: SeatRule, o: Shown, kit?: Tier) => string> = {
+const SEAT_TEXT: Record<Vendor, (r: SeatRule, o: Shown, kit?: Ask) => string> = {
   claude(r, o, kit) {
     const model = r.model ?? kit?.model
     // The effort the adapter will send for this model, not the one named: Haiku is sent none.
@@ -165,7 +165,7 @@ const SEAT_TEXT: Record<Vendor, (r: SeatRule, o: Shown, kit?: Tier) => string> =
     return `codex ${model}, ${o.from === 'kit default' ? "the kit's effort per role" : 'the effort the script asks for'}, ${sandbox}`
   },
 }
-function seatText(r: SeatRule, o: Shown, kit?: Tier): string {
+function seatText(r: SeatRule, o: Shown, kit?: Ask): string {
   if (isVendor(r.seat)) return SEAT_TEXT[r.seat](r, o, kit)
   const effort = r.effort ?? kit?.effort
   return `${r.seat}${r.model ? ` ${r.model}` : ''}${effort ? `/${effort}` : ''}`
