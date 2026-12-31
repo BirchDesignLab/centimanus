@@ -12,7 +12,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
-import { branchMoved } from './continue.ts'
+import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
@@ -243,6 +243,10 @@ export function whatNow(p: Prior): string[] {
   }
   const r = obj(p.result)
   const stop = Object.keys(obj(r.stop)).length ? obj(r.stop) : r
+  // What a ruler escalated is decided item by item. An item is a model's word: only a plain one is printed in a command.
+  const items = decidable(p.root ?? null, p)
+  const plain = items?.every((id) => /^[\w.:/-]+$/.test(id))
+  const decide = (id: string): string => `--decide "${id}=<fix|stands|verified>:<reason>"`
   const lines = [`stopped${where ? ` at ${where}` : ''}${typeof out.stopPoint === 'string' ? `, at ${out.stopPoint}` : ''}`]
   if (typeof out.problem === 'string') lines.push(`  it says: ${out.problem}`)
   lines.push(...stray)
@@ -253,6 +257,7 @@ export function whatNow(p: Prior): string[] {
   if (fixer) lines.push(`to go on, with a ruling on each item written into the args: ${go} --args <file>`)
   // --answer is refused for a review.
   else if (p.root === REVIEW) lines.push(`to go on, with your answer written into the args: ${go} --args <file>`)
+  else if (items) lines.push(`to go on, every finding decided: ${go} ${plain ? items.map(decide).join(' ') : `${decide('<item>')}   (once for each finding)`}`)
   else lines.push(`to go on: ${go} --answer "<your answer>"`)
   return lines
 }

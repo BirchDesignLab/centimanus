@@ -418,6 +418,12 @@ test('continueLines: returned stopped at a point an answer goes to takes --answe
   assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint: 'reviewer' }), WAVE), [`${C} --answer <text>`])
 })
 
+test('continueLines: a ruler that escalated takes a decision for each finding, never --answer', () => {
+  for (const stopPoint of ['ruler-concerns', 'ruler-review']) {
+    assert.deepEqual(continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint }), WAVE), [`${C} --decide "<item>=<fix|stands|verified>:<reason>"   (once for each finding, all of them at once)`])
+  }
+})
+
 test('continueLines: stopped at a fixer round, or at no point, takes its answer in --args, never --answer', () => {
   for (const stopPoint of ['fixer-r2', null]) {
     const l = continueLines(answer({ returned: true, how: 'stopped', next: 'answer', stopPoint }), WAVE)

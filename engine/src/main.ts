@@ -74,11 +74,11 @@
 //   the first call that differs; from there every call runs. The tree is taken as that run left
 //   it, clean or not.
 //   --answer: the answer to the stop, added to the kept args as the kit takes it. More than one
-//     may be given. A stop at a fixer round takes a ruling instead: --decide at the first round, and
-//     at a later one write it into the args.
+//     may be given. A stop at a fixer round, the first one too, takes a ruling instead: write it into
+//     the args.
 //   --decide: one finding settled, as fix, stands or verified with the reason, where a ruler escalated
-//     or the first fixer round stopped (the kit's task and wave). Once for each item the stop left, all
-//     of them, beside an --answer or without.
+//     (ruler-concerns and ruler-review of the kit's task and wave) and nowhere else. Once for each item
+//     the stop left, all of them, beside an --answer or without.
 //   --args: other args, whole, in place of the kept ones.
 //   A wave that left a task parked, or whose child threw, goes on as a new wave of the tasks not
 //   done, from the checkout's HEAD, with the carried lines it returned: the parked task is the

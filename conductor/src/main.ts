@@ -227,7 +227,8 @@ export const commandFor = (step: Step, program: Program): string => printed(item
  *   returned, next answer: bare continue is refused ("waits for an answer") unless a call failed,
  *     which is not known here; --answer is accepted when the outcome is stopped with a stop point
  *     that is not a fixer round (/^fixer-r/) and the run is no branch review, which planOf refuses an
- *     answer for; otherwise the answer goes in the args: --args <file>.
+ *     answer for; otherwise the answer goes in the args: --args <file>. Where a ruler escalated
+ *     (decidable there: ruler-concerns, ruler-review) each finding is decided on with --decide.
  *   returned, next fresh-review (read 12-23-26): accepted bare, with nothing replayed, while the branch is at
  *     the head the run's args name; past it, or with no args kept, only --args with the new head.
  *   returned, next adjudicate: bare is refused; the findings are ruled on, and --args with a new head is a
@@ -248,6 +249,7 @@ export function continueLines(item: Extract<QueueItem, { kind: 'answer' }>, wave
   if (item.next === 'new-wave') return [cont]
   if (item.returned && item.next === 'answer') {
     const at = item.how === 'stopped' ? item.stopPoint : null
+    if ((at === 'ruler-concerns' || at === 'ruler-review') && !item.isReview) return [`${cont} --decide "<item>=<fix|stands|verified>:<reason>"   (once for each finding, all of them at once)`]
     // An answer is added for the kit's task and wave scripts and a brief: a review takes it in its args.
     if (at !== null && !/^fixer-r/.test(at) && !item.isReview) return [`${cont} --answer <text>`]
     return [`${cont} --args <file>   (the answer goes in that file${at === null ? '' : `: stopped at ${oneLine(at)}`})`]
