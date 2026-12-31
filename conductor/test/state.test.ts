@@ -666,6 +666,19 @@ test('a wave whose launch reviews its branch: running while the review runs, sto
   assert.equal(kindOf(review({}), [pr(1, 'a')]), 'in review')
 })
 
+test('a wave whose launch was to review its branch, with no review after it: that is said with the command, and the state is the same', () => {
+  const wave = run('en_w', { toReview: 'engine -- review X' })
+  const of = (runs: Run[]) => at(stateOf(small, facts({ runs: { A: runs } })), 'A')
+  const words = 'run en_w is complete, and its branch a was not reviewed, so no pull request into main was opened. To have it reviewed and opened: engine -- review X'
+  // A review that was refused never began, so the wave is the newest run that counts.
+  for (const runs of [[wave], [run('en_1', { isReview: true, how: known('precondition'), what: known(null) }), wave]]) {
+    const s = of(runs)
+    assert.deepEqual([s.kind, s.reason, s.kind === 'waits' && s.blockers.map((b) => [b.on, b.runId, b.text])], ['waits', words, [['pull-request', 'en_w', words]]])
+  }
+  assert.match(of([review({}), wave]).reason, /^run en_1 finished and branch a has no open or merged pull request into main: one is to be opened$/)
+  assert.equal(of([run('en_1', { toReview: 'x', what: known('stopped') })]).kind, 'stopped')
+})
+
 test('a stopped review is told from another stopped run, for the command it goes on with', () => {
   const stopped = { what: known('stopped'), next: known('answer'), stopPoint: known('reviewer'), asks: known(['q']) }
   const mark = (r: Run): unknown => {

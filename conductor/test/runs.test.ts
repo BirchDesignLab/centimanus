@@ -262,6 +262,15 @@ test('a run that has not ended and kept no pid has an owner that is not known', 
   assert.match(why(r.ownerAlive), /no pid/)
 })
 
+test('a wave whose launch was to have its branch reviewed keeps the command; any other run has none', () => {
+  const w = world()
+  const [a, b, c] = [w.id(10), w.id(20), w.id(30)] as [string, string, string]
+  w.journal(w.register(a), [start(a, { launch: { goesOn: true, review: 'engine -- review X' } }), complete])
+  w.journal(w.register(b), [start(b, { launch: { goesOn: true } }), complete])
+  w.journal(w.register(c), [start(c), complete])
+  assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })).map((r) => r.toReview), [undefined, undefined, 'engine -- review X'])
+})
+
 test("another launch's journal in the folder is not this run's: nothing of it is known", () => {
   const w = world()
   w.journal(w.register(w.id(1)), [start(w.id(99)), complete])
