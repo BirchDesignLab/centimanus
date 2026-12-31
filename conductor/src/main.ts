@@ -433,22 +433,23 @@ const openNew = (file: string): DatabaseSync => openFile(file)
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
 
 // What mends a pull request that is red, the free way first: a check can fail by chance. With conflicts a
-// run again mends nothing. The seat that settles them is Claude's: see fix.ts.
+// run again mends nothing. The seat that settles them is Claude's: see fix.ts. What is said beside a command is
+// a comment to PowerShell and to Bash, so a whole line can be pasted, and an address is never read as one.
 function redLines({ step: id, pr, standing, after }: Extract<QueueItem, { kind: 'red' }>, program: Program, find: string): string[] {
   const out: string[] = []
   const { checks } = standing
   const conflicts = standing.conflicts === 'yes'
   // A check of another place has no run to start again and no log to ask for: only its address says more.
-  if (checks.is === 'failed') for (const f of checks.failed) if (f.url !== '' && actionsOf(f.url, pr.url) === null) out.push(`see ${oneLine(f.url)}`)
+  if (checks.is === 'failed') for (const f of checks.failed) if (f.url !== '' && actionsOf(f.url, pr.url) === null) out.push(`# see ${oneLine(f.url)}`)
   const runs = checks.is === 'failed' ? new Set(checks.failed.flatMap((f) => actionsOf(f.url, pr.url)?.run ?? [])) : new Set<string>()
   const goesOn = checks.is === 'failed' && checks.running && runs.size > 0
-  if (!conflicts) for (const run of runs) out.push(`gh run rerun ${run} --failed --repo ${quote(repositoryOf(pr.url) ?? '', '--repo')}   (free${goesOn ? ', once that run has ended' : ''}: a check can fail by chance)`)
-  if (after) out.push(`npm run engine -- wait ${quote(after.runId, 'the run id')}   (what that run came to, and how to go on from it)`)
+  if (!conflicts) for (const run of runs) out.push(`gh run rerun ${run} --failed --repo ${quote(repositoryOf(pr.url) ?? '', '--repo')}   # free${goesOn ? ', once that run has ended' : ''}: a check can fail by chance`)
+  if (after) out.push(`npm run engine -- wait ${quote(after.runId, 'the run id')}   # what that run came to, and how to go on from it`)
   const step = program.steps.find((s) => s.id === id)
   const vendor = step === undefined ? 'not said' : vendorOf(step)
   const on = conflicts ? (vendor === 'claude' ? '' : ' --on claude') : vendor === 'not said' ? ' --on <claude|codex>' : ''
   const once = [goesOn ? 'once that run has ended, since it has no log before' : '', after ? `only once ${goesOn ? `run ${oneLine(after.runId)}` : 'that run'} is settled` : ''].filter((x) => x !== '').join(', and ')
-  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}${find}   (${once === '' ? '' : `${once}: `}makes the brief that mends it, and prints the paid command that runs it)`]
+  return [...out, `npm run conduct -- fix ${quote(program.name, 'the program')} ${quote(id, 'the step')}${on}${find}   # ${once === '' ? '' : `${once}: `}makes the brief that mends it, and prints the paid command that runs it`]
 }
 
 /**

@@ -79,8 +79,8 @@ test('status: failed checks take the place of the merge, with the free way on an
   const w = world()
   assert.equal(waiting(w.cli('status', 'site').out), `Waiting on you
   - pull request #12 for A cannot be merged: ${URL}; its checks failed: Tests (TEMP on a short name, shard 4), Gate (Windows, Node 24)
-      gh run rerun 53022330094 --failed --repo BirchDesignLab/centimanus   (free: a check can fail by chance)
-      npm run conduct -- fix site A   (makes the brief that mends it, and prints the paid command that runs it)
+      gh run rerun 53022330094 --failed --repo BirchDesignLab/centimanus   # free: a check can fail by chance
+      npm run conduct -- fix site A   # makes the brief that mends it, and prints the paid command that runs it
 
 `)
   assert.deepEqual(w.calls.map((c) => c.slice(0, 4)), [['pr', 'list', '--state', 'all'], ['pr', 'list', '--state', 'open']])
@@ -90,12 +90,12 @@ test('status: for conflicts only the brief is offered, on the vendor that can me
   const w = world({ mergeable: 'CONFLICTING' })
   const lines = waiting(w.cli('status', 'site').out).trim().split('\n').slice(2)
   assert.equal(lines.length, 1)
-  assert.match(lines[0] as string, /^ {6}npm run conduct -- fix site A --on claude {3}\(/)
-  assert.match(waiting(world({ mergeable: 'CONFLICTING', step: { builds: 'claude' } }).cli('status', 'site').out), /fix site A {3}\(/)
+  assert.match(lines[0] as string, /^ {6}npm run conduct -- fix site A --on claude {3}# /)
+  assert.match(waiting(world({ mergeable: 'CONFLICTING', step: { builds: 'claude' } }).cli('status', 'site').out), /fix site A {3}# /)
 })
 
 test('status: a vendor that is not known is a gap to fill in, and a name with a space is quoted', () => {
-  assert.match(world({ step: { builds: undefined }, name: 'my site' }).cli('status', 'my site').out, /npm run conduct -- fix "my site" A --on <claude\|codex> {3}\(/)
+  assert.match(world({ step: { builds: undefined }, name: 'my site' }).cli('status', 'my site').out, /npm run conduct -- fix "my site" A --on <claude\|codex> {3}# /)
 })
 
 test('status: a run again waits for the rest of its run, and one is offered for each run that failed and for no other address', () => {
@@ -105,15 +105,15 @@ test('status: a run again waits for the rest of its run, and one is offered for 
   // gh has no log of a run that still goes on, so the brief waits for that too.
   const mend = (g: Given): string => /conduct -- fix .*/.exec(world(g).cli('status', 'site').out)?.[0] ?? assert.fail('no fix')
   const rollup = [check('a', 'FAILURE', `${at}/5/job/1`), check('e', '', '')]
-  assert.match(mend({ rollup }), / {3}\(once that run has ended, since it has no log before: makes the brief/)
-  assert.match(mend({ rollup, mergeable: 'CONFLICTING' }), / {3}\(once that run has ended, since/)
-  assert.match(mend({ rollup: [check('a', 'FAILURE', 'https://ci.example.test/7'), check('e', '', '')] }), / {3}\(makes the brief/)
-  assert.deepEqual([...w.cli('status', 'site').out.matchAll(/gh run rerun .*/g)].map((m) => m[0]), [5, 6].map((n) => `gh run rerun ${n} --failed --repo BirchDesignLab/centimanus   (free, once that run has ended: a check can fail by chance)`))
+  assert.match(mend({ rollup }), / {3}# once that run has ended, since it has no log before: makes the brief/)
+  assert.match(mend({ rollup, mergeable: 'CONFLICTING' }), / {3}# once that run has ended, since/)
+  assert.match(mend({ rollup: [check('a', 'FAILURE', 'https://ci.example.test/7'), check('e', '', '')] }), / {3}# makes the brief/)
+  assert.deepEqual([...w.cli('status', 'site').out.matchAll(/gh run rerun .*/g)].map((m) => m[0]), [5, 6].map((n) => `gh run rerun ${n} --failed --repo BirchDesignLab/centimanus   # free, once that run has ended: a check can fail by chance`))
 })
 
 test('status and fix: a check that names no run of this repository is shown with its address, and that no log is there is said', () => {
   const rollup = [{ name: 'ext', workflowName: '', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://ci.example.test/9' }, { context: 'old/ci', state: 'ERROR', targetUrl: 'https://ci.example.test/\n10' }, { context: 'none', state: 'ERROR', targetUrl: '' }]
-  const see = ['      see https://ci.example.test/9', '      see https://ci.example.test/ 10']
+  const see = ['      # see https://ci.example.test/9', '      # see https://ci.example.test/ 10']
   const w = world({ rollup })
   const lines = waiting(w.cli('status', 'site').out).trimEnd().split('\n').slice(2)
   assert.deepEqual(lines.slice(0, -1), see)
@@ -121,11 +121,11 @@ test('status and fix: a check that names no run of this repository is shown with
   assert.match(w.cli('fix', 'site', 'A').out, /-fix\.md\n {2}no log is in it: none of these checks names a job of this repository\n/)
   assert.deepEqual(waiting(world({ rollup, mergeable: 'CONFLICTING' }).cli('status', 'site').out).split('\n').slice(2, 4), see)
   assert.doesNotMatch(world({ mergeable: 'CONFLICTING', rollup: null }).cli('fix', 'site', 'A', '--on', 'claude').out, /no log/)
-  assert.doesNotMatch(world().cli('status', 'site').out, /^ +see /m)
+  assert.doesNotMatch(world().cli('status', 'site').out, /^ +# see /m)
 })
 
 // The words of a printed line as a shell gives them, without `npm run conduct --` and what is said beside it.
-const words = (line: string): string[] => [...line.trim().split(/ {3}[(#]/)[0]?.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g) ?? []].map((m) => m[1] ?? m[2] ?? (m[3] as string)).slice(4)
+const words = (line: string): string[] => [...line.trim().split(/ {3}#/)[0]?.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g) ?? []].map((m) => m[1] ?? m[2] ?? (m[3] as string)).slice(4)
 const lineOf = (out: string, command: string): string => out.split('\n').find((l) => l.includes(`npm run conduct -- ${command} `)) ?? assert.fail(`no ${command}: ${out}`)
 
 test('status: the fix that is printed finds the very program that was read, by its database and by its project', () => {
@@ -155,6 +155,18 @@ test('status: the fix that is printed finds the very program that was read, by i
   assert.match(w.cli(...words(plain)).out, new RegExp(` --repo ${w.folder} `))
 })
 
+test('fix: where some of the checks that failed name no job, the brief and the terminal say which', () => {
+  const at = 'https://github.com/BirchDesignLab/centimanus/actions/runs/5'
+  const rollup = [['unit', `${at}/job/1`], ['whole `run`', at], ['ext', 'https://ci.example.test/9']].map(([name, detailsUrl]) => ({ name, workflowName: '', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl }))
+  const w = world({ rollup })
+  assert.match(w.cli('fix', 'site', 'A').out, /-fix\.md\n {2}no log is in it of whole `run`, ext: they name no job of this repository\n/)
+  assert.match(w.brief(), /\n### No log of these\n\nThey name no job of this repository, so no log could be asked for:\n\n```text\nwhole `run`\next\n```\n/)
+  assert.doesNotMatch(w.brief(), /No log could be asked for: none/)
+  const all = world()
+  assert.doesNotMatch(all.cli('fix', 'site', 'A').out, /no log/)
+  assert.doesNotMatch(all.brief(), /No log/)
+})
+
 test('status: while the checks run there is nothing to merge yet, and with none open nothing more is asked', () => {
   const w = world({ rollup: RUNNING })
   const { out } = w.cli('status', 'site')
@@ -170,8 +182,8 @@ test('status and fix: a run that stopped is named before another is started; one
   w.ran({ how: 'capped' })
   const lines = waiting(w.cli('status', 'site').out).split('\n')
   assert.match(lines[1] as string, new RegExp(`; its newest run, ${RUN}, ended without finishing \\(capped\\): see to that one before another is started$`))
-  assert.match(lines[3] as string, new RegExp(`npm run engine -- wait ${RUN} {3}\\(`))
-  assert.match(lines[4] as string, /conduct -- fix site A {3}\(only once that run is settled: /)
+  assert.match(lines[3] as string, new RegExp(`npm run engine -- wait ${RUN} {3}# `))
+  assert.match(lines[4] as string, /conduct -- fix site A {3}# only once that run is settled: /)
   assert.match(w.cli('fix', 'site', 'A').out, new RegExp(`first\\n {2}- see to run ${RUN}, which ended without finishing \\(capped\\): npm run engine -- wait ${RUN}\\n`))
   const live = world()
   live.ran()
@@ -333,7 +345,7 @@ test('fix: where conflicts are refused, the way by hand is there, quoted for bot
   const lines = by({ repo: 'my app' })
   assert.match(lines[0] as string, /say --on claude\. Or by hand, in the step's folder, with its branch checked out and nothing uncommitted:$/)
   const folder = /-C ("[^"]*\/my app-site-a") /.exec(lines[1] ?? '')?.[1] ?? assert.fail(lines[1])
-  assert.deepEqual(lines.slice(1), [`  git -C ${folder} fetch origin main`, `  git -C ${folder} merge origin/main   (then settle each conflict, and commit)`, `  git -C ${folder} push origin site-a`])
+  assert.deepEqual(lines.slice(1), [`  git -C ${folder} fetch origin main`, `  git -C ${folder} merge origin/main   # then settle each conflict, and commit`, `  git -C ${folder} push origin site-a`])
   assert.equal(by({}, '--on', 'codex').length, 4)
   assert.equal(by({ step: { builds: undefined } }).length, 4)
 })

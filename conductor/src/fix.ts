@@ -15,7 +15,7 @@ import { put } from '../../records/src/records.ts'
 import { branchOf, projectOf } from '../../records/src/where.ts'
 import { BRIEF_KIND } from './add.ts'
 import { actionsOf, isRed, standingText } from './checks.ts'
-import type { Standing } from './checks.ts'
+import type { Check, Standing } from './checks.ts'
 import { call } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { vendorOf } from './forecast.ts'
@@ -56,6 +56,9 @@ const plain = (log: string): string =>
   bare(log.replace(/\r\n?/g, '\n').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, ''))
     .replace(/[^\P{Cc}\n\t]|[\ud800-\udfff\u202a-\u202e\u2066-\u2069]/gu, '')
     .trimEnd()
+
+// The checks that failed and name no job of the pull request's repository: there is no log to ask for.
+const jobless = (standing: Standing, pull: string): Check[] => (standing.checks.is === 'failed' ? standing.checks.failed.filter((f) => !actionsOf(f.url, pull)?.job) : [])
 
 /** The end of each failed job's log, for the jobs that a check of this pull request names. */
 export function logsOf(standing: Standing, pull: string, repo: string, gh: Runner): Log[] {
@@ -117,6 +120,8 @@ export function fixBrief(o: { step: Step; program: Program; pr: PrRef; standing:
       if (log.text === null) out.push(`It could not be read: ${log.why}.`)
       else out.push(...(log.cut > 0 ? [`This is its end: the ${log.cut} characters before it were left out.`] : []), fenced(log.text))
     }
+    const none = jobless(standing, pr.url)
+    if (o.logs.length > 0 && none.length > 0) out.push('### No log of these', 'They name no job of this repository, so no log could be asked for:', fenced(none.map((f) => oneLine(f.name)).join('\n')))
     if (o.logs.length === 0) out.push('No log could be asked for: none of these checks names a job of this repository.')
     out.push(
       '## What to do',
@@ -174,7 +179,7 @@ export function fix(argv: string[], io: Io): number {
   const branch = quote(step.branch ?? '', 'the branch')
   if (standing.conflicts === 'yes' && on !== 'claude') return wrong([`pull request #${pr.number} ${standingText(standing, program.base).replace(/^; /, '')}. A merge is kept in git's own folder, and a Codex seat cannot write there from a worktree: say --on claude. Or by hand, in the step's folder, with its branch checked out and nothing uncommitted:`,
     `git -C ${at} fetch origin ${quote(program.base, 'the base')}`,
-    `git -C ${at} merge ${quote(`origin/${program.base}`, 'the base')}   (then settle each conflict, and commit)`,
+    `git -C ${at} merge ${quote(`origin/${program.base}`, 'the base')}   # then settle each conflict, and commit`,
     `git -C ${at} push origin ${branch}`,
   ].join('\n  '))
   if (on === undefined) return wrong(`which vendor built ${id} is not known: say --on claude or --on codex`)
@@ -203,7 +208,8 @@ export function fix(argv: string[], io: Io): number {
   }
 
   io.out(`brief ${record}: version ${kept.id} (project ${project})\n  ${file.replace(/\\/g, '/')}\n`)
-  if (standing.checks.is === 'failed' && logs.length === 0) io.out('  no log is in it: none of these checks names a job of this repository\n')
+  const none = jobless(standing, pr.url)
+  if (none.length > 0) io.out(logs.length === 0 ? '  no log is in it: none of these checks names a job of this repository\n' : `  no log is in it of ${none.map((f) => oneLine(f.name)).join(', ')}: they name no job of this repository\n`)
   for (const log of logs) {
     if (log.text === null) io.out(`  the log of job ${log.job} is not in it: ${log.why}\n`)
     else if (log.cut > 0) io.out(`  the log of job ${log.job} was cut to its end: ${log.cut} characters were left out\n`)

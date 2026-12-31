@@ -320,9 +320,10 @@ test('a pull request that cannot be merged is drawn as stopped and is to be mend
   const w = item(v, 'red:a')
   assert.deepEqual([itemTitle(v, w), freeWords(v, w, null), tickable(w), itemTargets(v, w)], ['Mend a', 'Its pull request failed its checks', false, ['a']])
   assert.deepEqual(waitingCommands(v, w, null).commands.map((c) => commandLine(c).command), ['gh run rerun 5 --failed --repo o/r', 'npm run conduct -- fix site a --project example'])
+  assert.equal(commandLine(w.commands[0] as string).note, 'free: a check can fail by chance')
   // An address is no command to copy: the step has it as a link.
   const outside = stood({ head: null, conflicts: 'no', checks: { is: 'failed', running: false, failed: [{ name: 'ext', url: 'https://ci.example.test/9' }] } })
-  assert.ok(item(outside, 'red:a').commands.includes('see https://ci.example.test/9'))
+  assert.ok(item(outside, 'red:a').commands.includes('# see https://ci.example.test/9'))
   assert.deepEqual(waitingCommands(outside, item(outside, 'red:a'), null).commands.map((c) => commandLine(c).command), ['npm run conduct -- fix site a --project example'])
   assert.deepEqual(waitingCommands(v, w, STALE).commands, [])
   const held = stood(failing(['Build']), { held: { a: 'lane two' } })
