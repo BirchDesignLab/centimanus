@@ -351,7 +351,7 @@ function keep(m: Made, a: Args, records: string, io: Io): number {
   }
   if (show) io.out(`--show: nothing was written. This is what would be written to program ${m.name} (project ${m.project}).\n`)
   if (!c.program) io.out(`the program is as it is kept; the plan's words are new\n`)
-  else if (!words.same) io.out(`the plan's words are new\n`)
+  else if (!words.same) io.out(`the words of the plan go in as ${PLAN_KIND} ${m.name}\n`)
   io.out(changeText(c))
   if (c.program) io.out(`${JSON.stringify(m.next, null, 2)}\n`)
   if (show) return 0
