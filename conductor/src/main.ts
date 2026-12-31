@@ -408,14 +408,18 @@ const openNew = (file: string): DatabaseSync => openFile(file)
 
 const pad = (s: string, n: number): string => s + ' '.repeat(Math.max(0, n - s.length))
 
+// Words from a run, a brief or a program on the one line they are printed in: a line break is a space,
+// and other control characters, the ones that turn the reading direction among them, are left out.
+const oneLine = (s: string): string => s.replace(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/g, ' ').replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, '')
+
 export function statusText(program: Program, states: StepState[], env: Pick<Env, 'exists'>): string {
   const out: string[] = []
   const wide = Math.max(...program.steps.map((s) => s.id.length))
   const kindWide = Math.max(...states.map((s) => s.kind.length))
-  out.push(`${program.name}  ${program.repo}  base ${program.base}  ${program.atOnce} at once`)
+  out.push(oneLine(`${program.name}  ${program.repo}  base ${program.base}  ${program.atOnce} at once`))
   if (states.every((s) => s.kind === 'not known')) out.push('', 'Nothing is known: every step is not known, so nothing is ready and nothing is done. The reasons are below; fix them and ask again.')
   out.push('', 'Steps')
-  for (const st of states) out.push(`  ${pad(st.step, wide)}  ${pad(st.kind, kindWide)}  ${st.reason}`)
+  for (const st of states) out.push(`  ${pad(st.step, wide)}  ${pad(st.kind, kindWide)}  ${oneLine(st.reason)}`)
 
   const waiting = queue(states, program)
   out.push('', 'Waiting on you')
@@ -438,7 +442,7 @@ export function statusText(program: Program, states: StepState[], env: Pick<Env,
     out.push(`  ${s.id}${s.kind === 'session' ? '  (session)' : ''}`)
     out.push(`      ${commandFor(s, program)}`)
     const folder = stepFolder(s, program)
-    if (!env.exists(folder)) out.push(`      first: make the worktree ${folder} on branch ${s.branch ?? s.id}`)
+    if (!env.exists(folder)) out.push(oneLine(`      first: make the worktree ${folder} on branch ${s.branch ?? s.id}`))
   }
   return `${out.join('\n')}\n`
 }

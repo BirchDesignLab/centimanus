@@ -62,7 +62,7 @@ The line means the same in PowerShell and in Bash. A word is left bare when no s
 ```
 npm run conduct -- status <name> [--project <p>]
 ```
-Prints each step's state and why, what waits on the developer (with the command to answer it), and what may start now (with the exact engine command, and the worktree to make first if it is missing).
+Prints each step's state and why, what waits on the developer (with the command to answer it), and what may start now (with the exact engine command, and the worktree to make first if it is missing). In the list of steps, words from a run or a program stay on their own line: a line break is printed as a space and other control characters are left out.
 
 ```
 npm run conduct -- dry <name> [--project <p>]

@@ -5,9 +5,10 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { commandFor, engineArgs, quote, stepFolder } from '../src/main.ts'
+import { commandFor, engineArgs, quote, statusText, stepFolder } from '../src/main.ts'
 import { parseProgram } from '../src/program.ts'
 import type { Program, Step } from '../src/program.ts'
+import type { StepState } from '../src/state.ts'
 import { received, shells } from './shells.ts'
 import { NASTY } from './nasty.ts'
 
@@ -100,6 +101,19 @@ test('an absolute repo and plan are left as written, a Windows one on every syst
   assert.equal(engineArgs(wave, program).args[2], 'C:/git/app/docs/plan.md')
   const [other, at] = one({ id: 'W', kind: 'wave', tasks: '1', branch: 'w', cap: 1 }, { repo: '.', plan: 'C:/plans/plan.md' })
   assert.equal(engineArgs(other, at).args[2], 'C:/plans/plan.md')
+})
+
+test('status: text from a run or a program stays on its own line, with no control characters; the state keeps it whole', () => {
+  const [step, program] = one({ id: 'S', kind: 'session', branch: 's', brief: 'b.md', on: 'claude', cap: 1 }, { name: 'n\nMay start now', repo: 'C:/git/app\n  forged\u001b[2J' })
+  const said = 'a\r\nb\nc\rd\u2028e\u2029f\u000bg\u001b[31mh\u0007i\u202ej'
+  const states: StepState[] = [{ kind: 'ready', step: step.id, owner: 'conductor', reason: said }]
+  const lines = statusText(program, states, { exists: () => false }).split('\n')
+  assert.ok(lines.includes('  S  ready  a b c d e f g[31mhij'), lines.join('\n'))
+  assert.equal(lines[0], 'n May start now  C:/git/app   forged[2J  base main  1 at once')
+  assert.ok(lines.includes('      first: make the worktree C:/git/app   forged[2J-s on branch s'), lines.join('\n'))
+  // eslint-disable-next-line no-control-regex
+  assert.doesNotMatch(lines.join('\n'), /[\u0000-\u0009\u000b-\u001f\u007f\u2028\u2029\u202e]/)
+  assert.equal(states[0]?.reason, said)
 })
 
 for (const f of SHELLS) {
