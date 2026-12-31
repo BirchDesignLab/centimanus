@@ -170,21 +170,16 @@ export function decisionIn(text: string): Decision {
   return { item: (m[1] as string).trim(), decision: (m[2] as string).trim(), reason: (m[3] as string).trim() }
 }
 
-// The items a stop of the kit's task takes a decision on, or null when it takes none. Read in sdd-task.js
-// of tare 1.7.26 (its answers, applyController and fix loop):
-// - a ruler that escalated: each item it escalated.
-// - the first fix round: what the review found, by the review's own ids, which are looked up before that
-//   round begins. A gate's finding (`gate-0-1`) and an implementer's concern (`IC1`) are not looked up there.
-// - a later round: none. A decision on a finding of the first review would change the first round's call,
-//   and have it made again on a tree that is past it; one on a later finding is looked up by nobody.
-// `noCode` is never set: with every finding decided the round is not begun, and with one left a commit is due.
+// The items a stop of the kit's task takes a decision on, or null when it takes none: what a ruler escalated,
+// and nothing else. At a fixer's round none (tare 1.7.26, the fix loop of sdd-task.js): the kit puts what is
+// open in that round into the same `parked` as what was parked before it, with nothing to tell them apart, so
+// what a ruling there would close cannot be named. That answer is written into the args.
 // A copy is in server/src/left.ts, and a test holds the two to each other.
 export function decidable(name: string | null, p: Pick<Prior, 'how' | 'next' | 'outcome' | 'result'>): string[] | null {
   if ((name !== 'sdd-task' && name !== 'sdd-wave') || p.how !== 'returned' || p.next !== 'answer') return null
+  if (p.outcome?.stopPoint !== 'ruler-concerns' && p.outcome?.stopPoint !== 'ruler-review') return null
   const stop = name === 'sdd-wave' ? obj(obj(p.result)?.stop) : obj(p.result)
-  const at = p.outcome?.stopPoint
-  const list = (v: unknown, id: string): string[] => (Array.isArray(v) ? v : []).map((x) => String(obj(x)?.[id] ?? '').replace(/^\[|\]$/g, '').trim())
-  const ids = at === 'ruler-concerns' || at === 'ruler-review' ? list(stop?.escalated, 'item') : at === 'fixer-r1' ? list(stop?.parked, 'id').filter((id) => /^(spec|quality|critic):/.test(id)) : []
+  const ids = (Array.isArray(stop?.escalated) ? stop.escalated : []).map((x) => String(obj(x)?.item ?? '').replace(/^\[|\]$/g, '').trim())
   const all = [...new Set(ids)].filter((id) => id !== '')
   return all.length ? all : null
 }
@@ -280,7 +275,7 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; de
   }
   if (!a || !at) return { refused: `run ${p.runId} did not stop at a point an answer goes to` }
   // At a fixer round a ruling is wanted on what is open, and not words alone.
-  if (/^fixer-r/.test(at) && !decisions.length) return { refused: `run ${p.runId} stopped at ${at}: its answer is a ruling with a decision for each item. ${howTo ? `Pass ${howTo}` : 'Write it into the args and pass --args'}` }
+  if (/^fixer-r/.test(at)) return { refused: `run ${p.runId} stopped at ${at}: its answer is a ruling with a decision for each item. Write it into the args and pass --args` }
   const entries = decisions.length ? [{ at, ...(o.answers.length ? { text: o.answers.join('\n\n') } : {}), decisions }] : o.answers.map((text) => ({ at, text }))
   const added = `${decisions.length ? `${decisions.length} decision(s)${o.answers.length ? ' and an answer' : ''}` : `${entries.length} answer(s)`} added`
   if (name === 'sdd-task') {

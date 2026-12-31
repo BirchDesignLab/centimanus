@@ -254,19 +254,18 @@ test('decisions on what a ruler escalated go in as the kit has them, for a task 
   assert.ok(!got.says.join().includes('use the enum'), 'a reason is in no line that is printed')
   const both = planned(planOf('sdd-task', ruler, { answers: ['a', 'b'], decisions, head: null }))
   assert.deepEqual((both.args as { answers: unknown[] }).answers.at(-1), { at: 'ruler-review', text: 'a\n\nb', decisions })
-  const wave = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w' }, result: { status: 'stopped', stop: { task: 3, ...escalated } } }, { answers: [], decisions, head: null }))
-  assert.deepEqual((wave.args as { answers: unknown }).answers, { '3': [{ at: 'ruler-review', decisions }] })
+  const wave = planned(planOf('sdd-wave', { ...ruler, args: { wave: 'w', answers: { '2': [{ at: 'implementer', text: 'of two' }], '3': [{ at: 'implementer', text: 'first' }] } }, result: { status: 'stopped', stop: { task: 3, ...escalated } } }, { answers: [], decisions, head: null }))
+  assert.deepEqual((wave.args as { answers: unknown }).answers, { '2': [{ at: 'implementer', text: 'of two' }], '3': [{ at: 'implementer', text: 'first' }, { at: 'ruler-review', decisions }] })
 })
 
-test('the first fixer round takes decisions on what the review found, and on nothing the kit does not look up; a later round takes none', () => {
-  const result = { status: 'stopped', stopped: 'fixer-r1', parked: [{ id: 'spec:S1' }, { id: 'gate-0-1' }, { id: 'IC1' }, { id: 'critic:C2' }] }
-  const p: Prior = { ...ruler, outcome: { what: 'stopped', stopPoint: 'fixer-r1' }, args: { task: 3 }, result }
-  assert.deepEqual(decidable('sdd-task', p), ['spec:S1', 'critic:C2'])
-  const decisions = [D('spec:S1'), D('critic:C2', 'fix')]
-  assert.deepEqual((planned(planOf('sdd-task', p, { answers: [], decisions, head: null })).args as { answers: unknown }).answers, [{ at: 'fixer-r1', decisions }])
-  assert.match(refusal(planOf('sdd-task', p, { answers: ['words alone'], head: null })), /ruling with a decision.*--decide.*spec:S1, critic:C2/)
-  for (const at of ['fixer-r2', 'fixer-pre', 'gate-0', 'precondition:ruler-review']) assert.equal(decidable('sdd-task', { ...p, outcome: { what: 'stopped', stopPoint: at } }), null, at)
-  assert.equal(decidable('sdd-task', { ...p, result: { ...result, parked: [{ id: 'gate-0-1' }] } }), null, 'only a gate\'s')
+test('a fixer round takes no decision: the kit does not tell what is open in it from what was parked before', () => {
+  const p: Prior = { ...ruler, args: { task: 3 }, result: { status: 'stopped', parked: [{ id: 'spec:S1' }, { id: 'gate-0-1' }], escalated: [{ item: 'spec:S1' }] } }
+  for (const at of ['fixer-r1', 'fixer-r2', 'fixer-pre', 'gate-0', 'precondition:ruler-review']) {
+    const stopped = { ...p, outcome: { what: 'stopped' as const, stopPoint: at } }
+    assert.equal(decidable('sdd-task', stopped), null, at)
+    assert.match(refusal(planOf('sdd-task', stopped, { answers: [], decisions: [D('spec:S1')], head: null })), /left nothing that --decide settles/)
+  }
+  assert.match(refusal(planOf('sdd-task', { ...p, outcome: { what: 'stopped', stopPoint: 'fixer-r1' } }, { answers: ['words alone'], head: null })), /ruling with a decision.*pass --args/)
 })
 
 test('decisions are refused before anything is paid for: another item, one left out, one twice, another word, no reason, a stop that takes none, a review', () => {
