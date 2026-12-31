@@ -192,6 +192,10 @@ Engine options: a step names the engine's own options as fields, and `status` pr
 | `wait` | `--wait` | wave, session | true or false |
 | `timeoutMin` | `--timeout-min` | wave, session | minutes above 0 |
 | `then` | `--then` | wave, session | `push` or `pr` |
+| `review` | `--review` | wave | `claude`, `codex` or `none` |
+| `reviewCap` | `--review-cap` | wave | a whole number, 1 or more |
+
+A wave with `then: pr` is reviewed as a whole branch before its pull request is opened, by the vendor that did not build unless `review` says otherwise, with a cap of its own ([the engine's rule](../engine/README.md#the-review-before-a-pull-request)). While that review runs the step is `running`; where it stops or does not approve, the step is `stopped`. `dry` counts its calls once for each such wave, up to `reviewCap`, and has no figure for its minutes or its window points.
 
 The names say what an option does, never which vendor: `on` alone names the vendor, and the engine maps each option to that vendor's seat. `check` holds each value to its shape only. Which options go together (`then` with `readOnly`, say) is the engine's to rule when the command runs, so that rule lives in one place. The table is `ENGINE_OPTIONS` in `src/program.ts`; a new engine option is one row there.
 

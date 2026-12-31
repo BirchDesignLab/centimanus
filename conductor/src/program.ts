@@ -37,11 +37,13 @@ export type Step = {
   wait?: boolean
   timeoutMin?: number
   then?: 'push' | 'pr'
+  review?: 'claude' | 'codex' | 'none'
+  reviewCap?: number
 }
 
 // What a value of an engine option must look like: a non-empty string, true or false (printed as a
-// bare flag when true, left out when false), minutes above 0, or one of a list.
-export type OptionShape = 'text' | 'flag' | 'minutes' | readonly string[]
+// bare flag when true, left out when false), minutes above 0, a whole number of 1 or more, or one of a list.
+export type OptionShape = 'text' | 'flag' | 'minutes' | 'count' | readonly string[]
 export type EngineOption = { key: keyof Step; flag: string; kinds: readonly ('wave' | 'session')[]; shape: OptionShape }
 
 // The engine's own options a step may name, one row each: the step's field, the flag it is printed
@@ -53,7 +55,7 @@ export type EngineOption = { key: keyof Step; flag: string; kinds: readonly ('wa
 // Claude and the same step on Codex take the same options (the engine maps each to its seat).
 // A new engine option is one row here, its field on Step, a case in program.test.ts and a line in
 // the README. Mirrors parseBrief (engine/src/brief.ts), parseWave (engine/src/wave.ts) and parseRun
-// (engine/src/launch.ts), read 12-18-26; copied, not imported.
+// (engine/src/launch.ts), read 12-18-26, the review's two 12-31-26; copied, not imported.
 export const ENGINE_OPTIONS: readonly EngineOption[] = [
   { key: 'builds', flag: '--builds', kinds: ['wave'], shape: 'text' },
   { key: 'commit', flag: '--commit', kinds: ['wave'], shape: 'text' },
@@ -66,16 +68,20 @@ export const ENGINE_OPTIONS: readonly EngineOption[] = [
   { key: 'wait', flag: '--wait', kinds: ['wave', 'session'], shape: 'flag' },
   { key: 'timeoutMin', flag: '--timeout-min', kinds: ['wave', 'session'], shape: 'minutes' },
   { key: 'then', flag: '--then', kinds: ['wave', 'session'], shape: ['push', 'pr'] },
+  // The review of a wave's branch before its pull request (then: pr): who makes it, and its own cap.
+  { key: 'review', flag: '--review', kinds: ['wave'], shape: ['claude', 'codex', 'none'] },
+  { key: 'reviewCap', flag: '--review-cap', kinds: ['wave'], shape: 'count' },
 ]
 
 export const fits = (shape: OptionShape, v: unknown): boolean =>
   shape === 'text' ? typeof v === 'string' && v.trim() !== ''
     : shape === 'flag' ? typeof v === 'boolean'
       : shape === 'minutes' ? typeof v === 'number' && Number.isFinite(v) && v > 0
-        : typeof v === 'string' && shape.includes(v)
+        : shape === 'count' ? Number.isInteger(v) && (v as number) > 0
+          : typeof v === 'string' && shape.includes(v)
 
 export const shapeText = (shape: OptionShape): string =>
-  shape === 'text' ? 'a non-empty string' : shape === 'flag' ? 'true or false' : shape === 'minutes' ? 'a number of minutes above 0' : shape.map((v) => `"${v}"`).join(' or ')
+  shape === 'text' ? 'a non-empty string' : shape === 'flag' ? 'true or false' : shape === 'minutes' ? 'a number of minutes above 0' : shape === 'count' ? 'a positive whole number' : shape.map((v) => `"${v}"`).join(' or ')
 
 // The flags a step's options print as, in the table's order. A flag set false prints nothing.
 export function optionArgs(step: Step): string[] {

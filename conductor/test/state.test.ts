@@ -654,6 +654,18 @@ test('a run that surely ended and is not known in what it came to holds no slot,
   assert.deepEqual([mayStart(unsure, one), queue(unsure, one)], [[], []])
 })
 
+test('a wave whose launch reviews its branch: running while the review runs, stopped where it stops, and in review once its pull request is open', () => {
+  const wave = run('en_w')
+  const kindOf = (newest: Run, prs: PullRequest[] = []) => at(stateOf(small, facts({ prs, runs: { A: [newest, wave] } })), 'A').kind
+  assert.equal(kindOf({ ...live('en_1'), isReview: true }), 'running')
+  assert.equal(kindOf({ ...live('en_1'), isReview: true }, [pr(1, 'a')]), 'running', 'also with a pull request that is open already')
+  assert.equal(kindOf({ ...died('en_1'), isReview: true }), 'stopped')
+  assert.equal(kindOf(review({ what: known('stopped'), next: known('answer'), stopPoint: known('reviewer') })), 'stopped')
+  assert.equal(kindOf(review({ what: known('stopped'), next: known('adjudicate') })), 'stopped')
+  assert.equal(kindOf(review({})), 'waits', 'approved, with its pull request still to be opened')
+  assert.equal(kindOf(review({}), [pr(1, 'a')]), 'in review')
+})
+
 test('a stopped review is told from another stopped run, for the command it goes on with', () => {
   const stopped = { what: known('stopped'), next: known('answer'), stopPoint: known('reviewer'), asks: known(['q']) }
   const mark = (r: Run): unknown => {

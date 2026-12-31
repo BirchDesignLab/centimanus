@@ -186,6 +186,7 @@ function figures(w: WhatIf): string[] {
   const cost = (name: string, text: string, source: string): void => void out.push(`  ${name}: ${text}`, `      source: ${source}`)
   cost('calls a task', rangeText(c.callsPerTask), c.callsPerTask.source)
   cost('minutes a task', rangeText(c.minutesPerTask), c.minutesPerTask.source)
+  cost("calls of a branch's review", rangeText(c.reviewCalls), c.reviewCalls.source)
   for (const v of ['claude', 'codex'] as const) cost(`${v} window points a call`, `${c.windowPerCall[v].median}, and one call has moved it ${c.windowPerCall[v].high}`, c.windowPerCall[v].source)
   cost('wait for a merge', `${c.mergeWaitMinutes.median} minute${s(c.mergeWaitMinutes.median)}`, c.mergeWaitMinutes.source)
   if (c.session === null) out.push('  a session step: no figure')

@@ -224,6 +224,8 @@ const OPTION_CASES: Record<string, { good: unknown; bad: unknown; kinds: StepKin
   wait: { good: false, bad: null, kinds: ['wave', 'session'] },
   timeoutMin: { good: 90, bad: 0, kinds: ['wave', 'session'] },
   then: { good: 'pr', bad: 'merge', kinds: ['wave', 'session'] },
+  review: { good: 'none', bad: 'yes', kinds: ['wave'] },
+  reviewCap: { good: 3, bad: 2.5, kinds: ['wave'] },
 }
 const AT: Record<StepKind, number> = { wave: 0, you: 1, session: 3 }
 

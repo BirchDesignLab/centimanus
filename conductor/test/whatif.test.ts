@@ -465,7 +465,7 @@ test('work that may be done already is no known difference', () => {
 test('the costs are printed with every source, a session step\'s own as well', () => {
   const p = program([{ id: 's', kind: 'session', branch: 'b-s' }])
   const text = whatIfText(compare(p, {}, []))
-  for (const source of [COSTS.callsPerTask, COSTS.minutesPerTask, COSTS.windowPerCall.claude, COSTS.windowPerCall.codex, COSTS.mergeWaitMinutes].map((c) => c.source)) assert.ok(text.includes(source))
+  for (const source of [COSTS.callsPerTask, COSTS.minutesPerTask, COSTS.reviewCalls, COSTS.windowPerCall.claude, COSTS.windowPerCall.codex, COSTS.mergeWaitMinutes].map((c) => c.source)) assert.ok(text.includes(source))
   const costs = { ...COSTS, session: { calls: range(1, 2, 'a made-up count'), minutes: range(3, 4, 'a made-up clock') } }
   const w = whatIf(p, facts(p), [{ kind: 'merged', step: 's' }], costs)
   assert.deepEqual(w.forecast.difference.calls, { is: 'less', lo: 1, hi: 2, steps: ['s'] })

@@ -127,6 +127,10 @@ test('a row is a step: an empty Kind is a wave, tasks and needs lose their space
   assert.deepEqual(s, [{ id: 's', kind: 'session', branch: 'b', brief: 'brief.md', on: 'codex', cap: 2, readOnly: true, web: false, timeoutMin: 1.5, then: 'push' }])
 })
 
+test("a wave's review is said in the table like any option: who makes it, and its cap as a number", () => {
+  assert.deepEqual(stepsOf('| step | tasks | then | review | review-cap |', '|---|---|---|---|---|', '| a | F1 | pr | codex | 6 |'), [{ id: 'a', kind: 'wave', tasks: 'F1', then: 'pr', review: 'codex', reviewCap: 6 }])
+})
+
 test('a need said by its step alone is merged: for a step with a branch and done: for a you step; the others are taken as they are', () => {
   const got = rowSteps(read('| step | kind | needs |', '|---|---|---|', '| a | | |', '| s | session | a |', '| go | you | s |', '| z | | go, kept, keptGo, merged:a, done:a, ruled:x, nobody |'), [{ id: 'kept', kind: 'wave' }, { id: 'keptGo', kind: 'you' }])
   assert.deepEqual(got.steps.map((s) => s.raw.needs), [undefined, ['merged:a'], ['merged:s'], ['done:go', 'merged:kept', 'done:keptGo', 'merged:a', 'done:a', 'ruled:x', 'merged:nobody']])
