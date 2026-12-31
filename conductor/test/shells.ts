@@ -26,10 +26,11 @@ function folder(): string {
   return dir
 }
 
-// What an outer `npm test` leaves in the environment would tell the inner npm where to look.
+// What an outer `npm test` leaves in the environment would tell the inner npm where to look, and a
+// PSModulePath of PowerShell 7 keeps Windows PowerShell from its own commands.
 function env(): NodeJS.ProcessEnv {
   const e: NodeJS.ProcessEnv = {}
-  for (const [k, v] of Object.entries(process.env)) if (!/^npm_/i.test(k)) e[k] = v
+  for (const [k, v] of Object.entries(process.env)) if (!/^(npm_|psmodulepath$)/i.test(k)) e[k] = v
   e.npm_config_update_notifier = 'false'
   return e
 }
