@@ -368,6 +368,10 @@ test('meanwhile no step that needs it is started, and another that is clear is; 
 })
 
 test('anything else against such a step stops it at once, and so does its end', async (t) => {
+  const v = viewWith({ steps: [step('a')], runs: { a: [other('en_done00000001', { what: known('complete') })] } })
+  assert.equal(turnOf(v, ['a'], new Set(), new Set(['a'])).is, 'wait')
+  v.waiting.items.push({ ...v.waiting.items[0], kind: 'something new', text: 'and this' } as never)
+  assert.deepEqual(turnOf(v, ['a'], new Set(), new Set(['a'])), { is: 'stop', step: 'a', why: 'and this' })
   const r = rig(t, { steps: [step('a'), step('b', ['a'])] })
   await r.yes()
   await r.finish('a', { pr: false })

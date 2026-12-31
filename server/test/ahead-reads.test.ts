@@ -36,7 +36,8 @@ function world(t: TestContext, steps: Record<string, unknown>[], atOnce: number)
       at.is(first + 1)
       return { ok: true, out: JSON.stringify(prs) }
     }
-    const view = readWork('site', 'example', { records, data: r.data, gh, alive: () => true }, r.clock)
+    const env = { records, data: r.data, gh, alive: () => true, usual: r.data }
+    const view = readWork('site', 'example', env, r.clock)
     at.is(first + 2)
     // What an engine's end leads to is there before the answer is, as from a process that takes its time.
     await new Promise((go) => setTimeout(go, 5))

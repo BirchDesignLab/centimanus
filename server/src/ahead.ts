@@ -345,11 +345,11 @@ export function createAhead(o: AheadOptions): AheadGo {
 
   // ---------- what may start ----------
 
-  // The launches for a step of this build, its own and those the person began here by hand. `opens`: since when its
+  // The launches for a step of this build: its own, and for any other step those the person began here by hand. `opens`: since when its
   // engine has ended well, where it was to open a pull request. A run gone on from is a step's by the atlas alone.
   const launches = (s: Ahead): Launched[] => [
     ...s.started.map((r) => ({ step: r.step, run: r.run, out: r.out, opens: coversIn(s, r.step).then === 'pr' ? r.ended : null })),
-    ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null }])),
+    ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program || s.started.some((r) => r.step === b.step?.id)) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null }])),
   ]
   // `before`: the launches as this read of the atlas began. One that ended while it was read counts as out for it:
   // the runs are read first and GitHub is asked after, so the two halves need not go together.
