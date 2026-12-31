@@ -35,8 +35,8 @@ setTimeout(() => {
   else process.stdout.write(event({ type: 'result', is_error: false, result: 'my token is ' + process.env.${NAME} }))
 }, 50)`
 
-// `value`: what the stand-in for reg.exe comes to when the value itself is asked for.
-function world(o: { codexRefuses?: boolean; value?: () => { status: number | null; stdout?: unknown } } = {}): World {
+// `value`: what the stand-in for reg.exe comes to when the value itself is asked for, the nth time.
+function world(o: { codexRefuses?: boolean; value?: (nth: number) => { status: number | null; stdout?: unknown } } = {}): World {
   const r = repo()
   const children: Child[] = []
   const out: string[] = []
@@ -58,7 +58,7 @@ function world(o: { codexRefuses?: boolean; value?: () => { status: number | nul
     query: (_bin, _args, options) => {
       if (options.stdio === 'ignore') return { status: 0 }
       reads++
-      return o.value ? o.value() : { status: 0, stdout: REG }
+      return o.value ? o.value(reads) : { status: 0, stdout: REG }
     },
   }
   process.env.CENTIMANUS_DATA = r.data
@@ -116,7 +116,7 @@ test("the user's token is in the environment of each Claude call and nowhere els
     // The ping, `works`, `fails` and the call with no label.
     const calls = w.of('/bin/claude', '-p')
     assert.deepEqual(calls.map((c) => c.env[NAME]), [TOKEN, TOKEN, TOKEN, TOKEN])
-    assert.equal(w.reads(), 4, 'read once for each call, and kept for none')
+    assert.equal(w.reads(), 5, 'read once by the check and once for each call, and kept for none')
     assert.deepEqual([w.of('/bin/claude', 'auth').length, w.of('/bin/codex', 'login').length, w.of('/bin/codex', 'exec').length], [1, 1, 1])
     for (const c of w.children.filter((x) => !calls.includes(x))) assert.ok(!JSON.stringify(c.env).includes(TOKEN) && !(NAME in c.env), `${c.bin} ${c.args[0]}`)
 
@@ -149,11 +149,12 @@ test('a token that is gone, empty or cannot be understood by the time of the cal
     ['could not be read', () => { throw new Error(TOKEN) }],
   ]
   for (const [how, value] of cases) {
-    const w = world({ value })
+    // Good when the launch is checked, and lost right after.
+    const w = world({ value: (nth) => (nth === 1 ? { status: 0, stdout: REG } : value()) })
     assert.equal(await start(w, [], {}), 0)
     assert.equal(w.of('/bin/claude', '-p').length, 0, how)
-    // The ping, then the one call and the one more try that any process gets that could not be started.
-    assert.equal(w.reads(), 3, how)
+    // The check, the ping, then the one call and the one more try that any process gets that could not be started.
+    assert.equal(w.reads(), 4, how)
     const said = `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run claude auth login, then go again`
     assert.ok(w.out.some((l) => l.includes(`failed (${said})`)), 'the ping says it')
     const journal = fs.readFileSync(path.join(w.r.dir, 'sandbox', 'engine', runIdOf(w), 'journal.jsonl'), 'utf8')

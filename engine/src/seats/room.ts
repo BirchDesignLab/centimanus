@@ -17,7 +17,8 @@ export type SignInOptions = {
   query?: (bin: string, args: string[], options: SpawnSyncOptions) => { status: number | null; stdout?: unknown }
 }
 // `signed in with user token`: neither this process nor the CLI's own login signs Claude in, and a token
-// is set for the user. A Claude call is then given it as it starts (seats/claude.ts, `readUserToken`).
+// that a call can use is set for the user. A Claude call is then given it as it starts (seats/claude.ts,
+// `readUserToken`).
 export type SignIn = 'signed in' | 'signed in with user token' | 'signed out' | 'failed' | 'timed out'
 export const isSignedIn = (s: SignIn): boolean => s === 'signed in' || s === 'signed in with user token'
 export const login = { claude: 'claude auth login', codex: 'codex login' }
@@ -37,10 +38,12 @@ function askUserToken(reading: Pick<SpawnSyncOptions, 'stdio' | 'encoding'>, o?:
   })
 }
 
-// Only the exit status answers whether the name exists. The check never pipes the value into the engine.
+// Only the exit status answers whether the name exists. One that is there is then read once, by the same
+// rules as for a call, and dropped: an empty or unreadable one is no sign-in, and found out here it costs
+// nothing. Later, the other vendor's calls would have been paid for first.
 function userHasToken(o?: SignInOptions): boolean {
   try {
-    return askUserToken({ stdio: 'ignore' }, o)?.status === 0
+    return askUserToken({ stdio: 'ignore' }, o)?.status === 0 && 'token' in readUserToken(o)
   } catch {
     return false
   }

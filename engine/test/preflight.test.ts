@@ -190,14 +190,14 @@ test('sign-in: check each settled vendor once, skipping the vendor replaced by f
   assert.deepEqual(calls, ['/bin/claude auth status'])
 })
 
-// signin-status.mjs: claude.txt. The user's token counts last, and only its being there is asked here.
+// signin-status.mjs: claude.txt. The user's token counts last, and only one that a call could use counts.
 test('sign-in: a Windows user token signs Claude in only after a confirmed sign-out, and the ping and the seat are told so', async () => {
   const r = repo()
   const secret = 'private-token-value'
   const signIn = {
     platform: 'win32' as const, env: { SystemRoot: 'C:\\Windows' },
     proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: secret }),
-    query: () => ({ status: 0, stdout: secret }),
+    query: () => ({ status: 0, stdout: `\r\nHKEY_CURRENT_USER\\Environment\r\n    CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}\r\n\r\n` }),
   }
   const told: string[] = []
   const onSignIn = (vendor: string, state: string) => void told.push(`${vendor} ${state}`)
@@ -207,7 +207,10 @@ test('sign-in: a Windows user token signs Claude in only after a confirmed sign-
   assert.deepEqual(told, ['claude signed in with user token', 'ping signed in with user token'])
   assert.ok(!JSON.stringify(c).includes(secret))
 
-  for (const query of [() => ({ status: 1 }), () => { throw new Error(secret) }]) {
+  // Not there, or there and of no use: empty, not in the known form, or gone before it was read.
+  const value = (stdout: string, status = 0) => (_b: string, _a: string[], o: { stdio?: unknown }) => (o.stdio === 'ignore' ? { status: 0 } : { status, stdout })
+  const empty = '\r\nHKEY_CURRENT_USER\\Environment\r\n    CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    \r\n\r\n'
+  for (const query of [() => ({ status: 1 }), () => { throw new Error(secret) }, value(empty), value(secret), value('', 1)]) {
     const plain = await check(r, {}, { signIn: { ...signIn, query } })
     assert.deepEqual(plain.reasons, ['Claude is signed out. Run claude auth login'])
     assert.ok(!JSON.stringify(plain).includes(secret))
@@ -220,7 +223,13 @@ test('sign-in: a Windows user token signs Claude in only after a confirmed sign-
   assert.deepEqual((await check(r, {}, { signIn: { ...signIn, env: { ...signIn.env, CLAUDE_CODE_OAUTH_TOKEN: 'x' }, query }, onSignIn })).reasons, [])
   assert.deepEqual(told, ['claude signed in', 'claude signed in'], "the CLI's own login and this process's token each come before the user's")
   // A check that failed says nothing of a sign-out: the user's token is not taken then either.
-  refused(await check(r, {}, { signIn: { ...signIn, proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: 'broken', stderr: '' }), query } }), /Claude sign-in check failed/)
+  // Nor on one that timed out, whatever it had said by then, or one whose exit and answer do not agree.
+  for (const [over, said] of [
+    [{ stdout: 'broken' }, 'failed'], [{ timedOut: true }, 'timed out'], [{ stdout: '{"loggedIn":true}' }, 'failed'],
+  ] as const) {
+    const c = await check(r, {}, { signIn: { ...signIn, proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: '', ...over }), query } })
+    assert.deepEqual(c.reasons, [`Claude sign-in check ${said}. Run claude auth login`])
+  }
   assert.equal(query.mock.callCount(), 0)
 })
 

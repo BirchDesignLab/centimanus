@@ -393,7 +393,7 @@ async function inRoom<T>(data: string, fn: (lines: string[]) => Promise<T>): Pro
 }
 
 // signin-status.mjs: claude.txt and codex-empty.txt.
-test('room sign-in: with a Windows user token a signed-out Claude is signed in, and the value is not read', async () => {
+test('room sign-in: with a Windows user token a signed-out Claude is signed in, and the value is read once and said nowhere', async () => {
   await inRoom(tmp('engine-data-'), async lines => {
     let reads = 0
     const queries: unknown[] = []
@@ -401,7 +401,9 @@ test('room sign-in: with a Windows user token a signed-out Claude is signed in, 
       platform: 'win32', env: { SystemRoot: 'C:\\Windows' },
       query: (bin, args, options) => {
         queries.push([bin, args, options.shell, options.stdio])
-        return { status: 0, get stdout() { reads++; return 'private-token-value' } }
+        if (options.stdio === 'ignore') return { status: 0 }
+        reads++
+        return { status: 0, stdout: 'HKEY_CURRENT_USER\\Environment\r\n    CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    private-token-value\r\n' }
       },
       proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: 'Not logged in\n' }),
     }
@@ -410,8 +412,9 @@ test('room sign-in: with a Windows user token a signed-out Claude is signed in, 
     assert.match(lines[2]!, /^Codex: .*signed out.*codex login/)
     assert.doesNotMatch(lines[2]!, /token|terminal/)
     assert.doesNotMatch(lines.join('\n'), /private-token-value/)
-    assert.equal(reads, 0)
-    assert.deepEqual(queries, [['C:\\Windows\\System32\\reg.exe', ['query', 'HKCU\\Environment', '/v', 'CLAUDE_CODE_OAUTH_TOKEN'], false, 'ignore']])
+    assert.equal(reads, 1)
+    const asked = ['C:\\Windows\\System32\\reg.exe', ['query', 'HKCU\\Environment', '/v', 'CLAUDE_CODE_OAUTH_TOKEN'], false]
+    assert.deepEqual(queries, [[...asked, 'ignore'], [...asked, ['ignore', 'pipe', 'ignore']]], 'whether it is there first, by the exit status alone')
   })
 })
 
@@ -653,7 +656,7 @@ test('room --json: a user token needs no step, a sign-in that could not be check
   await inRoom(tmp('engine-data-'), async (lines) => {
     seams.signIn = {
       platform: 'win32', env: { SystemRoot: 'C:\Windows' },
-      query: () => ({ status: 0, stdout: 'private-token-value' } as { status: number | null }),
+      query: () => ({ status: 0, stdout: 'HKEY_CURRENT_USER\\Environment\r\n    CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    private-token-value\r\n' }),
       proc: async (bin) => bin === '/bin/claude'
         ? { started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: 'private diagnostic' }
         : { started: true, timedOut: false, ms: 1, code: 7, stdout: 'private diagnostic', stderr: 'private diagnostic' },
