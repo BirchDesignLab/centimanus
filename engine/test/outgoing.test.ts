@@ -312,6 +312,77 @@ test('what git says that is cut short is never taken for clean', () => {
   assert.equal(lookThrough(o).is, 'clean')
 })
 
+// An answer that ends early between two whole parts, or lacks one, looks like a whole one.
+test('an answer of git that lacks whole records is not known: each cut between two, each one gone, an empty one; also at a commit with no change and at a merge', () => {
+  const r = world(names('red door'))
+  const from = sh(r.dir, 'rev-parse', 'HEAD')
+  commit(r, { 'a.txt': 'x\n', 'b.txt': 'y\n' })
+  commit(r, {}, 'nothing in it')
+  sh(r.dir, 'checkout', '-q', '-b', 'side', from)
+  commit(r, { 'c.txt': 'z\n' })
+  sh(r.dir, 'checkout', '-q', 'lane')
+  sh(r.dir, 'merge', '-q', '--no-ff', '-m', 'merged', 'side')
+  put(r, 'd.txt', 'of the merge alone\n')
+  put(r, 'e.txt', 'and this\n')
+  sh(r.dir, 'add', '-A')
+  sh(r.dir, 'commit', '-q', '--amend', '--no-edit')
+  const o = { repo: r.dir, data: r.data, branch: 'lane', then: 'push' as const }
+  const all = gitIn(r.dir)
+  const kept = new Map<string, Buffer>()
+  // What git says is asked for once, and then answered from here.
+  const once = (args: string[], input?: string[]): Buffer => {
+    const key = JSON.stringify([args, input])
+    if (!kept.has(key)) kept.set(key, all(args, input))
+    return kept.get(key) as Buffer
+  }
+  const not = (sha: string, what: string, change: (b: Buffer, args: string[]) => Buffer, says: string): void => {
+    let ran = 0
+    const l = lookThrough({ ...o, sha, git: (args, input) => {
+      const b = once(args, input)
+      return args.includes(what) ? (ran++, change(b, args)) : b
+    } })
+    assert.deepEqual([l.is, ran > 0], ['not known', true], says)
+  }
+  // The merge last, a commit with no change last, one that changes two files, and one alone.
+  for (const sha of ['HEAD', 'HEAD~1', 'HEAD~2', 'HEAD~3'].map((x) => sh(r.dir, 'rev-parse', x))) {
+    assert.equal(lookThrough({ ...o, sha }).is, 'clean')
+    let said: string[] = []
+    not(sha, 'diff-tree', (b) => {
+      said = b.toString('latin1').split('\0').slice(0, -1)
+      return Buffer.alloc(0)
+    }, 'an empty diff-tree')
+    const joined = (parts: string[]): Buffer => Buffer.from(parts.map((p) => `${p}\0`).join(''), 'latin1')
+    for (let n = 1; n < said.length; n++) not(sha, 'diff-tree', () => joined(said.slice(0, n)), `diff-tree, ${n} of ${said.length} parts`)
+    for (const [i, s] of said.entries()) if (s.startsWith(':')) not(sha, 'diff-tree', () => joined([...said.slice(0, i), ...said.slice(i + 2)]), `diff-tree without part ${i}`)
+    const lines = (b: Buffer): string[] => b.toString('utf8').split('\n').slice(0, -1)
+    for (const both of [true, false]) not(sha, 'rev-list', (b, args) => (args.includes('--count') && !both ? b : Buffer.alloc(0)), 'an empty rev-list')
+    not(sha, 'rev-list', (b, args) => (args.includes('--count') ? b : Buffer.from(lines(b).slice(0, -1).map((l) => `${l}\n`).join(''))), 'rev-list without its last')
+    not(sha, 'rev-list', (b, args) => (args.includes('--count') ? b : Buffer.from(lines(b).slice(1).map((l) => `${l}\n`).join(''))), 'rev-list without its first')
+    not(sha, '--count', () => Buffer.alloc(0), 'no count')
+  }
+  // Of a merge each record has a part for each parent.
+  not(sh(r.dir, 'rev-parse', 'HEAD'), 'diff-tree', (b) => Buffer.from(b.toString('latin1').replaceAll('::000000 000000 100644', ':000000 100644').replaceAll(/( 0{40})( 0{40} [0-9a-f]{40}) AA/g, '$2 A'), 'latin1'), 'a merge told as one parent')
+  // What is really empty is clean.
+  sh(r.dir, 'push', '-q', 'origin', 'HEAD:refs/heads/lane')
+  const l = lookThrough({ ...o, sha: sh(r.dir, 'rev-parse', 'HEAD') })
+  assert.deepEqual([l.is, l.commits], ['clean', 0])
+})
+
+test('an address, a folder or a branch that git tells in part is not taken for a whole one', () => {
+  const r = world({ names: [{ text: 'big fish' }], private: ['some/where'] })
+  commit(r, { 'a.txt': 'big fish\n' })
+  sh(r.dir, 'remote', 'set-url', 'origin', 'https://github.com/some/where-else')
+  const at = (change: (b: Buffer, args: string[]) => Buffer): string => lookThrough({ repo: r.dir, sha: sh(r.dir, 'rev-parse', 'HEAD'), branch: 'lane', data: r.data, then: 'push', git: (args, input) => change(gitIn(r.dir)(args, input), args) }).is
+  assert.equal(at((b) => b), 'found')
+  assert.equal(at((b, args) => (args[1] === 'get-url' ? b.subarray(0, b.length - 6) : b)), 'not known')
+  assert.equal(at((b, args) => (args[0] === 'worktree' ? b.subarray(0, 14) : b)), 'not known')
+  // Pushed to two places, of which one is private, and the other is left out.
+  sh(r.dir, 'remote', 'set-url', '--push', 'origin', 'https://github.com/some/where')
+  sh(r.dir, 'remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/some/other')
+  assert.equal(at((b) => b), 'found')
+  assert.equal(at((b, args) => (args.includes('--all') ? b.subarray(0, b.indexOf(10) + 1) : b)), 'not known')
+})
+
 // ---------- what is looked for ----------
 test('a name is found whatever its case and what is between its words, but not inside a longer word', () => {
   const r = lane()

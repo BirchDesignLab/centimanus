@@ -170,8 +170,12 @@ export const gitIn = (cwd: string): Git => (args, input) => {
   if (got.status !== 0) throw new NotKnown(`git ${args[0]} failed`, String(got.error?.message ?? got.stderr).trim())
   return got.stdout
 }
-const linesOf = (b: Buffer): string[] => b.toString('utf8').split(/\r?\n/).filter(Boolean)
-const UNREAD = 'what git said of its files cannot be read'
+const UNREAD = 'what git said cannot be read, or is not all of it'
+// Each line that git says ends as a line does: one that is cut short is none.
+function linesOf(b: Buffer): string[] {
+  if (b.length && b.at(-1) !== 10) throw new NotKnown(UNREAD)
+  return b.toString('utf8').split(/\r?\n/).filter(Boolean)
+}
 
 // The machine and the owner/repo of an https or ssh address, in small letters. Null for any other address.
 function placeIn(url: string): { host: string; repo: string } | null {
@@ -186,13 +190,17 @@ export const repoOf = (url: string): string | null => placeIn(url)?.repo ?? null
 // known here of origin is of that place.
 function originOf(git: Git): { origin: string | null; read: boolean } {
   const urls = (how: string[]): string[] => {
+    let said: Buffer
     try {
-      return linesOf(git(['remote', 'get-url', ...how, 'origin']))
+      said = git(['remote', 'get-url', ...how, 'origin'])
     } catch {
       throw new NotKnown('there is no remote named origin')
     }
+    return linesOf(said)
   }
   const [to, ...more] = urls(['--push', '--all'])
+  // One address too few would be taken for the only one.
+  if (linesOf(git(['remote', '-v'])).filter((l) => /^origin\t.* \(push\)$/.test(l)).length !== more.length + 1) throw new NotKnown(UNREAD)
   const from = urls([])[0]
   if (!to || !from || more.length) return { origin: null, read: false }
   const key = (url: string): string => {
@@ -203,13 +211,20 @@ function originOf(git: Git): { origin: string | null; read: boolean } {
 }
 
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
+type Commit = { sha: string; parents: number }
 // The commits to look through, and what they are, in words. For a pull request it is each one that is not in its
 // base: gh tells their words, also of those that a push before this one put on origin. With no `then`, that where
 // a base is known. Where nothing is known of the place it is pushed to, it is the whole history.
-function commitsOf(git: Git, o: Going, read: boolean): { commits: string[]; of: string } {
-  const list = (...not: Ref[]): string[] => linesOf(git(['rev-list', '--reverse', '--topo-order', '--stdin'], [o.sha, ...not.map((r) => `^${r.id}`)]))
+function commitsOf(git: Git, o: Going, read: boolean): { commits: Commit[]; of: string } {
+  // How many they are is a question of its own, and the last one is the one that is pushed.
+  const list = (...not: Ref[]): Commit[] => {
+    const of = [o.sha, ...not.map((r) => `^${r.id}`)]
+    const all = linesOf(git(['rev-list', '--reverse', '--topo-order', '--parents', '--stdin'], of)).map((l) => l.split(' '))
+    if (String(all.length) !== linesOf(git(['rev-list', '--count', '--stdin'], of))[0] || all.some((ids) => !ids.every((id) => COMMIT.test(id))) || (all.length && all.at(-1)?.[0] !== o.sha)) throw new NotKnown(UNREAD)
+    return all.map(([sha, ...parents]) => ({ sha: sha as string, parents: parents.length }))
+  }
   const ask = (what: string): string => `git -C "${o.repo}" ${what}`
-  const whole = (): { commits: string[]; of: string } => ({ commits: list(), of: 'of its whole history, since what is there already cannot be told' })
+  const whole = (): { commits: Commit[]; of: string } => ({ commits: list(), of: 'of its whole history, since what is there already cannot be told' })
   if (!read) return whole()
   const known = refsOf(git)
   if (!known.length) {
@@ -264,29 +279,36 @@ type Change = { path: string; blob: string | null; olds: string[] }
 
 // The files each commit changes; of a merge, those that are as in none of its parents. A renamed file is
 // held against the one it was, whose lines are out already or are named with the commit that added them.
-function changesOf(git: Git, commits: string[]): Map<string, Change[]> {
-  const all = new Map<string, Change[]>(commits.map((c) => [c, []]))
+//
+// Each commit is asked for twice in one question, also one that changes nothing: an answer that ends early, or that
+// lacks a part between two others, is not the same twice.
+function changesOf(git: Git, commits: Commit[]): Map<string, Change[]> {
+  const all = new Map<string, Change[]>(commits.map((c) => [c.sha, []]))
   if (!commits.length) return all
-  const said = git(['diff-tree', '--stdin', '-r', '-z', '-c', '-M', '--root', '--raw', '--no-abbrev', '--no-relative', '--ignore-submodules=none'], commits).toString('utf8').split('\0')
-  if (said.at(-1) !== '') throw new NotKnown(UNREAD)
-  let of: Change[] | undefined
-  for (let i = 0; i < said.length - 1; i++) {
+  const twice = [...commits, ...commits]
+  const said = git(['diff-tree', '--stdin', '--always', '-r', '-z', '-c', '-M', '--root', '--raw', '--no-abbrev', '--no-relative', '--ignore-submodules=none'], twice.map((c) => c.sha)).toString('utf8').split('\0')
+  const half = (said.length - 1) / 2
+  if (said.pop() !== '' || said.some((s, i) => s !== said[(i + half) % said.length])) throw new NotKnown(UNREAD)
+  let [of, n]: [Change[] | undefined, number] = [undefined, 0]
+  for (let i = 0; i < half; i++) {
     const s = said[i] as string
     if (!s.startsWith(':')) {
+      if (s !== commits[n++]?.sha) throw new NotKnown(UNREAD)
       of = all.get(s)
-      if (!of) throw new NotKnown(UNREAD)
       continue
     }
     // `:` for each parent, their modes, the mode now, their blobs, the blob now, and what became of it.
     const parents = /^:+/.exec(s)?.[0].length as number
+    if (parents !== Math.max(1, commits[n - 1]?.parents ?? 0)) throw new NotKnown(UNREAD)
     const w = s.slice(parents).split(' ')
     const [mode, blob, status] = [w[parents], w[2 * parents + 1], w[2 * parents + 2]]
     if (parents === 1 && /^[RC]/.test(status ?? '')) i++
     const name = said[++i]
     if (!of || !mode || !blob || !status || !name) throw new NotKnown(UNREAD)
     if (mode === '000000') continue
-    of.push({ path: name, blob: mode === '160000' ? null : blob, olds: w.slice(parents + 1, 2 * parents + 1).filter((o, n) => /[1-9a-f]/.test(o) && w[n] !== '160000') })
+    of.push({ path: name, blob: mode === '160000' ? null : blob, olds: w.slice(parents + 1, 2 * parents + 1).filter((o, k) => /[1-9a-f]/.test(o) && w[k] !== '160000') })
   }
+  if (n !== commits.length) throw new NotKnown(UNREAD)
   return all
 }
 
@@ -410,7 +432,7 @@ export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
     Object.assign(got, { commits: commits.length, of })
 
     const words = new Map<string, Hit[]>()
-    for (const [sha, b] of objects(git, commits)) {
+    for (const [sha, b] of objects(git, commits.map((c) => c.sha))) {
       if (!b) throw new NotKnown(`the message of commit ${sha.slice(0, 12)} is too large to look through`)
       words.set(sha, hitsIn(wordsOf(b), wants))
     }
@@ -437,7 +459,7 @@ export function lookThrough(o: Going & { data: string; git?: Git }): Looked {
     read(all.filter((c) => c.blob && hits.get(c.blob)?.length).flatMap((c) => c.olds), () => {})
 
     const places: Place[] = []
-    for (const sha of commits) {
+    for (const { sha } of commits) {
       const at = `commit ${sha.slice(0, 12)}`
       for (const want of new Set(words.get(sha)?.map((h) => h.want))) places.push({ at: `${at}, its message`, quiet: `${at}, its message`, want })
       for (const c of changes.get(sha) ?? []) {
@@ -514,7 +536,7 @@ function waysOn(l: Looked, quiet: boolean): string[] {
 function lookHere(repo: string, data: string, then: Then | null): Looked {
   const said = (args: string[]): string => {
     try {
-      return gitIn(repo)(args).toString('utf8').trim()
+      return linesOf(gitIn(repo)(args))[0] ?? ''
     } catch {
       return ''
     }
