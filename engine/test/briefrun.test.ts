@@ -19,6 +19,7 @@ import { CLAUDE_FALLBACK, CODEX_EFFORT, CODEX_MODEL } from '../src/seats/tiers.t
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
 import { fixture, guard, limits, repo, sh, signedIn } from './helpers.ts'
 import type { Repo } from './helpers.ts'
+import { lane } from './review-shape.ts'
 
 const TEXT = '# Fix the parser\n\nIt drops the last token.\n'
 const ROOM = (): ReturnType<typeof limits> => limits(Date.now(), 10, 10)
@@ -298,7 +299,7 @@ test('a --web brief says at launch that a reader reads and a writer writes, and 
 })
 
 test('a brief whose seat says LEFT: <what> commits its work, says what it left and how to go on, pushes nothing and exits 3; LEFT: nothing exits 0', async () => {
-  const r = repo()
+  const r = lane()
   const seat = fakeSeat('claude', (req) => ({ ...builds()(req), output: 'Entered 11 notices.\n\nLEFT: the small towns, not searched: time ran short' }))
   const s = setup(r, { claude: seat })
   assert.equal(await briefCommand(flags(r, '--on', 'claude', '--then', 'push')), 3, `${text(s)}\n${s.errs.join('\n')}`)
@@ -321,7 +322,7 @@ test('a brief whose seat says LEFT: <what> commits its work, says what it left a
 })
 
 test('a brief whose seat ends on STOP: stops, commits its work, says the question and exits 3; continue --answer replays the first call and pays for one more', async () => {
-  const r = repo()
+  const r = lane()
   const asks = 'Drew it, and one part needs your word.\n\nSTOP: Recut the map?'
   let n = 0
   const seat = fakeSeat('claude', (req) => {

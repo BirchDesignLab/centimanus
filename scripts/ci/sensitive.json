@@ -93,6 +93,13 @@
       "proofs": ["talk/test/talk.test.ts", "talk/test/shared.test.ts", "talk/test/scope.test.ts", "talk/test/account.test.ts", "talk/test/kept.test.ts", "talk/test/codex.test.ts", "talk/test/claude.test.ts", "talk/test/hold.test.ts", "talk/test/look.test.ts", "talk/test/look-claude.test.ts", "talk/test/rpc.test.ts", "talk/test/serve.test.ts", "talk/test/boundary.test.ts"]
     },
     {
+      "id": "S16",
+      "title": "What the engine pushes",
+      "why": "A client's name or a path of this machine that is pushed to a public repository cannot be taken back, and nobody reads what --then pushes: a name that gets past the look, or a look that failed taken for a clean one, is out for good.",
+      "files": ["engine/src/outgoing.ts"],
+      "proofs": ["engine/test/outgoing.test.ts", "engine/test/outgoingpush.test.ts", "engine/test/outgoingstop.test.ts", "engine/test/outgoinglaunch.test.ts"]
+    },
+    {
       "id": "S14",
       "title": "Start and answer from the page",
       "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back. A plan that goes in from the page says what is started later, and its look reads a file of this machine: neither is for who holds no key, and what is kept is what was seen.",

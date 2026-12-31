@@ -8,6 +8,7 @@ import type { Prior } from '../src/continue.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
 import { seams } from '../src/main.ts'
+import { pushArgs } from '../src/outgoing.ts'
 import { runIn } from '../src/review.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
@@ -81,4 +82,4 @@ export const runs = (s: Setup): Array<{ p: Prior; lines: Line[] }> => [...text(s
   return { p, lines: p.runDir ? readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8')) : [] }
 })
 export const labels = (seat: FakeSeat): string[] => seat.calls.map((c) => c.label)
-export const pushed = (s: Setup): string[] => [`git push origin ${head(s)}:refs/heads/lane`, 'gh pr create --fill --base main --head lane']
+export const pushed = (s: Setup): string[] => [`git ${pushArgs(head(s), 'lane').join(' ')}`, 'gh pr create --fill --base main --head lane']

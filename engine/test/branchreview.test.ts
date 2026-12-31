@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { JOURNAL_FILE } from '../src/journal.ts'
+import { pushArgs } from '../src/outgoing.ts'
 import { runsDir } from '../src/paths.ts'
 import { REVIEW_CAP, approvedBy, builderTold, buildersOf, nothingAsked, ownWork, parseReview, partOf, placeOf, pushApproved, reviewArgs, reviewSeats, takeReview, whoReviews } from '../src/review.ts'
 import type { Tree } from '../src/preflight.ts'
@@ -169,18 +170,20 @@ const pushes = (over: Record<string, { status: number; out: string }> = {}): { r
       const line = [cmd, ...args].join(' ')
       all.push(line)
       const said = Object.entries(over).find(([k]) => line.startsWith(k))?.[1]
-      return said ?? { status: 0, out: line === 'git rev-parse HEAD' ? R1 : cmd === 'gh' ? 'Creating\nhttps://example.invalid/pull/7' : '' }
+      return said ?? { status: 0, out: line.startsWith('git rev-parse') ? R1 : cmd === 'gh' ? 'Creating\nhttps://example.invalid/pull/7' : '' }
     },
   }
 }
-const to = { then: 'pr', branch: 'lane', onto: 'main', sha: R1, say: () => {}, tree: (): Tree => ({ ok: true, paths: [] }) } as const
+const to = { then: 'pr', branch: 'lane', onto: 'main', sha: R1, say: () => {}, tree: (): Tree => ({ ok: true, paths: [] }), held: () => null } as const
+const PUSH = `git ${pushArgs(R1, 'lane').join(' ')}`
+const MOVED = 'git rev-parse --verify refs/heads/lane'
 const LIST = 'gh pr list --head lane --base main --state open --json url,isCrossRepository'
 
 test('the approved commit itself is pushed, by its sha, and the pull request names its base and its head', async () => {
   const said: string[] = []
   const p = pushes()
   assert.equal(await pushApproved({ ...to, say: (l) => said.push(l), run: p.run }), null)
-  assert.deepEqual(p.ran, ['git rev-parse HEAD', `git push origin ${R1}:refs/heads/lane`, 'git branch --set-upstream-to=origin/lane lane', LIST, 'gh pr create --fill --base main --head lane'])
+  assert.deepEqual(p.ran, ['git rev-parse HEAD', PUSH, 'git branch --set-upstream-to=origin/lane lane', LIST, MOVED, 'gh pr create --fill --base main --head lane'])
   assert.deepEqual(said, ['pushed lane at 111111111111, the commit the review approves', 'opened https://example.invalid/pull/7'])
   const only = pushes()
   await pushApproved({ ...to, then: 'push', run: only.run })
@@ -211,11 +214,11 @@ test('the push is said as it begins, and whether a pull request may still be ope
     const at = (l: string): number => p.ran.findIndex((x) => x.startsWith(l))
     assert.equal(at('pushing') + 1, at('git push'), p.ran.join('\n'))
     assert.ok(at('opening') > at('git push'))
-    assert.deepEqual([at('gh pr create'), left?.pushed], may ? [at('opening') + 1, undefined] : [-1, true])
+    assert.deepEqual([at('gh pr create'), left?.pushed], may ? [at('opening') + 2, undefined] : [-1, true])
   }
 })
 
-test('a stop is asked for once HEAD and the tree are read, and nothing comes between its answer and the push', async () => {
+test('a stop is asked for once HEAD, the tree and what goes out are read, and nothing comes between its answer and the push', async () => {
   for (const stop of [true, false]) {
     const p = pushes()
     let asked = false
@@ -226,9 +229,20 @@ test('a stop is asked for once HEAD and the tree are read, and nothing comes bet
       asked = stop
       return { ok: true, paths: [] }
     }
-    assert.deepEqual(await pushApproved({ ...to, run: p.run, steps, tree }), stop ? { why: 'the launch was stopped', pushed: false } : null)
-    assert.deepEqual(p.ran.slice(0, 5), ['git rev-parse HEAD', 'tree', 'stopped', ...(stop ? [] : ['pushing', `git push origin ${R1}:refs/heads/lane`])])
+    assert.deepEqual(await pushApproved({ ...to, run: p.run, steps, tree, held: (sha, branch) => { p.ran.push(`held ${sha} ${branch}`); return null } }), stop ? { why: 'the launch was stopped', pushed: false } : null)
+    assert.deepEqual(p.ran.slice(0, 6), ['git rev-parse HEAD', 'tree', `held ${R1} lane`, 'stopped', ...(stop ? [] : ['pushing', PUSH])])
   }
+})
+
+test('what is held back is not pushed, with the places and what to do; a branch that moved on since its push gets no pull request', async () => {
+  const p = pushes()
+  assert.deepEqual(await pushApproved({ ...to, run: p.run, held: () => ({ why: 'a name', lines: ['here'] }) }), { why: 'a name', lines: ['here'], pushed: false })
+  assert.deepEqual(p.ran, ['git rev-parse HEAD'])
+  const moved = pushes({ [MOVED]: { status: 0, out: '2'.repeat(40) } })
+  const left = await pushApproved({ ...to, run: moved.run })
+  assert.deepEqual([left?.pushed, left?.failed], [true, undefined])
+  assert.match(left?.why ?? '', /no pull request was opened: it has moved on here since/)
+  assert.ok(!moved.ran.some((l) => l.startsWith('gh pr create')))
 })
 
 // ---------- the way on that is printed ----------

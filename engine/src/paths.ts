@@ -52,7 +52,7 @@ export const keptDir = (data: string, runId: string): string => path.join(runsDi
 // Beside a run's registration while somebody asks it to end (stop.ts): the run looks for it and takes it away.
 export const stopFile = (data: string, runId: string): string => path.join(runsDir(data), `${runId}.stop`)
 // Beside it once the launch it is of has begun to push: how far that is (wholeLaunch in main.ts), for whoever
-// asks it to stop then. It stays.
+// asks it to stop then. It stays. Before that it is there only while the launch waits for git and hears nothing.
 export const pushFile = (data: string, runId: string): string => path.join(runsDir(data), `${runId}.push`)
 // One file per checkout that a run owns.
 export const locksDir = (data: string): string => path.join(data, 'engine-locks')

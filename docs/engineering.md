@@ -33,6 +33,7 @@ The [sensitive path map](../scripts/ci/sensitive.json) is authoritative. Each ro
 | S11 · The canvas conversation | A late event changes a turn the person stopped | [Turns](../atlas/test/canvas-turns.test.ts) |
 | S12 · Edits by hand on the canvas | An answer writes over what the person set | [Design](../atlas/test/canvas-design.test.ts) |
 | S13 · What is shared with a vendor | A message sent again counts as a second one | [Talk](../talk/test/talk.test.ts) |
+| S16 · What the engine pushes | A listed name goes out with `--then` | [Outgoing](../engine/test/outgoing.test.ts) |
 | S14 · Start from the page | A confirm starts another launch than the one shown | [Go](../server/test/go.test.ts) |
 | S15 · The brief that mends a pull request | A failed job's log gives the seat orders | [Fix](../conductor/test/fix.test.ts) |
 
