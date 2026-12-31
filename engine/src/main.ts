@@ -449,15 +449,16 @@ async function goneOn(first: Launched, retries: number, own: Own): Promise<Launc
 // The push is one `git push`, and this process hears nothing while it waits for it. So that `stop` can say what
 // it came to, how far the launch is lies beside each of its runs (pushFile) from before the push on: `push`,
 // `pr` once a pull request may be opened, `done`. A request made while it says `push` is taken before the pull
-// request; once that is being opened none is taken any more. Nor does it hear anything while git is waited for in
-// the look through what goes out (heldIn): the file says `look` just as long, and what is asked then is taken after it.
-type Whole = Steps & { signal: AbortSignal; over: (runId: string) => void; looking: (on: boolean) => void }
+// request; once that is being opened none is taken any more. Nor does it hear anything while git is waited for before
+// that, most of all in the look through what goes out (heldIn): from `looking` on the file says `look`, until it is
+// asked for a stop again, so what is asked meanwhile is taken then.
+type Whole = Steps & { signal: AbortSignal; over: (runId: string) => void; looking: () => void }
 async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) => Promise<number>): Promise<number> {
   if (!then) return work(undefined)
   const c = new AbortController()
   const over = new Set<string>()
   const onInt = (): void => c.abort()
-  let [pushing, opening] = [false, false]
+  let [deaf, pushing, opening] = [false, false, false]
   const look = (): void => {
     if (opening) return
     for (const file of [...over].map((id) => stopFile(dataDir(), id)).filter((f) => fs.existsSync(f))) {
@@ -472,9 +473,17 @@ async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) =
   const at = (where: 'look' | 'push' | 'pr' | 'done'): void => {
     for (const id of over) fs.writeFileSync(pushFile(dataDir(), id), where)
   }
+  // Looked once more when the file no longer says `look`: until then a request is left there for this.
+  const hears = (): void => {
+    look()
+    if (!deaf) return
+    deaf = false
+    for (const id of over) fs.rmSync(pushFile(dataDir(), id), { force: true })
+    look()
+  }
   const stopped = async (): Promise<boolean> => {
     await new Promise((done) => setTimeout(done, 1))
-    look()
+    hears()
     return c.signal.aborted
   }
   process.on('SIGINT', onInt)
@@ -484,9 +493,9 @@ async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) =
       signal: c.signal,
       over: (id) => over.add(id),
       stopped,
-      looking: (on) => {
-        if (on) at('look')
-        else for (const id of over) fs.rmSync(pushFile(dataDir(), id), { force: true })
+      looking: () => {
+        deaf = true
+        at('look')
       },
       pushing: () => {
         pushing = true
@@ -501,7 +510,7 @@ async function wholeLaunch(then: Then | null, work: (whole: Whole | undefined) =
     })
   } finally {
     clearInterval(timer)
-    look()
+    hears()
     if (pushing) at('done')
     process.off('SIGINT', onInt)
   }
@@ -519,13 +528,11 @@ const toldOf = (repo: string, quiet: boolean): { text: (s: string) => string; li
   quiet ? hushed(repo, dataDir()) : { text: (s) => s, lines: (all) => all }
 const endOf = (repo: string, quiet: boolean) => (...all: [string, ...string[]]): number => nothingPushed(...(toldOf(repo, quiet).lines(all) as [string, ...string[]]))
 // What a push of --then is asked right before it goes, whichever command came to it (outgoing.ts).
-// `whole`: is asked for a stop after it, by whoever had this asked.
-const heldIn = (repo: string, then: Then, quiet: boolean, whole: Whole | undefined, onto?: string): Held => (sha, branch) => {
-  whole?.looking(true)
+// Whoever has it asked says `looking` before, and asks for a stop after.
+const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
   const asks = seams.git?.(repo)
   const none = then === 'pr' ? noBase(repo, onto, asks) : null
   const l = lookThrough({ repo, sha, branch, then: none ? null : then, onto, data: dataDir(), ask: true, ...(asks ? { git: asks } : {}) })
-  whole?.looking(false)
   const held = heldBack(l, quiet)
   if (none || held) return { why: [none, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }), none !== null)] }
   say(toldOf(repo, quiet).text(seenLine(l, quiet)))
@@ -533,10 +540,11 @@ const heldIn = (repo: string, then: Then, quiet: boolean, whole: Whole | undefin
 }
 // The push of what nobody reviewed, as an exit code. Its pull request goes into origin's default branch.
 async function goesOutNow(repo: string, then: Then, quiet: boolean, more: { whole: Whole | undefined; what?: string }): Promise<number> {
+  more.whole?.looking()
   const said = git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
   const onto = then === 'pr' && said.ok ? said.out.replace(/^origin\//, '') : undefined
   const told = toldOf(repo, quiet)
-  const left = await afterWave({ then, say: (l) => say(told.text(l)), run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, more.whole, onto), onto, steps: more.whole, ...(more.what ? { what: more.what } : {}) })
+  const left = await afterWave({ then, say: (l) => say(told.text(l)), run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, onto), onto, steps: more.whole, ...(more.what ? { what: more.what } : {}) })
   if (!left) return 0
   const { why, lines = [] } = left
   if (!left.failed && !left.pushed) return endOf(repo, quiet)(why, ...lines)
@@ -557,6 +565,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   }
   if (!o.then || !o.whole) return 0
   if (await o.whole.stopped()) return nothingPushed('the launch was stopped')
+  o.whole.looking()
   const review = o.planned?.review
   if (!review) return goesOutNow(p.cwd, o.then, o.quiet, { whole: o.whole })
   const { line } = review
@@ -572,7 +581,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const a = p.args as Record<string, unknown>
   const branch = String(a.branch ?? place.branch)
   // Asked here too, since a commit that is rewritten is reviewed anew: the first review would be paid for nothing.
-  const held = heldIn(p.cwd, o.then, o.quiet, o.whole, place.onto)(head, branch)
+  const held = heldIn(p.cwd, o.then, o.quiet, place.onto)(head, branch)
   if (held) return ends(held.why, ...held.lines, `once that is settled, to have the branch reviewed and opened, which is paid for: ${line}`)
   if (await o.whole.stopped()) return no('the launch was stopped')
   say('')
@@ -601,6 +610,7 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   const paid = `to review the branch again, which is paid for: ${o.line}`
   const [told, ends] = [toldOf(o.repo, o.quiet), endOf(o.repo, o.quiet)]
   const stopped = await o.whole?.stopped()
+  o.whole?.looking()
   if ('not' in ok) {
     // Complete by its journal alone: `continue` has nothing to go on with.
     if (!('refused' in p) && p.next === 'nothing') return ends(ok.not, paid)
@@ -618,7 +628,7 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   const no = stopped ? 'the launch was stopped' : elsewhere(placeOf(o.repo), o.place.onto)
   if (no) return ends(no, ...free(false), paid)
   const top = git(o.repo, ['rev-parse', '--show-toplevel']).out || o.repo
-  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say: (l) => say(told.text(l)), run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.whole, o.place.onto), steps: o.whole })
+  const left = await pushApproved({ then: o.then, branch: o.place.branch, onto: o.place.onto, sha: ok.sha, say: (l) => say(told.text(l)), run: seams.push ?? runIn(o.repo), tree: () => treeOf(top, (p as Prior).script), held: heldIn(o.repo, o.then, o.quiet, o.place.onto), steps: o.whole })
   if (left) {
     const more = left.pushed ? free(true) : [...(left.lines ?? free(false)), paid]
     if (!left.failed && !left.pushed) return ends(left.why, ...more)

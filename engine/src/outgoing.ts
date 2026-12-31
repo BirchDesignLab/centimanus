@@ -177,11 +177,16 @@ function linesOf(b: Buffer): string[] {
   return b.toString('utf8').split(/\r?\n/).filter(Boolean)
 }
 
-// The machine and the owner/repo of an https or ssh address, in small letters. Null for any other address.
-function placeIn(url: string): { host: string; repo: string } | null {
+// The machine and the owner/repo of an https or ssh address, as they are written there. Null for any other address.
+function partsOf(url: string): { host: string; repo: string } | null {
   const m = /^(?:https?|ssh):\/\/(?:[^/@]*@)?([^/:]+)(?::\d+)?\/+(.+)$/i.exec(url) ?? (url.includes('://') ? null : /^(?:[^/@:]*@)?([^/\\:@]{2,}):\/*(.+)$/.exec(url))
-  const [host, repo] = [m?.[1]?.toLowerCase(), m?.[2]?.replace(/\/+$/, '').replace(/\.git$/i, '')]
-  return host && isRepo(repo) ? { host, repo: repo.toLowerCase() } : null
+  const [host, repo] = [m?.[1], m?.[2]?.replace(/\/+$/, '').replace(/\.git$/i, '')]
+  return host && isRepo(repo) ? { host, repo } : null
+}
+// The same in small letters, to be compared.
+function placeIn(url: string): { host: string; repo: string } | null {
+  const p = partsOf(url)
+  return p && { host: p.host.toLowerCase(), repo: p.repo.toLowerCase() }
 }
 export const repoOf = (url: string): string | null => placeIn(url)?.repo ?? null
 
@@ -525,8 +530,9 @@ export function hushed(repo: string, data: string): { text: (s: string) => strin
   const pairs: Array<[RegExp, string]> = []
   if (listed(repo)) pairs.push([new RegExp(exact(repo), 'gi'), '<the checkout>'])
   for (const url of new Set([...said(['remote', 'get-url', '--push', '--all', 'origin']), ...said(['remote', 'get-url', 'origin'])])) {
-    const name = repoOf(url) ?? url
-    if (listed(name)) pairs.push([new RegExp(exact(name), 'gi'), '<this repository>'])
+    // As it is written there, since a capital can be what parts a name from the rest.
+    const p = partsOf(url)
+    for (const name of p ? [p.repo, p.host] : [url]) if (listed(name)) pairs.push([new RegExp(exact(name), 'gi'), '<this repository>'])
   }
   const base = said(['symbolic-ref', '--short', `${REMOTE}HEAD`])[0]?.replace(/^origin\//, '')
   if (base && listed(base)) pairs.push([new RegExp(`(?<=origin/|--base ["']?)${exact(base)}(?![\\w/.-])`, 'g'), '<the base>'])

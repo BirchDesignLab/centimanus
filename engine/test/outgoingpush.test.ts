@@ -299,6 +299,21 @@ test("a repository whose own name is on the list is not named in the two files a
   assert.match(text(s), /^ {2}in owner\/big-fish: npm run engine -- outgoing --add "red door" --except owner\/big-fish$/m)
 })
 
+for (const [where, url, says] of [
+  ['in its repository, told by its capitals alone', 'https://example.invalid/owner/myBigFishTank.git', 'https://example.invalid/<this repository>.git'],
+  ["in its machine's name", 'https://big-fish.invalid/owner/pond.git', 'https://<this repository>/owner/pond.git'],
+] as const) {
+  test(`an address with a listed name ${where}, is not in what git says to the page of a push it refused`, async () => {
+    const s = world()
+    sh(s.dir, 'remote', 'set-url', 'origin', url)
+    listed(s)
+    const got = await pageStart(s, { PAGE_TEXT: 'x', PAGE_PUSH: `error: failed to push some refs to '${url}'` }, [...briefOf(s), '--then', 'push'])
+    assert.equal(got.code, 1, got.kept)
+    assert.ok(got.kept.includes(`failed to push some refs to '${says}'`), got.kept)
+    assert.doesNotMatch(got.kept, /big.?fish/i)
+  })
+}
+
 // The run's own record has the names of the files it made, as before, and they are in what a brief says it committed.
 test('a name in the name of a file, in a message or in the branch is not said to the page either', async () => {
   const s = world()
@@ -336,13 +351,14 @@ test('a stop that comes while it is looked through is not lost', async () => {
 
 // The real `stop`, in a process of its own, while git is waited for in the look: `slow` for longer than it waits
 // for an answer (stop.ts), or only until its request is there. `nth`: which look, `run`: which run is asked.
-async function stoppedInLook(s: Setup, go: () => Promise<number>, slow: boolean, nth = 1, run = nth - 1): Promise<{ code: number; stop: number | null; out: string }> {
+// `late`: not in the look but as its line is said, when git has been waited for and the launch hears nothing yet.
+async function stoppedInLook(s: Setup, go: () => Promise<number>, slow: boolean, nth = 1, run = nth - 1, late = false): Promise<{ code: number; stop: number | null; out: string }> {
   let looks = 0
   let asked: Promise<number | null> | null = null
   const out = path.join(tmp('engine-stop-'), 'out')
   const wait = (ms: number): void => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-  seams.git = (cwd) => (args, input) => {
-    if (args.includes('--parents') && ++looks === nth) {
+  const ask = (): void => {
+    if (++looks === nth) {
       const file = fs.openSync(out, 'w')
       const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', path.join(import.meta.dirname, '..', 'src', 'main.ts'), 'stop', idOf(s, run)], { env: { ...process.env, CENTIMANUS_DATA: s.data }, stdio: ['ignore', file, file], windowsHide: true })
       fs.closeSync(file)
@@ -350,6 +366,14 @@ async function stoppedInLook(s: Setup, go: () => Promise<number>, slow: boolean,
       const until = Date.now() + 25_000
       while (Date.now() < until && !(slow ? fs.readFileSync(out, 'utf8').includes('is over') : fs.existsSync(stopFile(s.data, idOf(s, run))))) wait(50)
     }
+  }
+  const was = seams.say as (l: string) => void
+  if (late) seams.say = (l) => {
+    was(l)
+    if (l.startsWith('looked through')) ask()
+  }
+  else seams.git = (cwd) => (args, input) => {
+    if (args.includes('--parents')) ask()
     return gitIn(cwd)(args, input)
   }
   const code = await go()
@@ -374,6 +398,16 @@ for (const [name, { nth, run, reviews, go }] of Object.entries(STOPS)) for (cons
     assert.deepEqual([got.code, got.stop, s.codex.calls.length, s.outward, onOrigin(s)], [3, 0, reviews, [], [`main ${s.base}`]], `${got.out}\n${text(s)}`)
     assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
     assert.match(got.out, slow ? /is over, and its launch was looking through what would go out, and hears nothing meanwhile\. The request stays: if it still goes on, it hears it before anything is pushed or started/ : /is over, and what its launch had still to do is stopped: nothing more is started, and nothing is pushed/)
+    assert.deepEqual(fs.readdirSync(path.join(s.data, 'engine-runs')).filter((f) => /\.(stop|push)$/.test(f)), [], 'nothing of it is left')
+  })
+}
+
+for (const [name, nth, argv] of [['a wave that nobody reviews', 1, ['--review', 'none']], ['a wave whose review approved', 2, []]] as const) {
+  test(`${name}: a stop that waits its six seconds out between the look and the push is heard as well`, async () => {
+    const s = world()
+    const got = await stoppedInLook(s, () => waveCommand([...s.argv, ...argv]), true, nth, nth - 1, true)
+    assert.deepEqual([got.code, got.stop, s.outward, onOrigin(s)], [3, 0, [], [`main ${s.base}`]], `${got.out}\n${text(s)}`)
+    assert.match(text(s), /^nothing was pushed: the launch was stopped$/m)
     assert.deepEqual(fs.readdirSync(path.join(s.data, 'engine-runs')).filter((f) => /\.(stop|push)$/.test(f)), [], 'nothing of it is left')
   })
 }
