@@ -228,7 +228,7 @@ import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, realOf, within } from './paths.ts'
-import { pathsOf, rulesOf } from './preflight.ts'
+import { pathsOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
@@ -246,6 +246,7 @@ import { heard, holdOne } from './hold.ts'
 import { ageOf, figuresText, inForce, isSignedIn, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
+import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { writeDied } from './signals.ts'
 import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, takeGate } from './show.ts'
@@ -641,7 +642,7 @@ async function branchCommand(argv: string[]): Promise<number> {
   const kept = keptFor(w.key)
   const was = call.was as SeatRule
   const rule = changedRule(was, b)
-  if (rule.seat === 'codex' && !rule.model) throw new Error(`${at} has no model on record: name one with --model`)
+  if (isVendor(rule.seat) && !VENDORS[rule.seat].scriptModel && !rule.model) throw new Error(`${at} has no model on record: name one with --model`)
   let written: string | undefined
   if (b.prompt !== undefined) {
     const read = promptOf(fs.readFileSync(path.resolve(b.prompt), 'utf8'))
@@ -708,7 +709,7 @@ async function branchCommand(argv: string[]): Promise<number> {
     dropped: before?.prompt !== undefined && kept === undefined && written === undefined,
     args: b.args ?? null, cap: o.cap as number, under: branchesDir(repo), commit, how, sub: folder, carried: given, left,
     seats: describeSeats(seatMap, { ...shown, dispatched: launched.dispatched }),
-    claude: rulesOf(seatMap).some(([, r]) => r.seat === 'claude'),
+    claude: vendorsIn(seatMap).some((v) => VENDORS[v].models.ping !== null),
   })) say(line)
   if (!b.go) {
     say('nothing has been made or paid for. To start it: the same command with --go')
@@ -772,11 +773,11 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   // launch where Claude had no seat then asked nothing of it. If a seat comes to it later (Codex's
   // fallback), the same check is made as its first call is, and a signed-in answer is kept. On any other
   // that call is not started, and the next one asks again.
-  let claudeIs: Promise<SignIn> | null = null
+  const signedIn: Partial<Record<Vendor, Promise<SignIn>>> = {}
   const claudeSignIn = async (): Promise<SignIn> => {
-    const asked = (claudeIs ??= signIn('claude', found('claude'), cwd, seams.signIn))
+    const asked = (signedIn.claude ??= signIn('claude', found('claude'), cwd, seams.signIn))
     const state = await asked
-    if (!isSignedIn(state) && claudeIs === asked) claudeIs = null
+    if (!isSignedIn(state) && signedIn.claude === asked) delete signedIn.claude
     return state
   }
   const seatsOf: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode, ...stoodIn('claude'), signIn: claudeSignIn, machine: seams.signIn }), codex: codexSeat({ lean: o.lean, ...stoodIn('codex') }) }
@@ -796,7 +797,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
-    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { if (vendor === 'claude') claudeIs = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
+    guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
   }
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
@@ -850,7 +851,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
   say(`run folder: ${runDir}`)
   say(`repo: ${cwd}`)
   if (named) say(`brief: ${named}${readOnly ? ' (read-only: nothing is committed)' : ''}`)
-  if (web) say(`web: a reader seat reads the web first (${seatMap.default?.seat === 'codex' ? "Codex's live web search, read-only sandbox" : 'WebFetch and WebSearch, with Read, Glob and Grep, and no Bash, Edit or Write'}); ${readOnly ? 'its answer is the brief\'s' : 'a writer without the web then gets its findings and does the work'}`)
+  if (web) say(`web: a reader seat reads the web first (${(rowOf(seatMap.default?.seat ?? DEFAULT_VENDOR) ?? VENDORS[DEFAULT_VENDOR]).web}); ${readOnly ? 'its answer is the brief\'s' : 'a writer without the web then gets its findings and does the work'}`)
   if (gitDir) {
     const why = commitModeOf(args, isBrief) === 'engine' ? "the engine commits a brief's work for the seat when it returns, as it does in any folder" : readOnly ? 'this brief is read-only, so nothing is committed' : 'a Codex build seat cannot commit there, so the engine commits for it when it returns'
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
@@ -933,11 +934,12 @@ async function holdCommand(data: string, vendor: Vendor): Promise<number> {
   for (const s of ['SIGTERM', 'SIGHUP'] as const) process.on(s, () => process.exit(1))
 
   // The figures the last calls left are all there is of Claude's: those of the runs, and those of the conversations.
-  const figures = vendor === 'claude' ? { limits: readClaudeLimits(data), own: readClaudeLimits(data, 'conversations') } : { limits: await codexForHold(stop.signal, closed) }
+  const live = isLive(vendor)
+  const figures = live ? { limits: await codexForHold(stop.signal, closed) } : { limits: readClaudeLimits(data), own: readClaudeLimits(data, 'conversations') }
   const held = await holdOne({ vendor, data, ...figures, signal: stop.signal })
   if (!held) return 0
   release = held.release
-  if (vendor === 'claude' && held.answer.ok) input.on('data', heard(data))
+  if (!live && held.answer.ok) input.on('data', heard(data))
   if (!stop.signal.aborted) say(JSON.stringify(held.answer))
   if (!held.answer.ok) {
     input.destroy()
@@ -967,7 +969,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
   let refresh = false
   if (argv.some((a) => a === '--hold' || a.startsWith('--hold='))) {
     const [flag, vendor] = argv
-    if (argv.length !== 2 || flag !== '--hold' || (vendor !== 'codex' && vendor !== 'claude')) throw new Error('--hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>')
+    if (argv.length !== 2 || flag !== '--hold' || !isVendor(vendor)) throw new Error('--hold is given alone and for one of the two: npm run engine -- room --hold <codex|claude>')
     return holdCommand(data, vendor)
   }
   for (let i = 0; i < argv.length; i++) {
@@ -1009,12 +1011,12 @@ export async function roomCommand(argv: string[]): Promise<number> {
   if (asJson) {
     // The same facts as the lines below, as fields, for the inbox page. One object, nothing else printed.
     const folder = dataFolder()
-    const vendor = (v: Vendor, who: string, limits: Limits | null, status: SignIn, own?: Limits | null) => vendorRoom(v, who, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status, own)
+    const vendor = (v: Vendor, limits: Limits | null, status: SignIn, own?: Limits | null) => vendorRoom(v, VENDORS[v].name, limits, callsOut(data, v, now), now, inForce(read[v], undefined), status, own)
     const report: RoomReport = {
       at: now,
       vendors: {
-        claude: vendor('claude', 'Claude', readClaudeLimits(data), claude, readClaudeLimits(data, 'conversations')),
-        codex: vendor('codex', 'Codex', codexNow(), codex),
+        claude: vendor('claude', readClaudeLimits(data), claude, readClaudeLimits(data, 'conversations')),
+        codex: vendor('codex', codexNow(), codex),
       },
       problems: read.problems,
       dataFolder: folder,
@@ -1024,13 +1026,13 @@ export async function roomCommand(argv: string[]): Promise<number> {
     return 0
   }
   for (const problem of read.problems) say(problem)
-  const line =(who: string, vendor: Vendor, limits: Limits | null, status: SignIn): void => {
+  const line = (vendor: Vendor, limits: Limits | null, status: SignIn): void => {
     const f = inForce(read[vendor], undefined)
-    say(roomLine(who, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from, signIn: status }))
+    say(roomLine(VENDORS[vendor].name, limits, callsOut(data, vendor, now), now, f.budget, { vendor, from: f.from, signIn: status }))
     say(`  limits: ${figuresText(f)}; reserves: ${reservesText(f)}`)
   }
-  line('Claude', 'claude', readClaudeLimits(data), claude)
-  line('Codex', 'codex', codexNow(), codex)
+  line('claude', readClaudeLimits(data), claude)
+  line('codex', codexNow(), codex)
   say(`Claude ping: ${pingText(inForce(read.claude, undefined))}`)
   const folder = dataFolder()
   say(`data folder: ${folder.dir} (${folder.why === 'CENTIMANUS_DATA' ? 'set by CENTIMANUS_DATA' : folder.why === 'main checkout' ? "the main checkout's, shared by its worktrees" : "this checkout's own"})`)
