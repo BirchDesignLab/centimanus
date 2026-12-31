@@ -265,7 +265,7 @@ function waitingOf(item: QueueItem, program: Program): Waiting {
     text: item.text,
     asks: item.kind === 'answer' ? item.asks : [],
     runId: 'runId' in item && item.runId !== '' ? item.runId : null,
-    pull: item.kind === 'merge' ? item.pr : null,
+    pull: item.kind === 'merge' || item.kind === 'red' ? item.pr : null,
     commands: waitingLines(item, program),
   }
 }

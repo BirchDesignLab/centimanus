@@ -50,11 +50,11 @@ From them comes one answer, `dispatch`. It is `clear` only when the step is read
 
 | field of an item | what it holds |
 | --- | --- |
-| `kind` | `merge`, `answer`, `look`, `pull-request`, `you` or `ruling` |
+| `kind` | `red` (a pull request that cannot be merged: a check failed, or it has conflicts), `merge`, `answer`, `look`, `pull-request`, `you` or `ruling` |
 | `step`, `ruling` | the step, or null for a ruling; the ruling's name, or null |
 | `text` | the line `conduct status` prints |
 | `asks` | a stopped run's questions, else empty |
-| `runId`, `pull` | the run, and the pull request to merge (number and url), or null |
+| `runId`, `pull` | the run, and the pull request to merge or to mend (number and url), or null |
 | `commands` | the lines `conduct status` prints under it |
 
 `items` is what is known to wait and `unsure` is why more may: what is wrong with the program as a whole, and each step that is not known and so is in no queue. Only with both empty does nothing wait.

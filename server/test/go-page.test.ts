@@ -13,7 +13,7 @@ import type { Run } from '../../conductor/src/runs.ts'
 import type { GoLook, RoomReport, RowEngine, RunLeft, SessionState, WorkView } from '../src/types.ts'
 import { buildDetail, toRow } from '../src/view.ts'
 import { itemKey } from '../../web/src/build/words.ts'
-import { asking, ENDINGS, MIN, NOW, ranTo, run, step, viewWith } from './build-fixtures.ts'
+import { asking, ENDINGS, failing, MIN, NOW, ranTo, run, step, stood, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
 const WEB = path.resolve(import.meta.dirname, '..', '..', 'web')
@@ -362,4 +362,24 @@ test('a limit is posted with the key; one that is refused is forgotten, why is s
   assert.match(await b.room(ROOM), /that is not the key.*Pairing key/s)
   b.storage.set('inbox.pairing', KEY)
   assert.match(await b.room(ROOM), /value="77"/)
+})
+
+// ---------- a pull request that cannot be merged ----------
+
+test('a red step shows each failed check as a link and both commands; an answer of before, which says nothing of checks, is drawn as it was', async (t) => {
+  const b = await browser(t)
+  const red = await b.detail(stood(failing(['Build', '<i>odd</i>'])))
+  assert.match(red, /<a href="https:\/\/github\.com\/o\/r\/actions\/runs\/5\/job\/1"[^>]*>Build<\/a>/)
+  assert.match(red, /job\/2"[^>]*>&lt;i&gt;odd/)
+  assert.match(red, /<code>gh run rerun 5 --failed --repo o\/r<\/code>.*<code>npm run conduct -- fix site a<\/code>/s)
+  assert.match(red, /It cannot be merged as it stands\./)
+  assert.doesNotMatch(red, /You merge it on GitHub/)
+  const v = stood(failing([]))
+  const e = v.steps[0]?.eligibility
+  assert.ok(e?.kind === 'in review')
+  delete e.standing
+  const before = await b.detail(v)
+  assert.match(before, /You merge it on GitHub\./)
+  assert.doesNotMatch(before, /Checks that failed/)
+  assert.match(await b.detail(stood({ head: null, checks: { is: 'running' }, conflicts: 'no' })), /Its checks still run\./)
 })
