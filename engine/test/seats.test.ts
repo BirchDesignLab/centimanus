@@ -12,6 +12,7 @@ import { fakeSeat } from '../src/seats/fake.ts'
 import type { Beat } from '../src/seats/heartbeat.ts'
 import { hider, makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
+import type { SignIn, SignInOptions } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
 // No test here starts a vendor's CLI. The process tests start Node itself.
@@ -704,6 +705,33 @@ test('claude: the seat keeps CLAUDE_CODE_OAUTH_TOKEN and nothing else of the age
     assert.equal(env.ANTHROPIC_API_KEY, undefined)
   } finally {
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE', 'ANTHROPIC_API_KEY']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]
+  }
+})
+
+// #108. The check's answer decides, and only `signed in with user token` has the value read.
+test("claude: a seat takes the user's token only when the sign-in check said so, and a Codex seat has no way to it", async () => {
+  const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN
+  let reads = 0
+  const machine: SignInOptions = { platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, proc: runProcess, query: () => (reads++, { status: 0, stdout: 'HKEY_CURRENT_USER\\Environment\r\n    CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    of-the-user\r\n' }) }
+  const seen: Array<string | undefined> = []
+  const proc = async (_b: string, _a: string[], o: ProcOptions) => (seen.push(o.env.CLAUDE_CODE_OAUTH_TOKEN), ran(''))
+  const outDir = tmp()
+  const go = (signIn?: () => SignIn) => claudeSeat({ bin: 'claude', proc, machine, ...(signIn ? { signIn } : {}) }).run(req({ outDir, cwd: outDir }))
+  try {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    for (const state of [undefined, 'signed in', 'signed out', 'failed', 'timed out'] as const) await go(state && (() => state))
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'of-the-process'
+    await go(() => 'signed in')
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    assert.equal(reads, 0)
+    await go(() => 'signed in with user token')
+    assert.deepEqual(seen, [undefined, undefined, undefined, undefined, undefined, 'of-the-process', 'of-the-user'])
+    assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined)
+    await codexSeat({ bin: 'codex', proc, windowsSandbox: null }).run(req({ outDir, cwd: outDir }))
+    assert.deepEqual([seen.at(-1), reads], [undefined, 1])
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    else process.env.CLAUDE_CODE_OAUTH_TOKEN = saved
   }
 })
 

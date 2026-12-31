@@ -190,8 +190,8 @@ test('sign-in: check each settled vendor once, skipping the vendor replaced by f
   assert.deepEqual(calls, ['/bin/claude auth status'])
 })
 
-// signin-status.mjs: claude.txt. A user setting cannot sign in this process.
-test('sign-in: preflight explains a Windows user token only after a confirmed sign-out', async () => {
+// signin-status.mjs: claude.txt. The user's token counts last, and only its being there is asked here.
+test('sign-in: a Windows user token signs Claude in only after a confirmed sign-out, and the ping and the seat are told so', async () => {
   const r = repo()
   const secret = 'private-token-value'
   const signIn = {
@@ -199,9 +199,12 @@ test('sign-in: preflight explains a Windows user token only after a confirmed si
     proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: secret }),
     query: () => ({ status: 0, stdout: secret }),
   }
-  const c = await check(r, {}, { signIn })
-  refused(c, /Claude is signed out.*Run claude auth login/)
-  assert.ok(c.reasons[0]!.includes('a token is set for your user but not in this process; open a new terminal (or restart the app that started this one)'))
+  const told: string[] = []
+  const onSignIn = (vendor: string, state: string) => void told.push(`${vendor} ${state}`)
+  const ping = async (state: string) => (told.push(`ping ${state}`), { ok: true, limits: null, ms: 1, costUsd: null })
+  const c = await check(r, {}, { signIn, onSignIn, ping })
+  assert.deepEqual(c.reasons, [])
+  assert.deepEqual(told, ['claude signed in with user token', 'ping signed in with user token'])
   assert.ok(!JSON.stringify(c).includes(secret))
 
   for (const query of [() => ({ status: 1 }), () => { throw new Error(secret) }]) {
@@ -212,7 +215,12 @@ test('sign-in: preflight explains a Windows user token only after a confirmed si
   const query = mock.fn(signIn.query)
   const other = await check(r, {}, { signIn: { ...signIn, platform: 'linux', query } })
   assert.deepEqual(other.reasons, ['Claude is signed out. Run claude auth login'])
-  assert.deepEqual((await check(r, {}, { signIn: { ...signIn, proc: signedIn.proc, query } })).reasons, [])
+  told.length = 0
+  assert.deepEqual((await check(r, {}, { signIn: { ...signIn, proc: signedIn.proc, query }, onSignIn })).reasons, [])
+  assert.deepEqual((await check(r, {}, { signIn: { ...signIn, env: { ...signIn.env, CLAUDE_CODE_OAUTH_TOKEN: 'x' }, query }, onSignIn })).reasons, [])
+  assert.deepEqual(told, ['claude signed in', 'claude signed in'], "the CLI's own login and this process's token each come before the user's")
+  // A check that failed says nothing of a sign-out: the user's token is not taken then either.
+  refused(await check(r, {}, { signIn: { ...signIn, proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: 'broken', stderr: '' }), query } }), /Claude sign-in check failed/)
   assert.equal(query.mock.callCount(), 0)
 })
 

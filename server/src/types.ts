@@ -495,7 +495,7 @@ export interface Digest {
 // ---------- the room ----------
 // What `npm run engine -- room --json` prints, as the page reads it. The engine computes every figure;
 // these types only say what is there. A sign-in is a state and a plain step: never a token.
-export type RoomSignInState = 'signed in' | 'signed out' | 'signed out with user token' | 'failed' | 'timed out'
+export type RoomSignInState = 'signed in' | 'signed in with user token' | 'signed out' | 'failed' | 'timed out'
 export type RoomSource = 'default' | 'limits.json' | 'seat map'
 export interface RoomFigure {
   value: number

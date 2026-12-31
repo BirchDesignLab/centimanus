@@ -6,8 +6,8 @@ import { keepClaudeLimits, markOut } from '../src/budget.ts'
 import { holdOne } from '../src/hold.ts'
 import { roomCommand, seams } from '../src/main.ts'
 import { dataFolder } from '../src/paths.ts'
-import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, noLimits, oldFigures, readCodexLimits, readLimits, setLimit, vendorRoom, wallUntil } from '../src/seats/room.ts'
-import type { Limits, SignIn } from '../src/seats/room.ts'
+import { BUDGETS, ROOM_DEFAULTS, admit, codexRoom, inForce, isUsageWall, limitsIn, noLimits, oldFigures, readCodexLimits, readLimits, readUserToken, setLimit, vendorRoom, wallUntil } from '../src/seats/room.ts'
+import type { Limits, SignIn, SignInOptions } from '../src/seats/room.ts'
 import { limits, signedIn, tmp } from './helpers.ts'
 
 const NOW = Date.parse('2026-11-24T12:00:00Z')
@@ -391,7 +391,7 @@ async function inRoom<T>(data: string, fn: (lines: string[]) => Promise<T>): Pro
 }
 
 // signin-status.mjs: claude.txt and codex-empty.txt.
-test('room sign-in: a Windows user token explains a signed-out Claude without reading the value', async () => {
+test('room sign-in: with a Windows user token a signed-out Claude is signed in, and the value is not read', async () => {
   await inRoom(tmp('engine-data-'), async lines => {
     let reads = 0
     const queries: unknown[] = []
@@ -404,14 +404,38 @@ test('room sign-in: a Windows user token explains a signed-out Claude without re
       proc: async () => ({ started: true, timedOut: false, ms: 1, code: 1, stdout: '{"loggedIn":false}', stderr: 'Not logged in\n' }),
     }
     assert.equal(await roomCommand([]), 0)
-    assert.ok(lines[0]!.includes('a token is set for your user but not in this process; open a new terminal (or restart the app that started this one)'))
-    assert.match(lines[0]!, /^Claude: .*signed out.*Run claude auth login/)
+    assert.match(lines[0]!, /^Claude: .*; signed in with the token set for your user; one more call may start$/)
     assert.match(lines[2]!, /^Codex: .*signed out.*codex login/)
     assert.doesNotMatch(lines[2]!, /token|terminal/)
-    assert.doesNotMatch(lines.join('\n'), /private-token-value|may start/)
+    assert.doesNotMatch(lines.join('\n'), /private-token-value/)
     assert.equal(reads, 0)
     assert.deepEqual(queries, [['C:\\Windows\\System32\\reg.exe', ['query', 'HKCU\\Environment', '/v', 'CLAUDE_CODE_OAUTH_TOKEN'], false, 'ignore']])
   })
+})
+
+// The form of reg.exe's answer was seen on another name, 12-30-26 (`reg query HKCU\\Environment /v TEMP`).
+test("reading the user's token: one fixed command, the value only from an answer of the known form, and a fixed sentence for anything else", () => {
+  const secret = 'never-show-this-7f3a'
+  const asked: unknown[] = []
+  const read = (answer: () => { status: number | null; stdout?: unknown }, over: Partial<SignInOptions> = {}) => readUserToken({
+    platform: 'win32', env: { SystemRoot: 'C:\\Windows', PATH: 'x' }, proc: signedIn.proc, query: (...a) => (asked.push(a), answer()), ...over,
+  })
+  const reg = (line: string) => () => ({ status: 0, stdout: `\r\nHKEY_CURRENT_USER\\Environment\r\n    ${line}\r\n\r\n` })
+  assert.deepEqual(read(reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}`)), { token: secret })
+  assert.deepEqual(asked, [['C:\\Windows\\System32\\reg.exe', ['query', 'HKCU\\Environment', '/v', 'CLAUDE_CODE_OAUTH_TOKEN'], { shell: false, windowsHide: true, timeout: 2000, env: { SystemRoot: 'C:\\Windows' }, stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }]])
+  assert.deepEqual(read(reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_EXPAND_SZ    ${secret}`)), { token: secret })
+  const lost = (how: string) => ({ lost: `the Claude token set for your user ${how}, so the call was not started. Set it again (claude setup-token makes one) or run claude auth login, then go again` })
+  assert.deepEqual(read(() => ({ status: 1, stdout: secret })), lost('is gone'))
+  assert.deepEqual(read(reg('CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ')), lost('is empty'))
+  assert.deepEqual(read(reg('CLAUDE_CODE_OAUTH_TOKEN    REG_SZ')), lost('is empty'))
+  for (const odd of [
+    reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}\r\nand-more`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret} and more`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_BINARY    ${secret}`),
+    reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_EXPAND_SZ    %${secret}%`), reg(`CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    ${secret}\0`), reg(`ANOTHER_NAME    REG_SZ    ${secret}`),
+    () => ({ status: 0, stdout: secret }), () => ({ status: 0 }), () => ({ status: null, stdout: secret }), () => { throw new Error(secret) },
+  ]) assert.deepEqual(read(odd), lost('could not be read'))
+  asked.length = 0
+  assert.deepEqual(read(reg(''), { platform: 'linux' }), lost('could not be read'))
+  assert.deepEqual(asked, [], 'nothing is asked outside Windows')
 })
 
 // signin-status.mjs: claude.txt, codex.txt and codex-empty.txt, plus a failed check.
@@ -601,7 +625,7 @@ test('room --json: a refusal is the sentence room gives, and a damaged limits fi
   assert.equal(out.json.limitsFile.exists, true)
 })
 
-test('room --json: a user token and a sign-in that could not be checked each give their plain step, and no CLI text or token leaks', async () => {
+test('room --json: a user token needs no step, a sign-in that could not be checked gives its plain step, and no CLI text or token leaks', async () => {
   await inRoom(tmp('engine-data-'), async (lines) => {
     seams.signIn = {
       platform: 'win32', env: { SystemRoot: 'C:\Windows' },
@@ -614,9 +638,8 @@ test('room --json: a user token and a sign-in that could not be checked each giv
     const text = lines.join('\n')
     assert.doesNotMatch(text, /private-token-value|private diagnostic/)
     const { claude, codex } = JSON.parse(text).vendors
-    assert.equal(claude.signIn.state, 'signed out with user token')
-    assert.match(claude.signIn.step, /a token is set for your user but not in this process/)
-    assert.equal(claude.mayStart.ok, false)
+    assert.deepEqual(claude.signIn, { state: 'signed in with user token', step: null })
+    assert.deepEqual(claude.mayStart, { ok: true, refusal: null })
     assert.equal(codex.signIn.state, 'failed')
     assert.equal(codex.signIn.step, 'the sign-in check did not answer; run codex login status in a terminal to see')
     assert.equal(codex.mayStart.ok, false)

@@ -65,12 +65,18 @@ export function pingText(v: VendorRoom): string | null {
     : `A launch with a ${v.name} seat pings Haiku first when these figures are over ${p.value} min old ${from}.`
 }
 
+// A vendor's sign-in, as its own block says it.
+export function signInText(v: VendorRoom): string {
+  const state = v.signIn.state
+  if (state === 'signed in with user token') return 'Signed in with the token set for your user'
+  return state === 'signed in' ? 'Signed in' : state === 'signed out' ? 'Signed out' : 'Sign-in not known'
+}
+
 // One vendor in a word or two, as the closed heading says it.
 export function vendorWord(v: VendorRoom): string {
   const state = v.signIn.state
-  if (state === 'signed in') return v.mayStart.ok ? 'ready' : 'held'
+  if (state === 'signed in' || state === 'signed in with user token') return v.mayStart.ok ? 'ready' : 'held'
   if (state === 'signed out') return 'signed out'
-  if (state === 'signed out with user token') return 'sign-in needed'
   return 'sign-in not known'
 }
 
