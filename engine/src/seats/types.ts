@@ -55,6 +55,9 @@ export type SeatResult = {
   unended?: boolean
   error?: string
   failure?: Failure // set when ok is false and the seat knows the kind
+  // Claude only: the sign-in this run was launched with is gone (#108), so the process was not started and
+  // no later call on it could be. The run ends here, to be gone on from, and says `error`.
+  signInLost?: true
   // Claude only: the vendor's usage limit refused the call, so nothing ran (#101). `until`: the reset
   // the refusal named, ms, or null. Codex's refusal is known by its words (seats/room.ts isUsageWall).
   wall?: { until: number | null }

@@ -55,6 +55,9 @@ export function which(name: string): string {
 export type ProcOptions = {
   cwd: string
   env: NodeJS.ProcessEnv
+  // The name of a variable in `env` whose value is taken out of all that the process prints, before it
+  // is kept, given on or returned.
+  hide?: string
   input: string
   timeoutMs: number
   // Standard output is appended here chunk by chunk, so a call that dies leaves what it had.
@@ -77,6 +80,27 @@ export type ProcOptions = {
   // from the process or anything it started. For a process given up on, that can be long after
   // the call came back.
   onClose?: () => void
+}
+
+// Takes a value out of a stream, also where it comes in pieces: an end of the text that may be the start
+// of the value waits for what follows it.
+export function hider(value: string | undefined): { text: (chunk: string) => string; rest: () => string } {
+  let held = ''
+  return {
+    text(chunk) {
+      if (!value) return chunk
+      const all = (held + chunk).replaceAll(value, '[hidden]')
+      let n = Math.min(value.length - 1, all.length)
+      while (n > 0 && !value.startsWith(all.slice(-n))) n--
+      held = all.slice(all.length - n)
+      return all.slice(0, all.length - n)
+    },
+    rest() {
+      const last = held
+      held = ''
+      return last
+    },
+  }
 }
 
 export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise<ProcResult> {
@@ -150,15 +174,23 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
     void o.overdue?.then(overdue, overdue)
     stdoutPipe.setEncoding('utf8')
     stderrPipe.setEncoding('utf8')
-    stdoutPipe.on('data', (d: string) => {
+    const secret = o.hide === undefined ? undefined : o.env[o.hide]
+    const [outText, errText] = [hider(secret), hider(secret)]
+    const onOut = (d: string): void => {
+      if (!d) return
       stdout += d
       if (outFd !== null) fs.writeSync(outFd, d)
       o.onStdout?.(d)
-    })
-    stderrPipe.on('data', (d: string) => {
+    }
+    const onErr = (d: string): void => {
+      if (!d) return
       stderr += d
       if (errFd !== null) fs.writeSync(errFd, d)
-    })
+    }
+    stdoutPipe.on('data', (d: string) => onOut(outText.text(d)))
+    stdoutPipe.on('end', () => onOut(outText.rest()))
+    stderrPipe.on('data', (d: string) => onErr(errText.text(d)))
+    stderrPipe.on('end', () => onErr(errText.rest()))
     let open = 2
     const pipeClosed = (): void => {
       open -= 1

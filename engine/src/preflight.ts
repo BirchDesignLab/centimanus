@@ -16,8 +16,8 @@ import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveC
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
-import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, login, readLimits, signIn, userTokenMessage } from './seats/room.ts'
-import type { Limits, Room, SignInOptions } from './seats/room.ts'
+import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
+import type { Limits, Room, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import { readClaudeLimits } from './budget.ts'
 import { pingLine, wantsPing } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
@@ -26,14 +26,16 @@ export type Guard = {
   data: string // the inbox's data folder
   cli: (seat: string) => string | null // the seat's program, null if absent, or a lookup error from which
   signIn?: SignInOptions
+  // Told what the sign-in check said of each vendor with a seat, so a Claude seat goes by that answer.
+  onSignIn?: (vendor: Vendor, state: SignIn) => void
   codexLimits: () => Limits | null
   // Codex's windows read live from its account after one of its calls, for the call's points (#91):
   // null when they cannot be read in time. Absent: no read after a call, as in every test that does
   // not name it.
   codexLive?: () => Promise<Limits | null>
   // Brings Claude's figures up to date with one small paid call when they are older than the setting
-  // (claudeping.ts). Absent: never, as in every test that does not name it.
-  ping?: () => Promise<Ping>
+  // (claudeping.ts), signed in as the check just said. Absent: never, as in every test that does not name it.
+  ping?: (signedIn: SignIn) => Promise<Ping>
   // Tells the inbox to look at the run now. Absent: the inbox finds the run by its own loop.
   post?: (runId: string) => void
   now?: () => number
@@ -399,7 +401,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (r.seat !== 'claude' && !str(r.model)) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming a model`)
   }
   const seats = new Set(rules.map(([, r]) => r.seat))
-  let claudeIn = false // Claude has a seat in this run and is signed in
+  let claudeIn: SignIn | null = null // how, when Claude has a seat in this run and is signed in
   for (const seat of seats) {
     if (!o.seatNames.includes(seat)) continue
     const missing = `the "${seat}" command-line program was not found on PATH`
@@ -413,17 +415,12 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     if (!bin) reasons.push(missing)
     else if (seat === 'claude' || seat === 'codex') {
       const status = await signIn(seat, bin, o.cwd, g.signIn)
-      if (status === 'signed in') {
-        if (seat === 'claude') claudeIn = true
+      g.onSignIn?.(seat, status)
+      if (isSignedIn(status)) {
+        if (seat === 'claude') claudeIn = status
         continue
       }
-      const who = seat === 'claude' ? 'Claude' : 'Codex'
-      if (status === 'signed out with user token') {
-        reasons.push(`${who} is ${userTokenMessage}`)
-        continue
-      }
-      const why = status === 'signed out' ? 'is signed out' : `sign-in check ${status}`
-      reasons.push(`${who} ${why}. Run ${login[seat]}`)
+      reasons.push(signInRefusal(seat, status))
     }
   }
   const sameVendor = seats.size === 1
@@ -516,7 +513,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (!reasons.length && claudeIn && g.ping) {
     const had = readClaudeLimits(g.data)
     const after = readLimits(limitsFile(g.data)).claude.budget.pingAfterMin
-    if (wantsPing(had, now, after)) notes.push(pingLine(await g.ping(), had ? Math.max(0, Math.round((now - had.at) / 60_000)) : null))
+    if (wantsPing(had, now, after)) notes.push(pingLine(await g.ping(claudeIn), had ? Math.max(0, Math.round((now - had.at) / 60_000)) : null))
   }
   // Claude's room, as Codex's is, on the figures as the ping left them (#101): refused, or with --wait
   // started so its first Claude call waits for the reset. Claude's seats have no fallback yet (#102),

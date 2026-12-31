@@ -220,11 +220,12 @@ import type { Finish } from './seatcommit.ts'
 import { claudeSeat } from './seats/claude.ts'
 import { codexSeat } from './seats/codex.ts'
 import { which } from './seats/proc.ts'
+import type { runProcess } from './seats/proc.ts'
 import { LIVE_TIMEOUT_MS, codexLimitsNow, readCodexLiveAsync } from './seats/codexlive.ts'
 import { pingClaude, pingLine } from './seats/claudeping.ts'
 import type { Ping } from './seats/claudeping.ts'
 import { heard, holdOne } from './hold.ts'
-import { figuresText, inForce, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
+import { figuresText, inForce, isSignedIn, limitsFile, pingText, readLimits, reservesText, roomLine, setLimit, signIn, vendorRoom } from './seats/room.ts'
 import type { Limits, RoomReport, SignIn, SignInOptions, Vendor } from './seats/room.ts'
 import type { Seat } from './seats/types.ts'
 import { writeDied } from './signals.ts'
@@ -239,7 +240,8 @@ const newRunId = () => `en_${Date.now().toString(36)}${randomBytes(4).toString('
 
 // What a test puts in place of the machine: the seats (fakes), where a program is found, Codex's
 // windows, where a brief is read from, and where what is said goes. Empty when the engine is run.
-export const seams: { ping?: () => Promise<Ping>; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
+// `proc`: how the real seats' processes are run, for a test that has no seats of its own.
+export const seams: { ping?: () => Promise<Ping>; proc?: typeof runProcess; seats?: Record<string, Seat>; cli?: (seat: string) => string | null; signIn?: SignInOptions; codexLimits?: () => Limits | null; codexLive?: () => Promise<Limits | null>; io?: BriefIO; say?: (line: string) => void; err?: (line: string) => void } = {}
 const say = (line: string) => (seams.say ?? console.log)(line)
 const err = (line: string) => (seams.err ?? console.error)(line)
 
@@ -685,7 +687,18 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
   if (gitDir && !extraDirs.includes(gitDir)) extraDirs.push(gitDir)
   const outside = readsOutside(cwd, pathsOf(args, stampedProfile(script), kitName(script)).inputs, extraDirs)
 
-  const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode }), codex: codexSeat({ lean: o.lean }) }
+  // How Claude is signed in for this launch: what the check before it said, which its seat goes by. A
+  // launch where Claude had no seat then asked nothing of it. If a seat comes to it later (Codex's
+  // fallback), the same check is made as its first call is, and a signed-in answer is kept. On any other
+  // that call is not started, and the next one asks again.
+  let claudeIs: Promise<SignIn> | null = null
+  const claudeSignIn = async (): Promise<SignIn> => {
+    const asked = (claudeIs ??= signIn('claude', found('claude'), cwd, seams.signIn))
+    const state = await asked
+    if (!isSignedIn(state) && claudeIs === asked) claudeIs = null
+    return state
+  }
+  const seats: Record<string, Seat> = seams.seats ?? { claude: claudeSeat({ lean: o.lean, permissionMode: o.permissionMode, ...stoodIn('claude'), signIn: claudeSignIn, machine: seams.signIn }), codex: codexSeat({ lean: o.lean, ...stoodIn('codex') }) }
   const stopper = new AbortController()
   const onInt = () => stopper.abort()
   process.on('SIGINT', onInt)
@@ -722,7 +735,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: { ru
       ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
       signal: stopper.signal,
       strays: strays.strays,
-      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, ...(pingNow() ? { ping: pingNow() as () => Promise<Ping> } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
+      guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { if (vendor === 'claude') claudeIs = Promise.resolve(state) }, ...(pingNow() ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
     })
   } finally {
     strays.done()
@@ -771,8 +784,13 @@ const codexAfterNow = (): (() => Promise<Limits | null>) | undefined =>
   })
 
 // The ping a launch and `room --refresh` make: the real one, unless a test put seats or a ping of
-// its own in place; a test's seats never make a paid call.
-const pingNow = (): (() => Promise<Ping>) | undefined => seams.ping ?? (seams.seats ? undefined : () => pingClaude(dataDir()))
+// its own in place; a test's seats never make a paid call. It is signed in as the check before it said;
+// where that said no, it is made with what this process has, since only `--refresh` asks for it then.
+const pingNow = (): ((signedIn: SignIn) => Promise<Ping>) | undefined =>
+  seams.ping ?? (seams.seats ? undefined : (signedIn) => pingClaude(dataDir(), claudeSeat({ ...stoodIn('claude'), ...(isSignedIn(signedIn) ? { signIn: () => signedIn } : {}), machine: seams.signIn })))
+
+// A test's process in place of a vendor's program.
+const stoodIn = (seat: Vendor) => (seams.proc ? { bin: `/bin/${seat}`, proc: seams.proc } : {})
 
 // `room --hold <codex|claude>`: one paid call let through and counted, for a program that is not a run
 // (hold.ts). One JSON line says yes or no. After a yes it stays, with the call marked as out, until its input
@@ -843,11 +861,14 @@ export async function roomCommand(argv: string[]): Promise<number> {
   if (asJson && set !== null) throw new Error('--json and --set are not given together: --set changes a limit, --json reads the room')
   if (refresh && set !== null) throw new Error('--refresh and --set are not given together: --set changes a limit, --refresh reads the room')
   // --refresh: one Haiku ping for Claude's figures, whatever their age. Paid, and said. Codex is read live anyway.
+  const check = (vendor: Vendor) => signIn(vendor, found(vendor), process.cwd(), seams.signIn)
+  let claudeIs: SignIn | null = null
   if (refresh) {
     const ping = pingNow()
     if (ping) {
       const had = readClaudeLimits(data)
-      const line = pingLine(await ping(), had ? Math.max(0, Math.round((Date.now() - had.at) / 60_000)) : null)
+      claudeIs = await check('claude')
+      const line = pingLine(await ping(claudeIs), had ? Math.max(0, Math.round((Date.now() - had.at) / 60_000)) : null)
       if (!asJson) say(line)
       else err(line)
     }
@@ -859,8 +880,7 @@ export async function roomCommand(argv: string[]): Promise<number> {
     say(`written to ${file}`)
     return 0
   }
-  const check = (vendor: Vendor) => signIn(vendor, found(vendor), process.cwd(), seams.signIn)
-  const [claude, codex] = await Promise.all([check('claude'), check('codex')])
+  const [claude, codex] = await Promise.all([claudeIs ?? check('claude'), check('codex')])
   const now = Date.now()
   const read = readLimits(file)
   if (asJson) {

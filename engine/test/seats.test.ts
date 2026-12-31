@@ -10,8 +10,9 @@ import { claudeArgs, claudeResult, claudeSeat } from '../src/seats/claude.ts'
 import { codexArgs, codexResult, codexSeat, dropNulls, readRollout, readWindowsSandbox, strictify, windowsSandboxOf } from '../src/seats/codex.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
 import type { Beat } from '../src/seats/heartbeat.ts'
-import { makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
+import { hider, makeTaskkill, runProcess, seatEnv, which } from '../src/seats/proc.ts'
 import type { ProcOptions, ProcResult } from '../src/seats/proc.ts'
+import type { SignIn, SignInOptions } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 
 // No test here starts a vendor's CLI. The process tests start Node itself.
@@ -705,6 +706,55 @@ test('claude: the seat keeps CLAUDE_CODE_OAUTH_TOKEN and nothing else of the age
   } finally {
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDECODE', 'ANTHROPIC_API_KEY']) if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]
   }
+})
+
+// #108. The check's answer decides, and only `signed in with user token` has the value read.
+test("claude: a seat takes the user's token only when the sign-in check said so, and a Codex seat has no way to it", async () => {
+  const saved = process.env.CLAUDE_CODE_OAUTH_TOKEN
+  let reads = 0
+  const machine: SignInOptions = { platform: 'win32', env: { SystemRoot: 'C:\\Windows' }, proc: runProcess, query: () => (reads++, { status: 0, stdout: 'HKEY_CURRENT_USER\\Environment\r\n    CLAUDE_CODE_OAUTH_TOKEN    REG_SZ    of-the-user\r\n' }) }
+  const seen: Array<string | undefined> = []
+  const proc = async (_b: string, _a: string[], o: ProcOptions) => (seen.push(o.env.CLAUDE_CODE_OAUTH_TOKEN), ran(''))
+  const outDir = tmp()
+  const go = (signIn?: () => SignIn) => claudeSeat({ bin: 'claude', proc, machine, ...(signIn ? { signIn } : {}) }).run(req({ outDir, cwd: outDir }))
+  try {
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    for (const state of [undefined, 'signed in'] as const) await go(state && (() => state))
+    // On any other answer nothing is started, and what the check said is what the call says.
+    for (const [state, said] of [['signed out', 'is signed out'], ['failed', 'sign-in check failed'], ['timed out', 'sign-in check timed out']] as const) {
+      const res = await go(() => state)
+      assert.deepEqual([res.started, res.signInLost, res.error], [false, undefined, `Claude ${said}, so the call was not started. Run claude auth login`])
+    }
+    process.env.CLAUDE_CODE_OAUTH_TOKEN = 'of-the-process'
+    await go(() => 'signed in')
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    assert.equal(reads, 0)
+    await go(() => 'signed in with user token')
+    assert.deepEqual(seen, [undefined, undefined, 'of-the-process', 'of-the-user'])
+    assert.equal(process.env.CLAUDE_CODE_OAUTH_TOKEN, undefined)
+    await codexSeat({ bin: 'codex', proc, windowsSandbox: null }).run(req({ outDir, cwd: outDir }))
+    assert.deepEqual([seen.at(-1), reads], [undefined, 1])
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_CODE_OAUTH_TOKEN
+    else process.env.CLAUDE_CODE_OAUTH_TOKEN = saved
+  }
+})
+
+test('a value a process is told to hide is out of its files and its result, whole or in pieces, and all else is as it was', async () => {
+  for (const [chunks, out] of [
+    [['a secret b'], 'a [hidden] b'], [['a sec', 'ret b sec'], 'a [hidden] b sec'], [['s', 'e', 'c', 'r', 'e', 't'], '[hidden]'], [['sesecret', 'secretse'], 'se[hidden][hidden]se'], [['nothing'], 'nothing'],
+  ] as const) {
+    const h = hider('secret')
+    assert.equal(chunks.map(h.text).join('') + h.rest(), out)
+  }
+  assert.equal(hider(undefined).text('secret'), 'secret')
+
+  const dir = tmp()
+  const [outFile, errFile] = [path.join(dir, 'out'), path.join(dir, 'err')]
+  const code = 'for (const s of [process.stdout, process.stderr]) { s.write("a sec"); setTimeout(() => s.write("ret b sec"), 50) }'
+  let streamed = ''
+  const r = await runProcess(process.execPath, ['-e', code], { cwd: dir, env: { ...process.env, HIDDEN: 'secret' }, hide: 'HIDDEN', input: '', timeoutMs: 20_000, outFile, errFile, onStdout: (d) => (streamed += d) })
+  assert.deepEqual([r.stdout, r.stderr, streamed, fs.readFileSync(outFile, 'utf8'), fs.readFileSync(errFile, 'utf8')], Array(5).fill('a [hidden] b sec'))
 })
 
 // Heartbeats (#112): the streams heartbeat.test.ts reads, through each seat and the runtime.

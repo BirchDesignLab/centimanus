@@ -149,9 +149,9 @@ An engine run has its own row. When tasks run in parallel, each task ends with i
 
 **Demo** uses fixed examples. The server rejects setting changes. **Live** reads the engine and can update the shared limits file. [Understand a hold](../docs/runs.md#check-before-spending) before editing anything.
 
-At the top of the list, under the "since you looked" strip, a part called Room. Folded (the start), it says in one line where each vendor stands: ready, held, signed out, sign-in needed, or sign-in not known, with a count when a sign-in needs the developer. Open, it has a block for each vendor:
+At the top of the list, under the "since you looked" strip, a part called Room. Folded (the start), it says in one line where each vendor stands: ready, held, signed out, or sign-in not known, with a count when a sign-in needs the developer. Open, it has a block for each vendor:
 
-- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal", or the message `room` gives when a token is set for the user but not in this process. The browser starts no login. The server asks the engine to perform account checks. It never receives or shows a token.
+- Its sign-in and the exact step it needs, in the engine's words: "run claude auth login in a terminal". A Claude that runs with the token set for your user is signed in and needs none; the block says which it is. The browser starts no login. The server asks the engine to perform account checks. It never receives or shows a token.
 - The five-hour and weekly windows with their figures and reset times, how old the figures are, and how many paid calls are out.
 - Whether one more call may start, and the refusal sentence when not.
 - The four settings, each with its figure and where it came from (the default, set here in `limits.json`, or a run's seat map): a number field with Set, and Default, which takes the setting away. A run's own seat map still wins for that run.

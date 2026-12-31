@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { RoomAnswer, RoomReport, VendorRoom } from '../../server/src/types.ts'
 import { getRoom, setRoom } from './api.ts'
-import { figureOf, figuresAge, needs, pingText, SETTINGS, SOURCES, summary, typed, VENDORS, windowText } from './roomWords.ts'
+import { figureOf, figuresAge, needs, pingText, SETTINGS, signInText, SOURCES, summary, typed, VENDORS, windowText } from './roomWords.ts'
 import type { Key, Vendor } from './roomWords.ts'
 
 const POLL_MS = 30_000
@@ -90,7 +90,7 @@ function VendorPanel({ vendor, v, now, onChanged }: { vendor: Vendor; v: VendorR
   return (
     <div className="room__vendor">
       <h3 className="room__name caps">{v.name}</h3>
-      <p className={v.signIn.step ? 'room__sign room__sign--needs' : 'room__sign'}>{v.signIn.state === 'signed in' ? 'Signed in' : v.signIn.state === 'signed out' || v.signIn.state === 'signed out with user token' ? 'Signed out' : 'Sign-in not known'}</p>
+      <p className={v.signIn.step ? 'room__sign room__sign--needs' : 'room__sign'}>{signInText(v)}</p>
       {v.signIn.step && <p className="room__step">{v.signIn.step.charAt(0).toUpperCase() + v.signIn.step.slice(1)}.</p>}
       <dl className="room__windows">
         <div>
