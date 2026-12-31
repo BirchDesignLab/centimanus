@@ -182,14 +182,14 @@ test('what is missing is said, and nothing is posted for it; what is posted is w
 })
 
 test('a look shows each step with who is paid, its cap and what is pushed, the end, and one button that says it whole', async (t) => {
-  const b = await browser(t, { answer: () => ({ ...SEEN, look: { ...LOOK, steps: [...LOOK.steps, covers('g', { on: null, then: null })] } }) })
+  const b = await browser(t, { answer: () => ({ ...SEEN, look: { ...LOOK, steps: [...LOOK.steps, covers('g', { on: null, then: null }), covers('h', { then: 'push' })] } }) })
   b.store.typeAhead(ID, FILLED)
   b.store.openAhead(ID, true)
   await ask(b)
   const drawn = await b.draw()
   assert.match(drawn, /<button type="button"[^>]*>Go ahead: at most (<!-- -->)?6 paid calls(<!-- -->)?, (<!-- -->)?for 6 hours<\/button>/)
   const text = drawn.slice(drawn.indexOf('go__confirm')).replace(/<[^>]*>/g, ' ')
-  for (const says of [/b +Codex, at most 3 paid calls\. Then its branch is pushed and a pull request is opened\. +every label: codex &lt;b&gt;/, /c +Claude, at most 4 paid calls, and up to 1 small one before them\./, /g +At most 3 paid calls\. Then nothing is pushed\. .*it stops once this step is complete/, /Not one of them +f: the kit is not there/, /At most 6 paid calls\. They can take 8, so it is enough for 1 of the 3 for certain/, /what runs is left to finish/, /Its folder is made/]) assert.match(text, says)
+  for (const says of [/b +Codex, at most 3 paid calls\. Then its branch is pushed and a pull request is opened\. +every label: codex &lt;b&gt;/, /c +Claude, at most 4 paid calls, and up to 1 small one before them\./, /g +At most 3 paid calls\. Then nothing is pushed\. .*it stops once this step is complete/, /h +Codex, at most 3 paid calls\. Then its branch is pushed\. With no pull request there is nothing for you to merge, so it stops once this step is complete/, /Not one of them +f: the kit is not there/, /At most 6 paid calls\. They can take 8, so it is enough for 1 of the 4 for certain/, /what runs is left to finish/, /Its folder is made/]) assert.match(text, says)
   assert.ok(text.includes(clock(UNTIL)), text)
   assert.doesNotMatch(drawn, /the-ticket|k{32}/)
 })

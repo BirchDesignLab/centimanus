@@ -14,8 +14,8 @@ import type { BuildName, Stale } from './words.ts'
 import './build.css'
 
 const VENDORS = { claude: 'Claude', codex: 'Codex' }
-const THEN = { pr: 'Then its branch is pushed and a pull request is opened.', push: 'Then its branch is pushed.' }
 const NO_PULL = 'With no pull request there is nothing for you to merge, so it stops once this step is complete.'
+const THEN = { pr: 'Then its branch is pushed and a pull request is opened.', push: `Then its branch is pushed. ${NO_PULL}` }
 const smallCalls = (n: number): string => (n === 0 ? '' : `, and up to ${n} small ${n === 1 ? 'one' : 'ones'} before them`)
 const forHours = (n: number): string => `for ${n} ${n === 1 ? 'hour' : 'hours'}`
 
