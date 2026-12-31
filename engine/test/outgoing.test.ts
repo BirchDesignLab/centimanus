@@ -134,6 +134,14 @@ test('a file is told to be text by its bytes: UTF-16 is read, .gitattributes hid
   })
   assert.deepEqual(places(look(r)), ['a.lock line 1', 'b.txt line 2', 'c.txt line 1', 'd.txt line 1', 'e.txt line 2', 'f.txt line 1'].map((p) => `commit ${c}, ${p}: ${FISH}`))
   assert.equal(look(r).unread, 2)
+  // Which of the two an old text is written in is not said anywhere, so it is read as both.
+  listed(r, names('zo\u00eb'))
+  const old = commit(r, { 'k.txt': Buffer.from('for Zo\u00eb\n', 'latin1') })
+  assert.deepEqual(places(look(r)), [`commit ${old}, k.txt line 1: "zo\u00eb"`])
+  listed(r, names('big fish'))
+  // Few of its bytes are empty here, so only its first two tell what it is.
+  const far = commit(r, { 'i.txt': wide(`${'\u0436'.repeat(300)} big fish\n`), 'j.txt': wide(`${'\u0436'.repeat(300)} big fish\n`).swap16() })
+  assert.deepEqual(places(look(r)).filter((p) => p.includes(far)), ['i', 'j'].map((f) => `commit ${far}, ${f}.txt line 1: ${FISH}`))
   assert.match(heldBack(look(r), false)?.lines.at(-1) ?? '', /Not read, but for the name: 2 files with no text/)
 })
 

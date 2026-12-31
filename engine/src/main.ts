@@ -285,7 +285,7 @@ import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
 import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, byHand, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, takeReview, thenNamed } from './review.ts'
-import type { Asked, Held, Left, Place, Planned, Runs, Steps, Who } from './review.ts'
+import type { Asked, Held, Place, Planned, Runs, Steps, Who } from './review.ts'
 import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, parseWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
 import { endedSays, parseWait, seenOf, waitFor } from './wait.ts'
@@ -516,8 +516,11 @@ const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held =
   say(seenLine(l))
   return null
 }
-// How a push that nobody reviewed came out, as an exit code.
-function cameOut(left: Left | null): number {
+// The push of what nobody reviewed, as an exit code. Its pull request goes into origin's default branch.
+async function goesOutNow(repo: string, then: Then, quiet: boolean, more: { steps?: Steps; what?: string }): Promise<number> {
+  const said = git(repo, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  const onto = then === 'pr' && said.ok ? said.out.replace(/^origin\//, '') : undefined
+  const left = await afterWave({ then, say, run: seams.push ?? runIn(repo), held: heldIn(repo, then, quiet, onto), onto, ...more })
   if (!left) return 0
   const { why, lines = [] } = left
   if (left.failed) throw new Error([why, ...lines].join('\n'))
@@ -538,7 +541,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   if (!o.then || !o.whole) return 0
   if (await o.whole.stopped()) return nothingPushed('the launch was stopped')
   const review = o.planned?.review
-  if (!review) return cameOut(await afterWave({ then: o.then, say, run: seams.push ?? runIn(p.cwd), held: heldIn(p.cwd, o.then, o.quiet), steps: o.whole }))
+  if (!review) return goesOutNow(p.cwd, o.then, o.quiet, { steps: o.whole })
   const { line } = review
   const no = (why: string): number => nothingPushed(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
@@ -656,7 +659,7 @@ async function briefCommand(argv: string[]): Promise<number> {
     return 3
   }
   if (b.then) {
-    if (outcome.pushable) return cameOut(await afterWave({ then: b.then, say, run: seams.push ?? runIn(b.repo), held: heldIn(b.repo, b.then, isQuiet(b.gate)), what: 'the brief' }))
+    if (outcome.pushable) return goesOutNow(b.repo, b.then, isQuiet(b.gate), { what: 'the brief' })
     say('nothing was committed, so nothing was pushed')
   }
   return 0

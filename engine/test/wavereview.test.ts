@@ -75,7 +75,7 @@ test('with --then push, or no --then, nothing is reviewed and the review options
   sh(s.dir, 'remote', 'set-head', 'origin', 'main')
   assert.ok(none.notes.some((n) => /no one reviews the whole branch/.test(n)), none.notes.join('\n'))
   assert.equal(await waveCommand([...s.argv, '--review', 'none', '--expect', none.digest]), 0, text(s))
-  assert.deepEqual([labels(s.codex), s.outward], [[], [pushed(s)[0], 'gh pr create --fill --head lane']])
+  assert.deepEqual([labels(s.codex), s.outward], [[], pushed(s)])
 })
 
 test('Codex builds and Claude reviews; the fix is the builder\'s, and what is pushed is the commit the re-review approved', async () => {

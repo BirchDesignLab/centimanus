@@ -195,11 +195,7 @@ const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/
 // base: gh tells their words, also of those that a push before this one put on origin. With no `then`, that where
 // a base is known. Where nothing is known of the place it is pushed to, it is the whole history.
 function commitsOf(git: Git, o: Going, read: boolean): { commits: string[]; of: string } {
-  const list = (...not: string[]): string[] => {
-    const all = linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, ...not]))
-    if (!all.every((c) => COMMIT.test(c))) throw new NotKnown(UNREAD)
-    return all
-  }
+  const list = (...not: string[]): string[] => linesOf(git(['rev-list', '--reverse', '--topo-order', o.sha, ...not]))
   if (!read) return { commits: list(), of: 'of its whole history, since what is there already cannot be told' }
   const known = linesOf(git(['for-each-ref', '--format=%(refname) %(symref)', 'refs/remotes/origin/'])).map((l) => l.split(' ') as [string, string | undefined])
   if (!known.length) throw new NotKnown('nothing is known here of what origin has. Ask it first: git fetch origin')

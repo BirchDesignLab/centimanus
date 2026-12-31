@@ -177,12 +177,12 @@ test('a pull request that gh does not open, or a push that is refused, leaves th
     const s = world({ status: 1, out: 'signed out' })
     if (brief) s.reply = () => ({ ...builds(s, 'x'), output: 'done' })
     const go = (r: Setup): Promise<number> => (brief ? briefCommand([...briefOf(r), '--then', 'pr']) : waveCommand([...r.argv, '--review', 'none']))
-    await assert.rejects(go(s), /^Error: lane is pushed, and no pull request was opened: signed out\n.*free.*\n {2}gh pr create --head lane$/)
+    await assert.rejects(go(s), /^Error: lane is pushed, and no pull request was opened: signed out\n.*free.*\n {2}gh pr create --base main --head lane$/)
     assert.equal(onOrigin(s).length, 2)
     const t = setup()
     if (brief) t.reply = () => ({ ...builds(t, 'x'), output: 'done' })
     seams.push = (cmd, args) => (args[0] === 'push' ? { status: 1, out: 'rejected' } : runIn(t.dir)(cmd, args))
-    await assert.rejects(go(t), /was not pushed: rejected\n.*free.*\n {2}git push origin [0-9a-f]{40}:refs\/heads\/lane\n {2}gh pr create --head lane$/)
+    await assert.rejects(go(t), /was not pushed: rejected\n.*free.*\n {2}git push origin [0-9a-f]{40}:refs\/heads\/lane\n {2}gh pr create --base main --head lane$/)
   }
 })
 
