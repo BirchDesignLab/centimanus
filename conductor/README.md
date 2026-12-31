@@ -100,18 +100,18 @@ The first says what it would write. The second keeps the plan's words, writes th
 
 - `Kind` is `wave`, `session` or `you`; empty is `wave`.
 - `Needs` are words with commas. A step said alone, `store`, is `merged:store`, or `done:store` for a `you` step. `merged:`, `done:` and `ruled:` are taken as they are.
-- A row whose step is `*` holds for every row of a kind that takes the field and leaves it empty. It cannot say `Step`, `Tasks`, `Needs`, `Branch`, `Brief` or `What`, and there is one at most.
+- A row whose step is `*` holds for every row of a kind that takes the field and leaves it empty. It cannot say `Step`, `Tasks`, `Needs`, `Branch`, `Brief` or `What`, and there is one at most. A value there that no row's kind takes is a problem.
 - A flag is `yes`, `no`, `true` or `false`. Code marks are taken off a cell, and `\|` is a bar in one.
 - A `Brief` is read from the repository and written as its full path.
-- The table is read as GitHub reads one. A table or a heading in a code fence or an HTML comment is not read, and a `Steps` heading under a task's heading is that task's own.
+- The table is read as GitHub reads one. A table or a heading in a code fence or an HTML comment is not read, and a `Steps` heading under a task's heading is that task's own. `engine wave` does read a task's heading in a comment, so a row that names such a task is a problem. So is a line that starts with inline code in three backticks: the engine's kit takes it for a fence.
 
-**Nothing is guessed.** An unknown head, a task with no heading in the plan or two, a task in two rows, a row that a blank line has cut off the table and whatever `check` refuses are problems, each with its line in the plan, all at once, and then nothing is written. A task's heading is the one `engine wave --task` finds: `## Task <name>: <title>`. A task that no step names is only said.
+**Nothing is guessed.** An unknown head, a task with no heading in the plan or two, a task in two rows, a row that a blank line has cut off the table (any line of the section with a bar between words, unless written `\|`) and whatever `check` refuses are problems, each with its line in the plan, all at once, and then nothing is written. A task's heading is the one `engine wave --task` finds: `## Task <name>: <title>`. A task that no step names is only said.
 
 **A program that is there** is changed, not made anew. Its `repo`, `base` and `atOnce` hold unless given. A row takes the place of the step with its id, whole. A step no row names is kept, after the plan's steps, and said: `add` may have brought it. No step is ever dropped, so a step renamed in the table leaves the old one to take out by hand, and it is said when both name a task.
 
-**What it says.** New steps, changed ones field by field (`changed list: cap 12 -> 22`), kept ones, notes and the program as JSON. A step whose branch, tasks, kind or brief changed gets a note, since the conductor knows a step's work by its branch: it is not asked here whether the step has run. No change at all writes nothing. `--show` writes nothing either way.
+**What it says.** New steps, changed ones field by field (`changed list: cap 12 -> 22`), kept ones, notes and the program as JSON. A step whose branch, tasks, kind or brief changed gets a note, since the conductor knows a step's work by its branch: it is not asked here whether the step has run. So does a `you` step with another `What`: a `done` said for it still counts. The versions of the plan's record that are written over are named. No change at all writes nothing. `--show` writes nothing either way.
 
-**A draft.** `--draft` needs no `Steps` section. It prints one to put into the plan: a row for each task, the branch made of the program's name and the task's, `Cap` left empty. A task's needs are read from a line of its own section that starts with `Depends on` or `Needs` and names tasks (`Depends on tasks 1, 2 and 4.`), else it is the task before. It says which is which. This is the one place where something is supposed, so look at it.
+**A draft.** `--draft` needs no `Steps` section. It prints one to put into the plan: a row for each task, the branch made of the program's name and the task's, `Cap` left empty. A task's needs are read from a line of its own section that starts with `Depends on` or `Needs` and names tasks (`Depends on tasks 1, 2 and 4.`), else it is the task before. It says which is which, what it did not understand of such a line (`1 to 3`), and which tasks it left out because a comment hides them. This is the one place where something is supposed, so look at it.
 
 ### Printed commands
 
