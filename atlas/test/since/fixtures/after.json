@@ -29,6 +29,7 @@
   "problems": [],
   "atOnce": 4,
   "room": 1,
+  "free": 2,
   "steps": [
    {
     "step": "hold",
@@ -38,6 +39,10 @@
      "project": "lab",
      "change": "first/hold"
     },
+    "what": null,
+    "needs": [],
+    "on": null,
+    "cap": null,
     "branch": "hold",
     "revision": {
      "known": true,
@@ -123,6 +128,10 @@
      "project": "lab",
      "change": "first/writers"
     },
+    "what": null,
+    "needs": [],
+    "on": null,
+    "cap": null,
     "branch": "writers",
     "revision": {
      "known": true,
@@ -243,6 +252,15 @@
      "project": "lab",
      "change": "first/receipt"
     },
+    "what": null,
+    "needs": [
+     {
+      "kind": "merged",
+      "name": "hold"
+     }
+    ],
+    "on": null,
+    "cap": null,
     "branch": "receipt",
     "revision": {
      "known": false,
@@ -350,6 +368,10 @@
      "project": "lab",
      "change": "first/docs"
     },
+    "what": null,
+    "needs": [],
+    "on": null,
+    "cap": null,
     "branch": "docs",
     "revision": {
      "known": false,
@@ -412,6 +434,15 @@
      "project": "lab",
      "change": "first/release"
     },
+    "what": null,
+    "needs": [
+     {
+      "kind": "merged",
+      "name": "hold"
+     }
+    ],
+    "on": null,
+    "cap": null,
     "branch": null,
     "revision": {
      "known": false,
@@ -476,6 +507,15 @@
      "project": "lab",
      "change": "first/format"
     },
+    "what": null,
+    "needs": [
+     {
+      "kind": "ruled",
+      "name": "one-format"
+     }
+    ],
+    "on": null,
+    "cap": null,
     "branch": "format",
     "revision": {
      "known": false,

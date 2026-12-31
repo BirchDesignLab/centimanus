@@ -1,14 +1,18 @@
 // The demo's long program, and GitHub away in the demo, as the build page would be given them.
 
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import { test } from 'node:test'
-// @ts-expect-error a script, with no types
-import { createDemoWork } from '../../scripts/demo-work.mjs'
+import { pathToFileURL } from 'node:url'
 import { depthsOf } from '../../web/src/build/plan.ts'
-import type { WorkProgramAnswer, WorkView } from '../src/types.ts'
+import type { Work, WorkProgramAnswer, WorkView } from '../src/types.ts'
+
+// A script, with no types of its own.
+const script = pathToFileURL(path.join(import.meta.dirname, '..', '..', 'scripts', 'demo-work.mjs')).href
+const { createDemoWork } = (await import(script)) as { createDemoWork: (o: { away: boolean }) => Work }
 
 const viewOf = async (away: boolean, project: string, name: string): Promise<WorkView> => {
-  const got = (await createDemoWork({ away }).program(project, name)) as WorkProgramAnswer
+  const got: WorkProgramAnswer = await createDemoWork({ away }).program(project, name, false)
   return got.known ? got.view : assert.fail(got.reason)
 }
 
