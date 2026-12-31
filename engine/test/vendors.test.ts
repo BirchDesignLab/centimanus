@@ -111,6 +111,30 @@ test("the conductor's vendors are the engine's", () => {
   assert.deepEqual(Object.keys(COSTS.windowPerCall).sort(), [...VENDOR_NAMES].sort())
 })
 
+// What follows from which vendor it is, is a fact in its row (seats/vendors.ts) or its adapter's own form.
+// A file that must compare all the same is named here, with one line that says why.
+const COMPARES: Record<string, string> = {}
+const NAME = `(['"\`])(?:${VENDOR_NAMES.join('|')})\\1`
+const COMPARED = [
+  new RegExp(`[=!]==?\\s*${NAME}`),
+  new RegExp(`${NAME}\\s*[=!]==?`),
+  new RegExp(`\\bcase\\s+${NAME}`),
+  new RegExp(`\\.(?:has|includes|startsWith|endsWith|indexOf)\\(\\s*${NAME}`),
+  new RegExp(`\\[\\s*${NAME}[^\\]]*\\](?:\\s*as const\\s*\\))?\\.(?:includes|indexOf|some|find)\\(`),
+  new RegExp(`${NAME}\\s*\\|\\s*(['"])(?:${VENDOR_NAMES.join('|')})\\2`), // a copy of the type
+]
+const compares = (line: string): boolean => !/^\s*(\/\/|\*|\/\*)/.test(line) && COMPARED.some((r) => r.test(line))
+
+test("no file of the engine compares with a vendor's name", () => {
+  for (const line of ["if (seat === 'claude') x()", "  'codex' !== v", "case 'codex':", "seats.has('claude')", "(['claude', 'codex'] as const).includes(v)", "type Vendor = 'claude' | 'codex'"]) assert.ok(compares(line), line)
+  for (const line of ["// seat === 'claude'", "signIn('claude', bin)", "{ seat: 'claude' }"]) assert.ok(!compares(line), line)
+  const src = path.join(import.meta.dirname, '../src')
+  const found = fs.readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((f) => f.endsWith('.ts')).flatMap((f) =>
+    fs.readFileSync(path.join(src, f), 'utf8').split('\n').flatMap((line, i) => (compares(line) ? [{ file: f.replaceAll('\\', '/'), at: `${i + 1}: ${line.trim()}` }] : [])))
+  assert.deepEqual(found.filter((x) => !(x.file in COMPARES)), [], 'make it a fact in the row of seats/vendors.ts')
+  assert.deepEqual(Object.keys(COMPARES).filter((f) => !found.some((x) => x.file === f)), [], 'named here and compares no more')
+})
+
 // ---------- what each program is started with ----------
 const EFFORTS = [undefined, 'low', 'medium', 'high', 'xhigh', 'max']
 const MODELS: Record<Who, Array<string | undefined>> = { claude: [undefined, 'haiku', 'sonnet', 'opus'], codex: [undefined, 'gpt-6.3-astra', 'gpt-6-luna'] }
