@@ -1,0 +1,198 @@
+{
+ "claude, writable": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "  every label: claude sonnet/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context",
+   "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (the call named no windows): the old figures stand",
+   "> implementer  [claude sonnet/high]",
+   "  implementer: no commit made for the seat: nothing was changed",
+   "< implementer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 0)",
+   "Claude used: 1 call; fresh in 3, cache read 0, out 1; window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "nothing was changed"
+  ],
+  "programs": [
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
+  ]
+ },
+ "claude, the web": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief",
+   "web: a reader seat reads the web first (WebFetch and WebSearch, with Read, Glob and Grep, and no Bash, Edit or Write); a writer without the web then gets its findings and does the work",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "  reader (reads the web, first): claude sonnet/high, permission mode auto, tools Read,Glob,Grep,WebFetch,WebSearch, lean context",
+   "  every other label: claude sonnet/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context",
+   "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (the call named no windows): the old figures stand",
+   "> reader  [claude sonnet/high]",
+   "< reader  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 0)",
+   "> implementer  [claude sonnet/high]",
+   "  implementer: no commit made for the seat: nothing was changed",
+   "< implementer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 0)",
+   "Claude used: 2 calls; fresh in 6, cache read 0, out 2; window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "nothing was changed"
+  ],
+  "programs": [
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep,WebFetch,WebSearch --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
+  ]
+ },
+ "codex, writable": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
+   "  every label: codex gpt-6.3-astra/high, sandbox workspace-write, no web search, lean context",
+   "no fallback is named: a run where Codex has no room, or figures too old, stops at precondition (--fallback names Claude Opus high)",
+   "> implementer  [codex gpt-6.3-astra/high]",
+   "  implementer: no commit made for the seat: nothing was changed",
+   "< implementer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 2)",
+   "Codex used: 1 call; fresh in 3, cache read 2, out 1; window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "nothing was changed"
+  ],
+  "programs": [
+   "/bin/codex exec -m gpt-6.3-astra -c model_reasoning_effort=\"high\" -c approval_policy=\"never\" -c web_search=\"disabled\" --ignore-user-config --disable plugins --disable apps --disable multi_agent --disable computer_use --disable browser_use -c windows.sandbox=\"elevated\" --sandbox workspace-write -C <repo> --color never --skip-git-repo-check --json -o <repo>/sandbox/engine/<run id>/agents/01-implementer/last.json -"
+  ]
+ },
+ "codex, the web": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief",
+   "web: a reader seat reads the web first (Codex's live web search, read-only sandbox); a writer without the web then gets its findings and does the work",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
+   "  reader (reads the web, first): codex gpt-6.3-astra/high, sandbox read-only, live web search, lean context",
+   "  every other label: codex gpt-6.3-astra/high, sandbox workspace-write, no web search, lean context",
+   "no fallback is named: a run where Codex has no room, or figures too old, stops at precondition (--fallback names Claude Opus high)",
+   "> reader  [codex gpt-6.3-astra/high]",
+   "< reader  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 2)",
+   "> implementer  [codex gpt-6.3-astra/high]",
+   "  implementer: no commit made for the seat: nothing was changed",
+   "< implementer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 2)",
+   "Codex used: 2 calls; fresh in 6, cache read 4, out 2; window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "nothing was changed"
+  ],
+  "programs": [
+   "/bin/codex exec -m gpt-6.3-astra -c model_reasoning_effort=\"high\" -c approval_policy=\"never\" -c web_search=\"live\" --ignore-user-config --disable plugins --disable apps --disable multi_agent --disable computer_use --disable browser_use -c windows.sandbox=\"elevated\" --sandbox read-only -C <repo> --color never --skip-git-repo-check --json -o <repo>/sandbox/engine/<run id>/agents/01-reader/last.json -",
+   "/bin/codex exec -m gpt-6.3-astra -c model_reasoning_effort=\"high\" -c approval_policy=\"never\" -c web_search=\"disabled\" --ignore-user-config --disable plugins --disable apps --disable multi_agent --disable computer_use --disable browser_use -c windows.sandbox=\"elevated\" --sandbox workspace-write -C <repo> --color never --skip-git-repo-check --json -o <repo>/sandbox/engine/<run id>/agents/02-implementer/last.json -"
+  ]
+ },
+ "codex, read-only, no room and a fallback": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief (read-only: nothing is committed)",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
+   "  every label: codex gpt-6.3-astra/high, sandbox read-only, no web search, lean context",
+   "with the fallback, when Codex has no room or its figures are too old: same-vendor checks",
+   "  every label: claude opus/high, permission mode auto, tools Bash,Read,Glob,Grep, lean context",
+   "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (the call named no windows): the old figures stand",
+   "Codex has no room (Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)): its seats go to the fallback for the whole run, so the checks are same-vendor",
+   "> reviewer  [claude opus/high]",
+   "< reviewer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 0)",
+   "Claude used: 1 call; fresh in 3, cache read 0, out 1; window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "read-only: nothing was changed"
+  ],
+  "programs": [
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>"
+  ]
+ },
+ "codex, no room, looked at": {
+  "exit": 0,
+  "said": [
+   {
+    "digest": "<digest>",
+    "title": "the brief",
+    "name": "the brief",
+    "repo": "<repo>",
+    "branch": "main",
+    "head": "<head>",
+    "cap": 3,
+    "follows": null,
+    "then": null,
+    "wait": false,
+    "seats": [
+     "seats: the brief's own seat map; cap: 3 paid attempts",
+     "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+     "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
+     "  every label: codex gpt-6.3-astra/high, sandbox workspace-write, no web search, lean context",
+     "no fallback is named: a run where Codex has no room, or figures too old, stops at precondition (--fallback names Claude Opus high)"
+    ],
+    "problems": [
+     "Codex's five-hour window is at 95 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96). It resets at <time>: add --wait to start now and let the first Codex call wait for it"
+    ],
+    "notes": [],
+    "notChecked": []
+   }
+  ],
+  "programs": []
+ },
+ "claude, looked at": {
+  "exit": 0,
+  "said": [
+   {
+    "digest": "<digest>",
+    "title": "the brief",
+    "name": "the brief",
+    "repo": "<repo>",
+    "branch": "main",
+    "head": "<head>",
+    "cap": 3,
+    "follows": null,
+    "then": null,
+    "wait": false,
+    "seats": [
+     "seats: the brief's own seat map; cap: 3 paid attempts",
+     "limits in force: Claude five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+     "  every label: claude sonnet/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context"
+    ],
+    "problems": [],
+    "notes": [],
+    "notChecked": [
+     "Nothing is known of Claude's windows: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show"
+    ]
+   }
+  ],
+  "programs": []
+ }
+}

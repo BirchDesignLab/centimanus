@@ -1,0 +1,28 @@
+{
+ "ping": {
+  "bin": "/bin/claude",
+  "args": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+  "input": "Reply with the single word: ok",
+  "timeoutMs": 120000
+ },
+ "claude: claude says yes": "signed in (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: claude says no": "signed out (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: exit 0 and no words": "failed (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: codex says no": "failed (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: exit 1 and other words": "failed (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: timed out": "timed out (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: not started": "failed (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: it throws": "failed (asked: /bin/claude auth status, with PATH, 10000 ms)",
+ "claude: no program": "failed",
+ "claude: this process has a Claude token": "signed in",
+ "codex: claude says yes": "signed in (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: claude says no": "failed (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: exit 0 and no words": "signed in (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: codex says no": "signed out (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: exit 1 and other words": "failed (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: timed out": "timed out (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: not started": "failed (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: it throws": "failed (asked: /bin/codex login status, with PATH and CODEX_HOME, 10000 ms)",
+ "codex: no program": "failed",
+ "codex: this process has a Claude token": "failed"
+}
