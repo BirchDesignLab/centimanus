@@ -271,7 +271,7 @@ import type { Facts, Gate, Look } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
-import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
+import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, stoppedAtPush, takeReview, thenNamed } from './review.ts'
 import type { Asked, Place, Planned, Runs, Steps, Who } from './review.ts'
 import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, openWave, parseWave, pushWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
@@ -603,7 +603,7 @@ async function reviewCommand(argv: string[]): Promise<number> {
   const o = parseRun([script, '--cwd', r.repo, ...r.rest])
   const plan = path.basename(r.plan, path.extname(r.plan))
   const built: Built = { args: reviewArgs({ ...place, repo: r.repo, plan: r.plan, head, folder: path.join(r.repo, 'sandbox', 'sdd', plan) }), seatMap: reviewSeats(who.by, who.builder) }
-  const says = [`${VENDORS[by].name} reviews ${place.branch}, from ${place.base.slice(0, 12)} to ${head.slice(0, 12)}${told ? `: ${(told as { says: string }).says}` : ', as --on says'}`, ownWork(made, by)].filter((x) => x !== null)
+  const says = [`${VENDORS[by].name} reviews ${place.branch}, from ${place.base.slice(0, 12)} to ${head.slice(0, 12)}${told ? `: ${(told as { says: string }).says}` : ', as --on says'}`, ownWork(made, by), r.then && goesOut(r.then, place)].filter((x) => x !== null)
   const own: Own = { gate: r.gate, then: r.then, options: { onto: place.onto }, name: `review of ${place.branch}`, says, retries: REVIEW_RETRIES }
   if (r.gate.show) return looking(() => show(o, undefined, built, own))
   return wholeLaunch(r.then, async (whole) => {
@@ -717,7 +717,7 @@ function aheadOf(before: Prior | { refused: string }, o: Ahead): Own {
   const of = { plan: planOfReview(before) }
   if (!o.then) return { ...of, reasons }
   const place = placeOf(before.cwd)
-  return { ...of, then: o.then, ...('problem' in place ? { reasons: [...reasons, place.problem] } : { reasons, options: { onto: place.onto }, onto: place.onto }) }
+  return { ...of, then: o.then, ...('problem' in place ? { reasons: [...reasons, place.problem] } : { reasons, options: { onto: place.onto }, onto: place.onto, says: [goesOut(o.then, place)] }) }
 }
 
 // `onto`: for a review, where its pull request goes, as the launch was looked at.

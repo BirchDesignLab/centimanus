@@ -255,12 +255,12 @@ export async function planReview(o: {
   }
   const args = reviewArgs({ repo: o.repo, plan: o.plan ?? '', head: '', folder: '', like: o.args, ...('problem' in place ? { branch: '', onto: '', base: '' } : place) })
   const dispatched = problem ? null : (await declaredDispatch(REVIEW, script, args)) ?? kitDispatch(REVIEW, script, args)
+  const onto = 'problem' in place ? null : place.onto
   const lines = [
-    `then the review of the whole branch, before its pull request: ${who.why}${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`,
+    `then the review of the whole branch, before its pull request${onto ? ` into ${onto}` : ''}: ${who.why}${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`,
     ...describeSeats(seatMap, { cap, from: 'file', dispatched, ...o.shown }).slice(1),
   ]
   const hash = (file: string): string | null => (fs.existsSync(file) ? hashOf(fs.readFileSync(file)) : null)
-  const onto = 'problem' in place ? null : place.onto
   const was = hash(script)
   // With the vendors' rows: a map may leave the model to them.
   const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, text && hashOf(text)], seats: { map: seatMap, dispatched, rows: vendorsIn(seatMap).map((v) => VENDORS[v]) }, cap, options: o.options })
@@ -301,6 +301,10 @@ export function buildersOf(data: string, repo: string, base: string, head: strin
   }
   return { by, whole: open.size > 0 && left.size === 0 }
 }
+
+// What follows an approval, for the look at a review that is named with --then.
+export const goesOut = (then: Then, place: Pick<Place, 'branch' | 'onto'>): string =>
+  `the commit it approves is pushed as ${place.branch}${then === 'pr' ? `, with a pull request into ${place.onto}` : ''}`
 
 // Who built, when the runs alone settle it: one vendor, and every commit of it. Asking is better than guessing.
 export function builderTold(b: { by: Map<string, string[]>; whole: boolean }): { builder: Vendor; says: string } | { problem: string } {
