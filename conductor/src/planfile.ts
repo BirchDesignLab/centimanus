@@ -312,6 +312,10 @@ export function rowSteps(table: Table, kept: readonly { id: string; kind: StepKi
   const kindOf = (row: Row): string => row.cells.kind ?? all('kind') ?? 'wave'
   const kinds = new Map<string, string>(kept.map((s) => [s.id, s.kind]))
   for (const row of table.rows) if (row.cells.step !== undefined) kinds.set(row.cells.step, kindOf(row))
+  for (const field of sound) {
+    if (field === 'kind' || table.rows.length === 0 || table.rows.some((row) => takenBy(field).includes(kindOf(row)))) continue
+    faults.push({ line: (star as Row).line, text: `the * row says ${field}, which only ${takenBy(field).map((k) => `a ${k}`).join(' or ')} takes, and no row is one` })
+  }
 
   // A step said alone is its merge, or for a you step, which has none, the developer's word.
   const need = (word: string): string => (/[\s:]/.test(word) || word === '' ? word : `${kinds.get(word) === 'you' ? 'done' : 'merged'}:${word}`)

@@ -177,3 +177,11 @@ test('a task a row names has its heading in the plan, once, and no task is in th
   assert.doesNotMatch(s, /12:/, 'twice in one row is the program\'s check\'s to say')
   assert.deepEqual(taskFaults([{ line: 1, raw: { id: 'a', tasks: 'F1,F2' } }], tasks), [])
 })
+
+test('a value of the * row that no row\'s kind takes is a problem at its line', () => {
+  const heads = ['| step | kind | cap | model | on | builds |', '|---|---|---|---|---|---|', '| * | | 3 | haiku | codex | |']
+  const waves = rowSteps(stepsTable(table(...heads, '| a | | | | | |', '| go | you | | | | |')), [])
+  assert.equal(said(waves.faults), '5: the * row says model, which only a session takes, and no row is one\n5: the * row says on, which only a session takes, and no row is one')
+  assert.equal(said(rowSteps(stepsTable(table(...heads, '| a | | | | | |', '| s | session | | | | |')), []).faults), '')
+  assert.match(said(rowSteps(stepsTable(table(...heads, '| go | you | | | | |')), []).faults), /5: the \* row says cap, which only a wave or a session takes/)
+})
