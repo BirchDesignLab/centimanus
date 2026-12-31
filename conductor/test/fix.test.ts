@@ -29,7 +29,7 @@ const RUN = 'en_aaaaaaaaaaaaaaaa'
 // A line of a failed job's log as `gh run view --log-failed` prints it.
 const line = (words: string): string => `Tests\tRun the tests\t2026-12-31T19:06:07.1234567Z ${words}\n`
 
-type Given = { rollup?: unknown; mergeable?: string; logs?: (job: string) => string | null; step?: Record<string, unknown>; name?: string; open?: boolean }
+type Given = { rollup?: unknown; mergeable?: string; logs?: (job: string) => string | null; step?: Record<string, unknown>; name?: string; open?: boolean; head?: string }
 
 function world(g: Given = {}) {
   const root = tmp('conductor-fix')
@@ -43,7 +43,7 @@ function world(g: Given = {}) {
       return log === null ? { ok: false, why: 'gh exited 1: the log is gone' } : { ok: true, out: log }
     }
     const pull = { number: 12, state: 'OPEN', headRefName: 'site-a', baseRefName: 'main', mergedAt: null, url: URL, headRefOid: HEAD }
-    if (args.includes('--base')) return { ok: true, out: JSON.stringify([{ number: 12, headRefOid: HEAD, mergeable: g.mergeable ?? 'MERGEABLE', statusCheckRollup: g.rollup === undefined ? FAILED : g.rollup }]) }
+    if (args.includes('--base')) return { ok: true, out: JSON.stringify([{ number: 12, headRefOid: g.head ?? HEAD, mergeable: g.mergeable ?? 'MERGEABLE', statusCheckRollup: g.rollup === undefined ? FAILED : g.rollup }]) }
     return { ok: true, out: JSON.stringify(g.open === false ? [] : [pull]) }
   }
   const exist = new Set<string>()
@@ -136,6 +136,12 @@ test('status: a merge stays, with the words, where a check failed in one run and
   const said = (rollup: unknown): string => waiting(world({ rollup }).cli('status', 'site').out).split('\n')[1] as string
   assert.equal(said([check('test', 1, 'FAILURE'), check('test', 2, 'SUCCESS')]), `  - merge pull request #12 for A: ${URL}; whether its checks passed is not known: test failed in one run and passed in another`)
   assert.equal(said([check('test', 1, 'SUCCESS'), check('deploy', 1, '', { status: 'WAITING' })]), `  - merge pull request #12 for A: ${URL}; whether its checks passed is not known: deploy waits for somebody on GitHub`)
+})
+
+test('status: a pull request that moved between the two questions is one to merge, with that said', () => {
+  const w = world({ head: 'f'.repeat(40) })
+  assert.equal(waiting(w.cli('status', 'site').out), `Waiting on you\n  - merge pull request #12 for A: ${URL}; whether its checks passed is not known: it moved while it was read\n\n`)
+  assert.match(w.cli('fix', 'site', 'A').err, /nothing to mend: .*it moved while it was read/)
 })
 
 test('dry goes on as it is over a red one', () => {

@@ -150,9 +150,19 @@ test('one call for all of them, and none where there is none to ask for', () => 
   assert.equal(standings('r', 'main', [], none.run).size, 0)
   assert.deepEqual(none.calls, [])
   const r = asked(JSON.stringify([PASSED, RUNNING]))
-  const got = standings('r', 'main', [196, 197], r.run)
+  const got = standings('r', 'main', [{ number: 196 }, { number: 197 }], r.run)
   assert.deepEqual(r.calls, [['pr', 'list', '--state', 'open', '--base', 'main', '--limit', '100', '--json', 'number,headRefOid,mergeable,statusCheckRollup']])
   assert.deepEqual([...got].map(([n, s]) => [n, s.checks.is]), [[196, 'passed'], [197, 'running']])
+})
+
+test('where the two answers name another head for one pull request, its checks and conflicts are not known', () => {
+  const list = JSON.stringify([{ number: 5, headRefOid: 'b'.repeat(40), mergeable: 'CONFLICTING', statusCheckRollup: [check('a', 'FAILURE')] }])
+  const of = (headRefOid?: string, out = list) => standings('r', 'main', [{ number: 5, ...(headRefOid ? { headRefOid } : {}) }], asked(out).run).get(5)
+  assert.deepEqual(of('a'.repeat(40)), { head: null, checks: { is: 'not known', why: 'it moved while it was read' }, conflicts: 'not known' })
+  assert.equal(of('b'.repeat(40))?.checks.is, 'failed')
+  // Where one of them names no head there is nothing to hold it to.
+  assert.equal(of()?.checks.is, 'failed')
+  assert.equal(of('a'.repeat(40), list.replace('headRefOid', 'x'))?.checks.is, 'failed')
 })
 
 test('what cannot be read is not known for each that was asked for, never a throw and never none', () => {
@@ -160,11 +170,11 @@ test('what cannot be read is not known for each that was asked for, never a thro
     throw new Error('no gh')
   }
   for (const run of [asked(null).run, asked('').run, asked('no json').run, asked('{}').run, asked('[]').run, asked('[{"number":"x"},null]').run, thrown]) {
-    const got = standings('r', 'main', [5, 6], run)
+    const got = standings('r', 'main', [{ number: 5 }, { number: 6 }], run)
     assert.deepEqual([...got.keys()], [5, 6])
     for (const s of got.values()) assert.deepEqual([s.head, s.checks.is, s.conflicts], [null, 'not known', 'not known'])
   }
-  assert.equal(standingText(standings('r', 'main', [5], asked(null).run).get(5), 'main'), '; whether its checks passed is not known: gh exited 1: boom')
+  assert.equal(standingText(standings('r', 'main', [{ number: 5 }], asked(null).run).get(5), 'main'), '; whether its checks passed is not known: gh exited 1: boom')
 })
 
 // Checks of a hundred pull requests, and a failed job's log, are more than the megabyte node keeps by itself.

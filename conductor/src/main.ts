@@ -301,7 +301,7 @@ export function gather(program: Program, project: string, db: Known<DatabaseSync
   const settled = (branch: string): boolean => list.known && mergedInto(list.value.byBranch.get(branch), program.base) !== undefined
   const branches = program.steps.flatMap((s) => (s.kind !== 'you' && s.branch !== undefined && !settled(s.branch) ? [s.branch] : []))
   const prs = completeBranches(program.repo, list, [...branches, ...also], gh)
-  const open = branches.flatMap((b) => (prs.known ? openInto(prs.value.byBranch.get(b), program.base)?.number ?? [] : []))
+  const open = branches.flatMap((b) => (prs.known ? openInto(prs.value.byBranch.get(b), program.base) ?? [] : []))
   return { prs, rulings: rulings(db, project), done: saidDone(db, project, program), runs, standings: standings(program.repo, program.base, open, gh) }
 }
 

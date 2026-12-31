@@ -233,12 +233,17 @@ const STANDINGS_LIMIT = 100
 /**
  * What the checks of these open pull requests into `base` came to, and whether each has conflicts: one
  * `gh pr list` call for all of them, and none where there is none to ask for. Each that was asked for is
- * in the answer; one that could not be read is there as not known.
+ * in the answer; one that could not be read is there as not known, and so is one that this answer has at
+ * another head than the list it came from: what is said of it would be of two commits.
  */
-export function standings(repo: string, base: string, numbers: number[], run: Runner): Map<number, Standing> {
-  if (numbers.length === 0) return new Map()
+export function standings(repo: string, base: string, pulls: Pick<PullRequest, 'number' | 'headRefOid'>[], run: Runner): Map<number, Standing> {
+  if (pulls.length === 0) return new Map()
   const got = listIn(call(run, ['pr', 'list', '--state', 'open', '--base', base, '--limit', String(STANDINGS_LIMIT), '--json', CHECKS_FIELDS], repo))
   const read = new Map((got.known ? got.value : []).flatMap((v) => standingOf(v) ?? []).map((x) => [x.number, x.standing]))
   const why = got.known ? `it is not in the list of open pull requests into ${base} that gh gave` : got.why
-  return new Map(numbers.map((n) => [n, read.get(n) ?? { head: null, checks: { is: 'not known', why }, conflicts: 'not known' }]))
+  const unknown = (why: string): Standing => ({ head: null, checks: { is: 'not known', why }, conflicts: 'not known' })
+  return new Map(pulls.map(({ number, headRefOid }) => {
+    const s = read.get(number) ?? unknown(why)
+    return [number, s.head !== null && headRefOid !== undefined && s.head !== headRefOid ? unknown('it moved while it was read') : s]
+  }))
 }
