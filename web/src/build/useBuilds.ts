@@ -79,5 +79,8 @@ export function useBuilds(open: BuildName | null): Builds {
     }
   }, [project, name, rows, read, readList])
 
-  return { list, listAway, held, reading, read }
+  // With the inbox not answering for the list, nothing held is current, whichever was asked for last.
+  const shown = listAway === null ? held : Object.fromEntries(Object.entries(held).map(([key, h]) => [key, { ...h, away: h.away ?? listAway }]))
+
+  return { list, listAway, held: shown, reading, read }
 }

@@ -11,7 +11,7 @@ const number = (n: number): string => NUMBERS[n] ?? String(n)
 const small = (n: number): string => number(n).toLowerCase()
 export const list = (all: string[]): string => (all.length < 2 ? all.join('') : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`)
 const bare = (text: string): string => text.replace(/[\s.]+$/, '')
-const since = (ms: number): string => (ms < 5000 ? 'just now' : `${ago(ms)} ago`)
+export const sinceWords = (ms: number): string => (ms < 5000 ? 'just now' : `${ago(ms)} ago`)
 
 // ---------- the address ----------
 
@@ -82,7 +82,7 @@ const named = (view: WorkView, id: string): string => {
 export type Is = 'done' | 'running' | 'review' | 'stopped' | 'ready' | 'held' | 'waits' | 'yours' | 'unknown'
 export type Look = { is: Is; says: string; name: string }
 
-function lookOf(view: WorkView, s: WorkStep): Look {
+function lookOf(view: WorkView, s: WorkStep, old: boolean): Look {
   const is = (state: Is, says: string): Look => ({ is: state, says, name: stepName(s) })
   const e = s.eligibility
   if (e.kind === 'done') return is('done', e.pr ? `#${e.pr.number} is merged` : 'said done')
@@ -103,10 +103,10 @@ function lookOf(view: WorkView, s: WorkStep): Look {
     return is('waits', one.on === 'ruling' ? 'waits for your ruling' : `waits for ${named(view, one.step ?? one.need)}`)
   }
   if (e.owner === 'developer') return is('yours', 'yours to do')
-  return s.dispatch.answer === 'clear' ? is('ready', 'may start now') : is('held', 'ready, held back')
+  return s.dispatch.answer === 'clear' ? is('ready', old ? 'could start when read' : 'may start now') : is('held', 'ready, held back')
 }
 
-export const looksOf = (view: WorkView): Map<string, Look> => new Map(view.steps.map((s) => [s.step, lookOf(view, s)]))
+export const looksOf = (view: WorkView, stale: Stale | null = null): Map<string, Look> => new Map(view.steps.map((s) => [s.step, lookOf(view, s, stale !== null)]))
 
 const RANK: Partial<Record<Is, number>> = { done: 0, running: 1, held: 2, review: 3, stopped: 4 }
 /** The states of the steps, the furthest along first: the row's small bar. */
@@ -173,6 +173,12 @@ export function placesWords(view: WorkView): string {
   if (atOnce === 1) return 'The one place is free'
   if (free === atOnce) return `All ${atOnce} places are free`
   return `${number(free)} of ${atOnce} places ${free === 1 ? 'is' : 'are'} free`
+}
+
+/** Said over the list of why more may wait than is listed. */
+export function unsureWords(view: WorkView): string {
+  const n = view.waiting.unsure.length
+  return `${view.waiting.items.length > 0 ? 'And maybe more' : 'There may be some'}: ${small(n)} ${n === 1 ? 'thing is' : 'things are'} not known`
 }
 
 // ---------- the sentence ----------
@@ -272,7 +278,7 @@ export function thenWords(view: WorkView, s: WorkStep): string {
 export function whoLines(view: WorkView, s: WorkStep, now: number): string[] {
   if (!s.ownership.known) return [`Not known: ${s.ownership.why}`]
   const o = s.ownership.value
-  const said = (at: number): string => `${since(now - at)}${now - at > view.oldAfter ? ', which is old and still counts' : ''}`
+  const said = (at: number): string => `${sinceWords(now - at)}${now - at > view.oldAfter ? ', which is old and still counts' : ''}`
   const words = (w: string): string => (w.trim() === '' ? '' : `\n${w}`)
   const out = [
     ...o.holders.map((h) => `${h.who} says they have it, said ${said(h.at)}${words(h.words)}`),
@@ -285,15 +291,15 @@ export function whoLines(view: WorkView, s: WorkStep, now: number): string[] {
 const SOURCES = { records: 'the records', 'pull requests': 'GitHub', 'engine runs': 'the engine runs' } as const
 
 /** When each source was read, and which could not be. */
-export const readWords = (view: WorkView, now: number): string => view.sources.map((s) => `${SOURCES[s.source].replace(/^the /, '')} ${s.known ? '' : 'not known, asked '}${since(now - s.at)}`).join(', ')
+export const readWords = (view: WorkView, now: number): string => view.sources.map((s) => `${SOURCES[s.source].replace(/^the /, '')} ${s.known ? '' : 'not known, asked '}${sinceWords(now - s.at)}`).join(', ')
 
 /** What is not known, since when, and what is still current. */
 export function notes(view: WorkView, stale: Stale | null, now: number): string[] {
   const out: string[] = []
   if (stale) {
-    const kept = `What is shown was read ${since(now - stale.read)}, and no start is offered from it.`
-    if (stale.away) out.push(`The inbox has not answered ${now - stale.at < 5000 ? 'just now' : `for ${ago(now - stale.at)}`}. ${kept}`)
-    else out.push(`The last reading failed ${since(now - stale.at)}: ${bare(stale.why)}. ${kept}`)
+    const kept = `What is shown was read ${sinceWords(now - stale.read)}, and no start is offered from it.`
+    if (stale.away) out.push(`The inbox ${now - stale.at < 5000 ? 'stopped answering just now' : `has not answered for ${ago(now - stale.at)}`}. ${kept}`)
+    else out.push(`The last reading failed ${sinceWords(now - stale.at)}: ${bare(stale.why)}. ${kept}`)
   }
   const current = view.sources.filter((s) => s.known).map((s) => SOURCES[s.source])
   // Said in one order, however the view lists them.
@@ -304,7 +310,7 @@ export function notes(view: WorkView, stale: Stale | null, now: number): string[
       if (s.cut) out.push('The pull request list is cut at its limit, so a branch that was not asked for by name may have more.')
       continue
     }
-    const asked = since(now - s.at)
+    const asked = sinceWords(now - s.at)
     const why = bare(s.why ?? 'no reason is given')
     if (s.source === 'pull requests') out.push(`GitHub did not answer ${asked}, so what has landed is not known: ${why}.${still}`)
     else if (s.source === 'engine runs') out.push(`Not all engine runs could be read ${asked}: ${why}.${still}`)

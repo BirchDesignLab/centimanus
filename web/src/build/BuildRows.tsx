@@ -2,8 +2,8 @@
 
 import { useState } from 'react'
 import type { WorkProgramsAnswer } from '../../../server/src/types.ts'
-import { ago, clock } from '../time.ts'
-import { barOf, buildKey, rowWords } from './words.ts'
+import { clock } from '../time.ts'
+import { barOf, buildKey, rowWords, sinceWords } from './words.ts'
 import type { BuildName, Held } from './words.ts'
 import './build.css'
 
@@ -49,8 +49,8 @@ export function BuildRows({ list, listAway, held, now, open, onOpen }: Props) {
       {!folded && (
         <>
           {!list.known && <p className="builds__note">Which builds there are is not known, as of {clock(list.at)}: {list.reason}</p>}
-          {list.known && listAway !== null && <p className="builds__note">The inbox has not answered since {clock(listAway)}. This list was read {ago(now - list.at)} ago.</p>}
-          {list.known && listAway === null && list.failed && <p className="builds__note">The list could not be read again at {clock(list.failed.at)}: {list.failed.reason}. It was read {ago(now - list.at)} ago.</p>}
+          {list.known && listAway !== null && <p className="builds__note">The inbox has not answered since {clock(listAway)}. This list was read {sinceWords(now - list.at)}.</p>}
+          {list.known && listAway === null && list.failed && <p className="builds__note">The list could not be read again at {clock(list.failed.at)}: {list.failed.reason}. It was read {sinceWords(now - list.at)}.</p>}
           {list.known && (
             <ul>
               {list.programs.map((row) => {

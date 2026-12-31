@@ -3,10 +3,10 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { WorkProgramRow, WorkView } from '../../../server/src/types.ts'
-import { ago, clock } from '../time.ts'
+import { clock } from '../time.ts'
 import { BuildDetail } from './BuildDetail.tsx'
 import { lay } from './plan.ts'
-import { doneWords, freeWords, itemKey, itemTitle, looksOf, notes, pickOf, sentence, staleOf, stepName } from './words.ts'
+import { doneWords, freeWords, itemKey, itemTitle, looksOf, notes, pickOf, sentence, sinceWords, staleOf, stepName, unsureWords } from './words.ts'
 import type { BuildName, Held, Is, Look, Stale } from './words.ts'
 import './build.css'
 
@@ -87,7 +87,7 @@ export function BuildSheet({ build, row, held, reading, now, rows, onRead, onBac
           <h1>{build.name}</h1>
           <p className="caps">
             {build.project}
-            {answer?.known && ` · ${doneWords(answer.view)} · ${answer.view.atOnce} at once · read ${ago(now - answer.at)} ago`}
+            {answer?.known && ` · ${doneWords(answer.view)} · ${answer.view.atOnce} at once · read ${sinceWords(now - answer.at)}`}
           </p>
         </div>
         <button type="button" className="btn btn--bare" onClick={onRead} disabled={reading}>
@@ -98,7 +98,7 @@ export function BuildSheet({ build, row, held, reading, now, rows, onRead, onBac
         <Read view={answer.view} stale={staleOf(held as Held)} now={now} rows={rows} />
       ) : (
         <>
-          {row?.trouble && <p className="build__away">{row.trouble.why}</p>}
+          {row?.trouble && !answer && <p className="build__away">{row.trouble.why}</p>}
           {held?.away != null && <p className="build__away">The inbox has not answered since {clock(held.away)}.</p>}
           {answer ? (
             <p className="build__unread">
@@ -121,7 +121,7 @@ function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null;
     if (pick !== chosen) setChosen(pick)
   }, [pick, chosen])
   const narrow = useNarrow()
-  const looks = looksOf(view)
+  const looks = looksOf(view, stale)
   const said = sentence(view, new Set(), stale)
   const detail = useRef<HTMLDivElement>(null)
   const goTo = useRef(false)
@@ -174,14 +174,14 @@ function Read({ view, stale, now, rows }: { view: WorkView; stale: Stale | null;
             })}
           </ul>
           {view.waiting.unsure.length > 0 && (
-            <div className="build__unsure">
-              <p className="caps">And maybe more, since this is not known</p>
+            <details className="build__unsure">
+              <summary>{unsureWords(view)}</summary>
               <ul>
                 {view.waiting.unsure.map((r, i) => (
                   <li key={i}>{r.text}</li>
                 ))}
               </ul>
-            </div>
+            </details>
           )}
         </section>
       )}

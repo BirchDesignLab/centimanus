@@ -24,9 +24,11 @@ import {
   readFailed,
   rowWords,
   sentence,
+  sinceWords,
   staleOf,
   stepName,
   tickable,
+  unsureWords,
   viewsToRead,
   waitingCommands,
   withheld,
@@ -74,6 +76,24 @@ test('with GitHub away nothing that hangs on it is drawn as done, ready or waiti
   for (const [id, is] of drawn(away)) assert.ok(is === 'unknown' || id === 'wording', `${id} is ${is}`)
   assert.equal(look(away, 'checkout').says, 'not known, a run is live')
   assert.equal(look(away, 'search').says, 'not known')
+})
+
+test('from an older reading a step is not said to be able to start now', () => {
+  assert.equal(looksOf(mixed, STALE).get('search')?.says, 'could start when read')
+  assert.equal(looksOf(mixed, STALE).get('tokens')?.says, '#41 is merged')
+})
+
+test('how long ago is said as a person would', () => {
+  assert.equal(sinceWords(0), 'just now')
+  assert.equal(sinceWords(4999), 'just now')
+  assert.equal(sinceWords(2 * MIN), '2m ago')
+})
+
+test('why more may wait than is listed is counted', () => {
+  const away = viewWith({ steps: [step('a'), step('b', ['a'])], prs: 'gh: no' })
+  assert.equal(unsureWords(away), 'There may be some: two things are not known')
+  const half = viewWith({ ...MIXED, problem: 'the program has two current versions' })
+  assert.equal(unsureWords(half), 'And maybe more: one thing is not known')
 })
 
 test('the sentence says what waits on you and what may start', () => {
@@ -207,6 +227,7 @@ test('what is not known is said, with since when and what is still current', () 
   assert.deepEqual(notes(split, null, NOW), ['program site has more than one current version'])
   assert.equal(notes(mixed, STALE, NOW + 2 * MIN)[0], 'The last reading failed 1m ago: gh did not answer in time. What is shown was read 2m ago, and no start is offered from it.')
   assert.equal(notes(mixed, { ...STALE, away: true }, NOW + 2 * MIN)[0], 'The inbox has not answered for 1m. What is shown was read 2m ago, and no start is offered from it.')
+  assert.match(notes(mixed, { ...STALE, away: true }, NOW + MIN)[0] ?? '', /^The inbox stopped answering just now\. /)
 })
 
 const good: WorkProgramAnswer = { known: true, at: NOW, view: mixed, failed: null }
