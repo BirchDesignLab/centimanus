@@ -1,0 +1,319 @@
+// What goes along into a step's folder besides what git tracks, and taking its links off. Git is the real
+// one, in temporary folders. On Windows a link is a junction, elsewhere a symlink.
+
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { LINKS_FILE, MAX_BYTES, MAX_FILES } from '../src/bring.ts'
+import type { Brought, Unlinked } from '../src/bring.ts'
+import { folderCommand } from '../src/folder.ts'
+import type { Folder } from '../src/folder.ts'
+import { sh, tmp } from './helpers.ts'
+
+type Place = { dir: string; repo: string; step: string }
+const write = (root: string, files: Record<string, string>): void => {
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true })
+    fs.writeFileSync(path.join(root, name), text)
+  }
+}
+const link = (to: string, at: string): void => fs.symlinkSync(to, at, 'junction')
+const dirs = (...names: string[]): string => JSON.stringify({ worktree: { symlinkDirectories: names } })
+const read = (...at: string[]): string => fs.readFileSync(path.join(...at), 'utf8')
+const isLink = (...at: string[]): boolean => fs.lstatSync(path.join(...at)).isSymbolicLink()
+
+// `tracked` is committed on main; `loose` is written after that, so git knows of it only by its rules.
+function place(tracked: Record<string, string>, loose: Record<string, string>): Place {
+  const dir = tmp('engine-bring-')
+  const repo = path.join(dir, 'app')
+  fs.mkdirSync(repo)
+  sh(repo, 'init', '-q', '-b', 'main', '.')
+  sh(repo, 'config', 'core.autocrlf', 'false')
+  write(repo, { 'a.txt': 'one\n', ...tracked })
+  sh(repo, 'add', '-f', '.')
+  sh(repo, 'commit', '-q', '-m', 'one')
+  write(repo, loose)
+  return { dir, repo, step: path.join(dir, 'app-step') }
+}
+function folder(p: Place): Folder {
+  const out: string[] = []
+  assert.equal(folderCommand(['--repo', p.repo, '--branch', 'step', '--base', 'main', '--at', p.step], { print: (l) => out.push(l), err: () => {} }), 0)
+  return JSON.parse(out.join('\n')) as Folder
+}
+const bring = (p: Place): Brought => folder(p).brought
+function unlink(at: string): Unlinked & { code: number } {
+  const out: string[] = []
+  const code = folderCommand(['--unlink', at], { print: (l) => out.push(l), err: () => {} })
+  return { ...(JSON.parse(out.join('\n')) as Unlinked), code }
+}
+const status = (at: string): string => sh(at, 'status', '--porcelain')
+const noted = (b: { notes: string[] }, re: RegExp): void => assert.equal(b.notes.filter((n) => re.test(n)).length, 1, `${re} once in ${JSON.stringify(b.notes, null, 1)}`)
+
+test('a project that names nothing gets what git tracks, and nothing is said', () => {
+  const p = place({}, {})
+  assert.deepEqual(bring(p), { copied: [], linked: [], left: [], notes: [] })
+})
+
+test('what .worktreeinclude names and git ignores is copied, bytes and all; a tracked or an unignored file is not', () => {
+  const p = place(
+    { '.gitignore': '.env*\ncache/\nCLAUDE.md\n/deep/*.key\n', '.env.example': 'shown\n' },
+    { '.worktreeinclude': '# mine\n.env*\n!.env.local\ncache/\nCLAUDE.md\n*.key\na.txt\nloose.txt\n', '.env': 'A=1\r\nB=2', '.env.local': 'no', 'cache/x/y.bin': 'y', 'CLAUDE.md': 'rules', 'deep/b.key': 'k', 'loose.txt': 'not ignored', 'cache/ü n.txt': 'u' },
+  )
+  const bytes = Buffer.from([0, 255, 13, 10, 0, 200])
+  fs.writeFileSync(path.join(p.repo, 'cache', 'z.bin'), bytes)
+  const b = bring(p)
+  assert.deepEqual([...b.copied].sort(), ['.env', 'CLAUDE.md', 'cache/x/y.bin', 'cache/z.bin', 'cache/ü n.txt', 'deep/b.key'].sort())
+  assert.deepEqual([b.linked, b.left, b.notes], [[], [], []])
+  assert.equal(read(p.step, '.env'), 'A=1\r\nB=2')
+  assert.deepEqual(fs.readFileSync(path.join(p.step, 'cache', 'z.bin')), bytes)
+  assert.equal(fs.statSync(path.join(p.step, '.env')).nlink, 1, 'a file of its own')
+  assert.notEqual(fs.statSync(path.join(p.step, '.env')).ino, fs.statSync(path.join(p.repo, '.env')).ino)
+  assert.ok(!fs.existsSync(path.join(p.step, 'loose.txt')) && !fs.existsSync(path.join(p.step, '.env.local')))
+  assert.equal(status(p.step), '')
+  assert.ok(!JSON.stringify(b).includes('A=1'), 'what is in a file is never printed')
+})
+
+test('what is there is never written over; in a folder that was there what is missing is brought', () => {
+  const p = place({ '.gitignore': '.env\nk/\n' }, { '.worktreeinclude': '.env\nk/\n', '.env': 'first', 'k/1': '1' })
+  assert.deepEqual(bring(p).copied, ['.env', 'k/1'])
+  write(p.step, { '.env': 'the agent changed it' })
+  write(p.repo, { '.env': 'second', 'k/2': '2' })
+  const again = folder(p)
+  assert.equal(again.made, false)
+  assert.deepEqual(again.brought, { copied: ['k/2'], linked: [], left: ['.env', 'k/1'], notes: [] })
+  assert.equal(read(p.step, '.env'), 'the agent changed it')
+})
+
+test('a file that the branch tracks and somebody took out is not brought back', () => {
+  const p = place({ '.gitignore': '*.cfg\n', 'x.cfg': 'tracked' }, { '.worktreeinclude': '*.cfg\n' })
+  folder(p)
+  fs.rmSync(path.join(p.step, 'x.cfg'))
+  // Not tracked in the main checkout any more, and still there.
+  sh(p.repo, 'rm', '-q', '--cached', 'x.cfg')
+  sh(p.repo, 'commit', '-q', '-m', 'untracked')
+  const b = bring(p)
+  assert.deepEqual(b.copied, [])
+  noted(b, /^x\.cfg is not copied: git tracks it on this branch/)
+  assert.ok(!fs.existsSync(path.join(p.step, 'x.cfg')))
+})
+
+test('no link among the files is followed, in the main checkout or in the step\'s folder', () => {
+  const p = place({ '.gitignore': 'cache/\nout\nkeep/\n' }, { '.worktreeinclude': 'cache/\nout\nkeep/\n', 'cache/a': 'a', 'keep/k': 'k' })
+  write(p.dir, { 'away/secret': 's', 'else/e': 'e' })
+  link(path.join(p.dir, 'away'), path.join(p.repo, 'cache', 'j'))
+  link(path.join(p.repo, 'keep'), path.join(p.repo, 'out'))
+  const b = bring(p)
+  assert.deepEqual([...b.copied].sort(), ['cache/a', 'keep/k'])
+  noted(b, /^cache\/j is a link that leads outside the main checkout: it is not followed/)
+  noted(b, /^out is a link: it is not followed/)
+  assert.ok(!fs.existsSync(path.join(p.step, 'cache', 'j')) && !fs.existsSync(path.join(p.step, 'out')))
+  // A link in the step's folder: nothing is written through it.
+  fs.rmSync(path.join(p.step, 'keep'), { recursive: true })
+  link(path.join(p.dir, 'else'), path.join(p.step, 'keep'))
+  const again = bring(p)
+  noted(again, /^keep\/k is not copied: keep is a link in the step's folder/)
+  assert.deepEqual(fs.readdirSync(path.join(p.dir, 'else')), ['e'])
+})
+
+test('git\'s own folder, another worktree and .claude/worktrees never go along', () => {
+  const p = place({ '.gitignore': 'wt/\n.claude/\nvendor/\n' }, { '.worktreeinclude': 'wt/\n.claude/\nvendor/\n.git/\n', '.claude/worktrees/one/f': 'x', '.claude/settings.local.json': dirs('.git', '.git/hooks', '.claude/worktrees', '.claude', 'wt', 'wt/inner', 'vendor/own'), 'vendor/v': 'v', 'vendor/own/f': 'f' })
+  sh(p.repo, 'worktree', 'add', '-q', '-b', 'inner', path.join(p.repo, 'wt', 'inner'))
+  write(p.repo, { 'wt/note': 'n' })
+  sh(path.join(p.repo, 'vendor', 'own'), 'init', '-q', '.')
+  // The last one is taken from the list of links: as a file to copy it is a repository of its own.
+  write(p.repo, { '.claude/settings.local.json': dirs('.git', '.git/hooks', '.claude/worktrees', '.claude', 'wt', 'wt/inner') })
+  const b = bring(p)
+  assert.deepEqual([...b.copied].sort(), ['.claude/settings.local.json', 'vendor/v', 'wt/note'])
+  assert.deepEqual(b.linked, [])
+  noted(b, /^\.git is not linked: git's own folder/)
+  noted(b, /^\.git\/hooks is not linked: git's own folder/)
+  noted(b, /^\.claude\/worktrees is not linked: other worktrees/)
+  noted(b, /^\.claude is not linked: other worktrees/)
+  noted(b, /^wt is not linked: other worktrees/)
+  noted(b, /^wt\/inner is not linked: other worktrees/)
+  noted(b, /^wt\/inner is a worktree or a repository of its own/)
+  noted(b, /^vendor\/own is a worktree or a repository of its own/)
+  assert.deepEqual([fs.readdirSync(path.join(p.step, 'wt')), fs.readdirSync(path.join(p.step, '.claude')), fs.readdirSync(path.join(p.step, 'vendor'))], [['note'], ['settings.local.json'], ['v']])
+})
+
+test('over the limit of files or of bytes nothing is copied, and it says to link the folder', () => {
+  const p = place({ '.gitignore': 'cache/\nbig\n' }, { '.worktreeinclude': 'cache/\n' })
+  fs.mkdirSync(path.join(p.repo, 'cache'))
+  for (let i = 0; i <= MAX_FILES; i++) fs.writeFileSync(path.join(p.repo, 'cache', String(i)), '')
+  const many = bring(p)
+  assert.deepEqual(many.copied, [])
+  noted(many, /^nothing was copied: \.worktreeinclude names 2,001 files, .*2,000 files and 200 MB.*worktree\.symlinkDirectories/)
+  assert.ok(!fs.existsSync(path.join(p.step, 'cache')))
+  // One less is in it, and the lists stay short.
+  fs.rmSync(path.join(p.repo, 'cache', '0'))
+  const all = bring(p)
+  assert.equal(all.copied.length, 50)
+  noted(all, /^copied: 2,000 in all, and 50 are listed/)
+  assert.equal(fs.readdirSync(path.join(p.step, 'cache')).length, MAX_FILES)
+  // Empty as far as the disk goes, and long enough.
+  write(p.repo, { '.worktreeinclude': 'big\n', big: '' })
+  fs.truncateSync(path.join(p.repo, 'big'), MAX_BYTES + 1)
+  const large = bring(p)
+  assert.deepEqual(large.copied, [])
+  noted(large, /^nothing was copied: \.worktreeinclude names 201 MB/)
+  assert.ok(!fs.existsSync(path.join(p.step, 'big')))
+})
+
+test('the folders that both settings files name are linked, and nothing under one is copied', () => {
+  const p = place({ '.gitignore': 'node_modules/\n.cache/\nsub/data/\n.claude/settings.local.json\n', '.claude/settings.json': dirs('node_modules', './sub/data/', 'node_modules/p') }, { '.claude/settings.local.json': dirs('.cache', 'node_modules'), '.worktreeinclude': 'node_modules/\n', 'node_modules/p/i.js': 'i', '.cache/c': 'c', 'sub/data/d': 'd' })
+  const b = bring(p)
+  assert.deepEqual([b.copied, [...b.linked].sort(), b.left], [[], ['.cache', 'node_modules', 'sub/data'], []])
+  for (const rel of ['node_modules', '.cache', 'sub/data']) {
+    assert.ok(isLink(p.step, rel), rel)
+    assert.equal(fs.realpathSync(path.join(p.step, rel)), fs.realpathSync(path.join(p.repo, rel)))
+  }
+  assert.equal(status(p.step), '')
+  // Its own links are left without a word, however often it is asked.
+  const again = bring(p)
+  assert.deepEqual([again.linked, [...again.left].sort(), again.notes], [[], ['.cache', 'node_modules', 'sub/data'], []])
+})
+
+test('a folder is linked only when it is there, is one, is ignored and is inside the main checkout', () => {
+  const away = tmp('engine-away-')
+  const p = place({ '.gitignore': 'file\nj\nup/\n.claude/\n', 'src/a': 'a' }, { file: 'f', 'up/u': 'u', '.claude/settings.json': dirs('gone', 'file', 'src', '../app-other', 'up/../../x', away, 'j', 'j/in', '.', '') })
+  fs.mkdirSync(path.join(away, 'in'))
+  link(away, path.join(p.repo, 'j'))
+  const b = bring(p)
+  assert.deepEqual(b.linked, [])
+  noted(b, /^gone is not linked: it is not in the main checkout/)
+  noted(b, /^file is not linked: it is not a folder/)
+  noted(b, /^src is not linked: git does not ignore it/)
+  noted(b, /^\.\.\/app-other is not linked: it leads outside/)
+  noted(b, /^up\/\.\.\/\.\.\/x is not linked: it leads outside/)
+  assert.ok(b.notes.includes(`${away} is not linked: it leads outside the main checkout`))
+  noted(b, /^j is not linked: j is itself a link that leads outside/)
+  noted(b, /^j\/in is not linked: j is itself a link that leads outside/)
+  noted(b, /^\. is not linked: it names no folder/)
+  assert.deepEqual(fs.readdirSync(p.step).sort(), ['.git', '.gitignore', 'a.txt', 'src'])
+})
+
+test('something else in a link\'s place is left and said, and no link is made through another one', () => {
+  const p = place({ '.gitignore': 'cache/\nsub/\n' }, { 'cache/c': 'c', 'sub/data/d': 'd' })
+  folder(p)
+  write(p.repo, { '.claude/settings.json': dirs('cache', 'sub/data') })
+  write(p.step, { 'cache/own': 'o' })
+  write(p.dir, { 'else/e': 'e' })
+  link(path.join(p.dir, 'else'), path.join(p.step, 'sub'))
+  const b = bring(p)
+  assert.deepEqual([b.linked, b.left], [[], ['cache']])
+  noted(b, /^cache was in the step's folder already and is no link of this command's/)
+  noted(b, /^sub\/data is not linked: sub is a link in the step's folder/)
+  assert.deepEqual([fs.readdirSync(path.join(p.step, 'cache')), fs.readdirSync(path.join(p.dir, 'else'))], [['own'], ['e']])
+})
+
+test('a link this branch has no rule for goes into info/exclude; one that would show all the same is taken off', () => {
+  const p = place({ '.gitignore': '!deny\n' }, { '.gitignore': 'cache[1]/\ncache1/\ndeny/\n', 'cache1/c': 'c', 'deny/d': 'd', '.claude/settings.json': dirs('cache1', 'deny') })
+  const b = bring(p)
+  assert.deepEqual(b.linked, ['cache1'])
+  noted(b, /^added \/cache1 to git's info\/exclude/)
+  noted(b, /^deny is not linked: it would show as a change on this branch/)
+  assert.ok(read(p.repo, '.git', 'info', 'exclude').split(/\r?\n/).includes('/cache1'))
+  assert.ok(!fs.existsSync(path.join(p.step, 'deny')))
+  assert.equal(read(p.repo, 'deny', 'd'), 'd')
+  assert.equal(status(p.step), '')
+})
+
+test('a copied file that would make the tree unclean is taken away again', () => {
+  const p = place({ '.gitignore': '.env\n' }, { '.gitignore': '.env\n*.key\nd/\n', '.worktreeinclude': '.env\n*.key\nd/\n', '.env': 'e', 'my.key': 'k', 'd/one': '1' })
+  write(p.dir, { x: '' })
+  const b = bring(p)
+  assert.deepEqual(b.copied, ['.env'])
+  noted(b, /^my\.key would show as a change.*taken away again/)
+  noted(b, /^d\/one would show as a change/)
+  assert.ok(!fs.existsSync(path.join(p.step, 'my.key')) && fs.existsSync(path.join(p.repo, 'my.key')))
+  assert.equal(status(p.step), '')
+  // What somebody has at work in it is not this command's to take.
+  write(p.step, { 'mine.key': 'm' })
+  bring(p)
+  assert.equal(read(p.step, 'mine.key'), 'm')
+})
+
+test('settings and an include file that cannot be read are said, never what is in them, and the folder is made', () => {
+  const p = place({ '.gitignore': '.env\n' }, { '.worktreeinclude/x': 'a folder', '.env': 'e', '.claude/settings.json': '{ "key": "hush-hush", ', '.claude/settings.local.json': JSON.stringify({ worktree: { symlinkDirectories: 'cache' } }) })
+  const f = folder(p)
+  assert.equal(f.made, true)
+  assert.deepEqual([f.brought.copied, f.brought.linked], [[], []])
+  noted(f.brought, /^\.claude\/settings\.json could not be read: it is not JSON$/)
+  noted(f.brought, /^\.claude\/settings\.local\.json: worktree\.symlinkDirectories is not a list/)
+  noted(f.brought, /^\.worktreeinclude is not read: it is not a file/)
+  assert.ok(!JSON.stringify(f).includes('hush'))
+  // Settings reached through a link could be the home folder's.
+  fs.rmSync(path.join(p.repo, '.claude'), { recursive: true })
+  write(p.dir, { 'home/settings.json': dirs('cache') })
+  link(path.join(p.dir, 'home'), path.join(p.repo, '.claude'))
+  noted(bring(p), /^\.claude\/settings\.json is not read: \.claude is a link/)
+})
+
+test('rules that git ignores and that are not in the folder are said, each with the file that brings them', () => {
+  const p = place({ '.gitignore': '/CLAUDE.md\nAGENTS.md\n.claude/CLAUDE.md\n' }, { 'CLAUDE.md': 'c', 'AGENTS.md': 'a', '.claude/CLAUDE.md': 'x' })
+  const b = bring(p)
+  for (const f of ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md']) assert.equal(b.notes.filter((n) => n.startsWith(`${f} is ignored by git and is not in the step's folder`) && n.includes('.worktreeinclude')).length, 1, f)
+  write(p.repo, { '.worktreeinclude': 'CLAUDE.md\nAGENTS.md\n' })
+  assert.deepEqual(bring(p), { copied: ['.claude/CLAUDE.md', 'AGENTS.md', 'CLAUDE.md'], linked: [], left: [], notes: [] })
+  // Tracked, or known to git as not ignored: nothing is said.
+  assert.deepEqual(bring(place({ 'CLAUDE.md': 'c' }, { 'AGENTS.md': 'new' })).notes, [])
+})
+
+test('--unlink takes off the links this command made and no other, and what is behind them stays', () => {
+  const p = place({ '.gitignore': 'one/\ntwo/\nthree/\nhand\n' }, { 'one/1': '1', 'two/2': '2', 'three/3': '3', '.claude/settings.json': dirs('one', 'two', 'three') })
+  assert.deepEqual(bring(p).linked.sort(), ['one', 'three', 'two'])
+  write(p.dir, { 'else/e': 'e' })
+  link(path.join(p.dir, 'else'), path.join(p.step, 'hand'))
+  // One was put in another's place by hand, as a folder and as a link to somewhere else.
+  fs.unlinkSync(path.join(p.step, 'two'))
+  write(p.step, { 'two/own': 'o' })
+  fs.unlinkSync(path.join(p.step, 'three'))
+  link(path.join(p.dir, 'else'), path.join(p.step, 'three'))
+  const got = unlink(p.step)
+  assert.equal(got.code, 0)
+  assert.deepEqual([got.folder, got.unlinked, got.left.sort()], [p.step, ['one'], ['three', 'two']])
+  assert.ok(!fs.existsSync(path.join(p.step, 'one')))
+  assert.ok(isLink(p.step, 'hand') && isLink(p.step, 'three'))
+  assert.equal(read(p.step, 'two', 'own'), 'o')
+  assert.deepEqual([read(p.repo, 'one', '1'), read(p.repo, 'two', '2'), read(p.repo, 'three', '3'), read(p.dir, 'else', 'e')], ['1', '2', '3', 'e'])
+  assert.equal(read(p.step, 'a.txt'), 'one\n')
+  assert.deepEqual([unlink(p.step).unlinked, unlink(p.step).left], [[], []], 'asked again there is nothing to do')
+  assert.throws(() => unlink(path.join(p.dir, 'nowhere')), /is not there/)
+  assert.throws(() => unlink(p.dir), /is not the top folder of a checkout/)
+  assert.throws(() => folderCommand(['--unlink', p.step, '--at', 'x'], { print: () => {}, err: () => {} }), /usage/)
+})
+
+test('after --unlink the worktree is removed and the main checkout keeps its folder', () => {
+  const p = place({ '.gitignore': 'node_modules/\n.claude/\n' }, { 'node_modules/p/i.js': 'i', '.claude/settings.json': dirs('node_modules') })
+  const b = bring(p)
+  if (process.platform === 'win32') noted(b, /--unlink/)
+  assert.equal(unlink(p.step).code, 0)
+  sh(p.repo, 'worktree', 'remove', '--force', p.step)
+  assert.equal(read(p.repo, 'node_modules', 'p', 'i.js'), 'i')
+})
+
+test('a list of links that leads out of the folder, or cannot be read, takes nothing off', () => {
+  const p = place({ '.gitignore': 'one/\n.claude/\n' }, { 'one/1': '1', '.claude/settings.json': dirs('one') })
+  bring(p)
+  const list = path.join(sh(p.step, 'rev-parse', '--absolute-git-dir'), LINKS_FILE)
+  write(p.dir, { 'else/e': 'e' })
+  link(path.join(p.dir, 'else'), path.join(p.dir, 'outside'))
+  fs.writeFileSync(list, JSON.stringify([{ path: '../outside', target: path.join(p.dir, 'else') }]))
+  assert.throws(() => unlink(p.step), /the list of links cannot be read/)
+  assert.ok(isLink(p.dir, 'outside') && isLink(p.step, 'one'))
+  // And no link is made that could not be written down.
+  fs.unlinkSync(path.join(p.step, 'one'))
+  noted(bring(p), /^one is not linked: the list of links cannot be read/)
+  assert.ok(!fs.existsSync(path.join(p.step, 'one')))
+})
+
+test('a repository with no main checkout says so, and its folder is made', () => {
+  const p = place({}, {})
+  const bareRepo = path.join(p.dir, 'bare.git')
+  sh(p.dir, 'clone', '-q', '--bare', p.repo, bareRepo)
+  sh(bareRepo, 'remote', 'remove', 'origin')
+  const f = folder({ ...p, repo: bareRepo })
+  assert.equal(f.made, true)
+  noted(f.brought, /no main checkout/)
+})

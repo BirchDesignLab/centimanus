@@ -12,8 +12,8 @@
       "id": "S2",
       "title": "Where runs and agents write",
       "why": "A run must not write outside the worked checkout, through a link, a junction or a subfolder; and a run's scratch is evidence another run must not share or remove.",
-      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts", "engine/src/keep.ts", "engine/src/branch.ts", "engine/src/folder.ts"],
-      "proofs": ["engine/test/runfolder.test.ts", "engine/test/env.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts", "engine/test/branch.test.ts", "engine/test/folder.test.ts"]
+      "files": ["engine/src/preflight.ts", "engine/src/paths.ts", "engine/src/env.ts", "engine/src/main.ts", "engine/src/wave.ts", "engine/src/keep.ts", "engine/src/branch.ts", "engine/src/folder.ts", "engine/src/bring.ts"],
+      "proofs": ["engine/test/runfolder.test.ts", "engine/test/env.test.ts", "engine/test/shortpath.test.ts", "engine/test/preflight.test.ts", "engine/test/checks.test.ts", "engine/test/wave.test.ts", "engine/test/branch.test.ts", "engine/test/folder.test.ts", "engine/test/bring.test.ts"]
     },
     {
       "id": "S3",
