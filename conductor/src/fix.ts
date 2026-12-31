@@ -210,6 +210,8 @@ export function fix(argv: string[], io: Io): number {
     if (there !== step.branch) first.push(`${folder} is on ${there === null ? 'no branch that can be read' : `branch ${there}`}, not ${step.branch}: git -C ${at} switch ${branch}`)
   }
   first.push(`the folder is to have nothing uncommitted, and to stand where the pull request does${standing.head === null ? '' : ` (${standing.head.slice(0, 12)})`}: git -C ${at} pull --ff-only origin ${branch}`)
+  // git says "Already up to date" there, and a second paid call would find the work done and push nothing.
+  first.push(`if it is ahead of the pull request (a push that failed), push that first: git -C ${at} push origin ${branch}`)
   io.out(`\nfirst\n${first.map((l) => `  - ${oneLine(l)}\n`).join('')}`)
   io.out(`\nto run it: one paid call on ${on === 'claude' ? 'Claude' : 'Codex'}, and what it changed is committed and pushed. Nothing was started\n`)
   // A brief is one call. The command is the one a session step with this brief has.

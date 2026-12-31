@@ -293,13 +293,14 @@ test('fix: what is to be done first, by where the step\'s folder stands', () => 
   const w = world()
   const first = (): string[] => (/\nfirst\n((?: {2}- .*\n)+)/.exec(w.cli('fix', 'site', 'A').out)?.[1] ?? '').trimEnd().split('\n')
   const pull = `  - the folder is to have nothing uncommitted, and to stand where the pull request does (${HEAD.slice(0, 12)}): git -C ${w.folder} pull --ff-only origin site-a`
-  assert.deepEqual(first(), [`  - make the worktree ${w.folder}: npm run engine -- folder --repo ${w.repo} --branch site-a --base main --at ${w.folder}`, pull])
+  const ahead = `  - if it is ahead of the pull request (a push that failed), push that first: git -C ${w.folder} push origin site-a`
+  assert.deepEqual(first(), [`  - make the worktree ${w.folder}: npm run engine -- folder --repo ${w.repo} --branch site-a --base main --at ${w.folder}`, pull, ahead])
   w.exist.add(w.folder)
   fs.mkdirSync(path.join(w.folder, '.git'), { recursive: true })
   fs.writeFileSync(path.join(w.folder, '.git', 'HEAD'), 'ref: refs/heads/other\n')
-  assert.deepEqual(first(), [`  - ${w.folder} is on branch other, not site-a: git -C ${w.folder} switch site-a`, pull])
+  assert.deepEqual(first(), [`  - ${w.folder} is on branch other, not site-a: git -C ${w.folder} switch site-a`, pull, ahead])
   fs.writeFileSync(path.join(w.folder, '.git', 'HEAD'), 'ref: refs/heads/site-a\n')
-  assert.deepEqual(first(), [pull])
+  assert.deepEqual(first(), [pull, ahead])
 })
 
 test('fix: refused with a reason and nothing kept, where there is nothing to mend or the vendor is not known', () => {
