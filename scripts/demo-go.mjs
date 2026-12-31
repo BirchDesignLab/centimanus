@@ -5,7 +5,9 @@
 //
 //   folder ...            says that the folder was made. None is.
 //   brief|wave|continue ... --show    a look. One with `sync-2` in its command has a problem, to look at that.
-//   brief|wave|continue ... --expect <digest> --run-id-file <file>    a run of 25 seconds, ended by a stop
+//   brief|wave ... --show --seats-only    who would be paid, for a step that may not start yet.
+//   brief|wave|continue ... --expect <digest> --run-id-file <file>    a run of 25 seconds, ended by a stop.
+//                         With `--then pr` it leaves word of a pull request, which scripts/demo-work.mjs reads.
 //   stop <run id>         asks it to end
 //   clear <run id> [--release]    what a run that died left, and its folder given back
 //
@@ -85,7 +87,7 @@ function launchOf(args, data) {
   const on = going || args[0] === 'wave' ? 'claude' : valueOf(args, '--on')
   const cap = Number(valueOf(args, '--cap') ?? 8)
   const model = valueOf(args, '--model') ?? (on === 'codex' ? 'gpt-6.3-astra' : 'sonnet')
-  return { going, repo, on, cap, model, effort: valueOf(args, '--effort') ?? 'high', title: going ? `go on: ${path.basename(repo)}` : args[0] === 'wave' ? `wave: task ${valueOf(args, '--task')}` : path.basename(args[1] ?? '', '.md').replaceAll('-', ' ') }
+  return { going, repo, on, cap, model, then: valueOf(args, '--then'), effort: valueOf(args, '--effort') ?? 'high', title: going ? `go on: ${path.basename(repo)}` : args[0] === 'wave' ? `wave: task ${valueOf(args, '--task')}` : path.basename(args[1] ?? '', '.md').replaceAll('-', ' ') }
 }
 
 function look(args, data) {
@@ -93,7 +95,7 @@ function look(args, data) {
   const seat = l.on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
   return {
     digest: digestOf(args), title: l.title, name: args[0] === 'wave' ? (valueOf(args, '--name') ?? `w${Date.now().toString(36)}`) : null, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-/, ''), head: HEAD, cap: l.cap,
-    follows: l.going ? { run: args[1], answered: 1 } : null, then: valueOf(args, '--then'), wait: args.includes('--wait'),
+    follows: l.going ? { run: args[1], answered: 1 } : null, then: l.then, wait: args.includes('--wait'),
     seats: [`every label: ${l.on} ${l.model}/${l.effort}, ${seat}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)'],
     problems: args.some((a) => a.includes('sync-2')) ? ['the tree is not clean: 2 files are changed in it. Commit or put them away first'] : [],
     notes: ['A demo: nothing real is started, and nothing is paid for'],
@@ -132,6 +134,10 @@ async function start(args, data) {
   b.put(t(), 'agent_end', { key: 'k1', attempt: 1, ok: !stopped, usageKnown: false, usage: null, costUsd: null, ms: 1000, denials: 0, output: {} })
   b.put(t(), 'run_end', stopped ? { how: 'interrupted' } : { how: 'returned', next: 'nothing', outcome: { what: 'complete' } })
   if (stopped) fs.rmSync(b.stop, { force: true })
+  else if (l.then === 'pr') {
+    fs.mkdirSync(path.join(data, 'pulls'), { recursive: true })
+    fs.writeFileSync(path.join(data, 'pulls', `${path.basename(l.repo)}.json`), JSON.stringify({ at: t() }))
+  }
   return stopped ? 1 : 0
 }
 
@@ -156,7 +162,10 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLTo
   if (args[0] === 'folder') console.log(JSON.stringify({ folder: valueOf(args, '--at'), made: true, branch: valueOf(args, '--branch'), head: HEAD, from: `origin/${valueOf(args, '--base')}` }))
   else if (args[0] === 'clear') console.log(args.includes('--release') ? `the folder that run ${args[1]} held is given back` : `run ${args[1]} holds ${DIED.folder}\nit is not running: no process holds its checkout (last touch not known)\nits call implementer was started: process 4242 may still be at work\n2 files are changed and not committed`)
   else if (args[0] === 'stop') process.exitCode = await stop(args[1], data)
-  else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1), data)))
+  else if (args.at(-1) === '--seats-only') {
+    const { seats, cap } = look(args.slice(0, -2), data)
+    console.log(JSON.stringify({ seats, cap, problems: [] }))
+  } else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1), data)))
   else if (args.includes('--expect')) process.exitCode = await start(args, data)
   else {
     console.error('the demo has nothing for that')

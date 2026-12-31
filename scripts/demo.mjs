@@ -20,6 +20,7 @@ import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createAhead } from '../server/src/ahead.ts'
 import { DesktopIndex } from '../server/src/desktop.ts'
 import { createTalk } from '../server/src/talk.ts'
 import { createEngineRuns } from '../server/src/engine-runs.ts'
@@ -274,16 +275,18 @@ const work = createDemoWork({ start: now, data: dataDir })
 // not run: a done or a ruling is kept in memory. The one key that is right here is the one printed below.
 const PAIRING = 'demo'.repeat(8)
 const key = async (given) => (given === PAIRING ? { ok: true } : { ok: false, error: 'that is not the key of this demo: it is printed where the demo was started', key: true })
+const demoEngine = engineChild(dataDir, path.join(root, 'scripts', 'demo-go.mjs'))
 const go = createGo({
   data: dataDir,
   db: path.join(dataDir, 'none.db'),
-  engine: engineChild(dataDir, path.join(root, 'scripts', 'demo-go.mjs')),
+  engine: demoEngine,
   conduct: work.conduct,
   key,
   work,
   runs: { waits: (what) => runWaits(store.all(), what), known: (run) => Boolean(store.get(run)?.engine), over: (run) => store.get(run)?.ended === true, left: (what) => leftFor(store.get(what.run)?.engine ?? null, engine.registration(what.run)?.runDir ?? null, what), look: (run) => void engine.look(run) },
 })
-const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, key, work, go, talk })
+const ahead = createAhead({ data: dataDir, engine: demoEngine, work, way: go.way, onChange: () => notify() })
+const app = createApp({ store, desktop: new DesktopIndex(null), token, webRoot: path.join(root, 'web', 'dist'), runs, engine, room, wire, key, work, go, ahead, talk })
 notify = () => app.notify()
 engine.start()
 // The two runs move by the clock alone, so open pages are told once a second.

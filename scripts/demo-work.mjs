@@ -9,10 +9,15 @@
 //                          session that is waiting to push release/checkout-3
 //   field-notes/api-docs   quiet and nearly done: its wave is the demo's engine run, up for a merge
 //   atlas/search-index     a program that cannot be read, with why
-//   field-kit/long-plan    a long one: 22 steps, 11 deep, five lanes that part and join again
+//   field-kit/long-plan    a long one: 22 steps, 11 deep, five lanes that part and join again. Its briefs are
+//                          files, so "Run until it needs me" can be tried on it
+//
+// The pull request of a run that was started here is open for 20 seconds and then merged, as if by you.
 //
 // CENTIMANUS_DEMO_GITHUB=away: GitHub does not answer in any of them, to look at that.
 
+import fs from 'node:fs'
+import path from 'node:path'
 import { statementOf } from '../atlas/src/work/assignments.ts'
 import { rowOf } from '../atlas/src/work/programs.ts'
 import { viewOf } from '../atlas/src/work/view.ts'
@@ -109,6 +114,14 @@ const pr = (project, number, branch, state, mergedAt = null) => ({ number, state
 const run = (runId, over) => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), next: known('nothing'), stopPoint: known(null), ...over })
 
 export function createDemoWork({ start = Date.now(), data = null, away = process.env.CENTIMANUS_DEMO_GITHUB === 'away' } = {}) {
+  const briefs = data === null ? null : path.join(data, 'briefs')
+  if (briefs !== null) fs.mkdirSync(briefs, { recursive: true })
+  const written = (s) => {
+    if (briefs === null || !s.brief) return s
+    const brief = path.join(briefs, `${s.id}.md`)
+    fs.writeFileSync(brief, `# ${s.what}\n`)
+    return { ...s, brief: brief.replaceAll('\\', '/') }
+  }
   const merged = (days) => new Date(start - days * DAY).toISOString()
   let id = 100
   const said = (program, step, who, minutesAgo, body) => statementOf({ id: ++id, at: start - minutesAgo * MIN, project: 'harbor-site', name: `${program}/${step}`, how: 'add', body, meta: { who } })
@@ -119,7 +132,7 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
     {
       project: 'field-kit',
       written: start - 5 * DAY,
-      program: KIT,
+      program: { ...KIT, steps: KIT.steps.map(written) },
       prs: [
         ...['store', 'commands', 'pages', 'maps-1', 'sync-1'].map((s, i) => pr('field-kit', 3 + i, `kit-${s}`, 'MERGED', merged(4))),
         pr('field-kit', 11, 'kit-photos-1', 'OPEN'),
@@ -164,10 +177,22 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
     return made.known ? known([...made.value, ...(k.runs[step.id] ?? [])]) : made
   }
 
+  // What the stand-in left word of, and who merges it here.
+  const opened = (k, program) => {
+    if (data === null || !fs.existsSync(path.join(data, 'pulls'))) return []
+    return program.steps.flatMap((s, i) => {
+      const file = path.join(data, 'pulls', `${path.basename(stepFolder(s, program))}.json`)
+      if (s.kind === 'you' || !fs.existsSync(file)) return []
+      const { at } = JSON.parse(fs.readFileSync(file, 'utf8'))
+      const merged = at + 20_000 < Date.now()
+      return [pr(k.project, 60 + i, s.branch, merged ? 'MERGED' : 'OPEN', merged ? new Date(at + 20_000).toISOString() : null)]
+    })
+  }
+
   function view(k, program) {
     const at = Date.now()
     const byBranch = new Map()
-    for (const p of k.prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
+    for (const p of [...k.prs, ...opened(k, program)]) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
     return viewOf({
       project: k.project,
       program,
