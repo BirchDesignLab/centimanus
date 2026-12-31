@@ -321,6 +321,24 @@ test('rules that git ignores and that are not in the folder are said, each with 
   assert.deepEqual(bring(place({ 'CLAUDE.md': 'c' }, { 'AGENTS.md': 'new' })).notes, [])
 })
 
+test('the note on missing rules comes first, so no number of other notes can cut it off', () => {
+  const loose: Record<string, string> = { '.gitignore': 'gen/\nCLAUDE.md\n', '.worktreeinclude': 'gen/\n', 'CLAUDE.md': 'r' }
+  for (let i = 0; i < 60; i++) loose[`gen/${i}`] = 'x'
+  const b = bring(place({ '.gitignore': 'CLAUDE.md\n' }, loose))
+  assert.equal(b.notes.length, 50)
+  assert.match(b.notes[0] as string, /^CLAUDE\.md is ignored by git and is not in the step's folder/)
+  assert.equal(b.notes[49], '12 more notes are not listed')
+})
+
+test('rules behind a link in the main checkout are said to be missing: nothing is copied through one', () => {
+  for (const rule of ['.claude', '.claude\n.claude/']) {
+    const p = place({ '.gitignore': `${rule}\n` }, {})
+    write(p.dir, { 'home/CLAUDE.md': 'r' })
+    junction(path.join(p.dir, 'home'), path.join(p.repo, '.claude'))
+    assert.deepEqual(bring(p).notes, [".claude/CLAUDE.md is not in the step's folder, so the agent works without it: .claude is a link in the main checkout, and nothing is copied through one"])
+  }
+})
+
 test('git worktree remove takes a folder with links away and leaves what is behind them', { skip: noLinks }, () => {
   const p = place({ '.gitignore': 'node_modules/\nsub/data/\n.claude/\n' }, { 'node_modules/p/i.js': 'i', 'sub/data/d': 'd', '.claude/settings.json': dirs('node_modules', 'sub/data') })
   assert.deepEqual(bring(p).linked.sort(), ['node_modules', 'sub/data'])
