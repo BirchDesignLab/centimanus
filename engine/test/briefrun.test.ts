@@ -246,7 +246,7 @@ test('a Codex brief with no room stops at precondition; with --fallback it goes 
   assert.equal(k2.calls.length, 1)
   assert.equal(k2.calls[0]?.model, CLAUDE_FALLBACK.model)
   assert.equal(k2.calls[0]?.effort, CLAUDE_FALLBACK.effort)
-  assert.match(text(s2), /with the fallback, when Codex has no room or its figures are too old: same-vendor checks/)
+  assert.match(text(s2), /with the fallback, when Codex has no room or its figures are too old at the start, or later .*: same-vendor checks/)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDirOf(s2), 'seats.json'), 'utf8')), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT }, codex: { fallback: CLAUDE_FALLBACK } })
 })
 
@@ -255,7 +255,8 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   const r = repo()
   let n = 0
   const seat = fakeSeat('codex', (req) => (++n === 1 ? { fail: 'the seat fell over' } : builds()(req)))
-  const s = setup(r, { codex: seat })
+  const both = { codex: seat, claude: fakeSeat('claude', () => ({ fail: 'it is not called' })) }
+  const s = setup(r, both)
   assert.equal(await briefCommand(flags(r, '--on', 'codex', '--fallback')), 3, 'a call failed: complete is not said')
   const id = runIdOf(s)
   assert.ok(text(s).includes(`1 call(s) failed in it; going on makes only those again: npm run engine -- continue ${id}`), text(s))
@@ -263,7 +264,7 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'))).sort(), ['brief', 'commit', 'name', 'writable'])
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')).codex, { fallback: CLAUDE_FALLBACK })
 
-  const after = setup(r, { codex: seat })
+  const after = setup(r, both)
   const before = headOf(r.dir)
   assert.equal(await continueCommand([id]), 0, `${text(after)}\n${after.errs.join('\n')}`)
   const again = runIdOf(after)

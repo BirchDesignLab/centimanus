@@ -185,7 +185,7 @@ test('both maps a run may settle on are shown with each seat, its model and effo
   assert.doesNotMatch(text, /every other label/)
   assert.match(text, /no fallback is named: a run where Codex has no room, or figures too old, stops at precondition/)
   const fb = describeSeats(kitSeats('sdd-task', { fallback: true }) ?? {}, { cap: 12, lean: true, permissionMode: 'acceptEdits', from: 'kit default', dispatched }).join('\n')
-  assert.match(fb, /with the fallback, when Codex has no room or its figures are too old: same-vendor checks/)
+  assert.match(fb, /with the fallback, when Codex has no room or its figures are too old at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks/)
   assert.match(fb, /reviewer \(review\): claude opus\/high, permission mode acceptEdits/)
   assert.match(fb.split('with the fallback')[1] ?? '', /gate \(.*\): claude sonnet\/low/)
   assert.doesNotMatch(fb, /stops at precondition/)

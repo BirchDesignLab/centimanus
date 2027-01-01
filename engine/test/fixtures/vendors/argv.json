@@ -59,7 +59,7 @@
  "claude: folders": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --add-dir /a --add-dir /b c --session-id <session>",
  "claude: the default context": "-p --model haiku --output-format stream-json --verbose --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
  "claude: a permission mode": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode default --session-id <session>",
- "claude: all of them together": "576 starts, sha256 528f2f2d4a94488f5a51ff158540b0ab0ee0b21ddbec4608813ae243f20e2d3e",
+ "claude: all of them together": "576 starts, sha256 919dc6da61d85d07d05cf2941f73bdf195c484d7eaa4c5e0f46e621e6538b16d",
  "codex: the whole start": {
   "bin": "/bin/codex",
   "args": [

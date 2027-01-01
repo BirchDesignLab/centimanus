@@ -510,8 +510,6 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   for (const vendor of vendorsIn(seatMap).filter(isLive)) settle(vendor)
   reasons.push(...tierReasons(o.seatMap))
   const rules = rulesOf(seatMap)
-  // In every rule of the map as it was given: a seat may go to any of them, now or in the middle of the run.
-  for (const [name, r] of everyRule(o.seatMap)) if (!o.seatNames.includes(r.seat)) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${r.seat}"`)
   for (const [name, r] of everyRule(seatMap)) {
     if (!o.seatNames.includes(r.seat)) continue
     // A script written for Claude names a Claude model and effort for each call, and a Claude rule
@@ -520,6 +518,8 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     // the script: the kit asks one for each role (#90), and the runtime takes it when a rule names none.
     if (!rowOf(r.seat)?.scriptModel && !str(r.model) && r.tier === undefined) reasons.push(`the seat map's rule "${name}" gives a seat to "${r.seat}" without naming a model`)
   }
+  // In every rule of the map as it was given: a seat may go to any of them, now or in the middle of the run.
+  for (const [name, r] of everyRule(o.seatMap)) if (!o.seatNames.includes(r.seat)) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${r.seat}"`)
   const seats = new Set(rules.map(([, r]) => r.seat))
   let claudeIn: SignIn | null = null // how, when Claude has a seat in this run and is signed in
   for (const seat of seats) {

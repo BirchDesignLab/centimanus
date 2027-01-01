@@ -251,7 +251,8 @@ export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: Seat
   const goTo = vendorsIn(map).map((v) => fallbackOf(map, v)?.seat).filter(isVendor)
   out.push(`limits in force: ${[...new Set([DEFAULT_VENDOR, ...(live ? [live] : []), ...goTo])].map(limits).join('; ')}; change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>`)
   const lines = (m: SeatMap): string[] => [...callLines(m, o), ...(o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))]
-  // Where a vendor's seats go with its fallback. `none`: when it has no room, in words. `when`: when they go.
+  // Where a vendor's seats go with its fallback. `none`: when it has no room, in words. `when`: when they go at the
+  // start. Later a near reset is waited for first (runtime.ts, mayStart).
   const falls = (v: Vendor, none: string, when: string): string[] | null => {
     const { name } = VENDORS[v]
     const to = fallbackOf(map, v)
@@ -259,10 +260,10 @@ export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: Seat
     if (ownFallback(map, v)) return [`the seat map names ${name} as ${name}'s own fallback: such a run stops at precondition`]
     const then = swapSeats(map, v, to)
     if (changedOn(map, v)) return [`the changed call is on ${name}: a run where ${none} stops at precondition`, `if ${name} has no room later in the run, the other calls go to the fallback, so its checks may be same-vendor from there`, ...lines(then)]
-    return [`with the fallback, when ${when}${vendorsIn(then).length > 1 ? '' : ': same-vendor checks'}`, ...lines(then)]
+    return [`with the fallback, when ${when} at the start, or later has none until past the longest wait or refuses a call for usage${vendorsIn(then).length > 1 ? '' : ': same-vendor checks'}`, ...lines(then)]
   }
   // Those of a vendor that is not asked live. Without a fallback nothing is said of it here.
-  const more = vendorsIn(map).filter((v) => !isLive(v)).flatMap((v) => falls(v, `${VENDORS[v].name} has no room`, `${VENDORS[v].name} has no room, at the start or later in the run`) ?? [])
+  const more = vendorsIn(map).filter((v) => !isLive(v)).flatMap((v) => falls(v, `${VENDORS[v].name} has no room`, `${VENDORS[v].name} has no room`) ?? [])
   if (!live) return [...out, ...lines(map), ...more]
   const { name } = VENDORS[live]
   const { fiveHourMax: five, weeklyMax: week } = inForce(read[live], map[live]).budget

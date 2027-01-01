@@ -120,7 +120,7 @@
    "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
    "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
    "  every label: codex gpt-6.3-astra/high, sandbox read-only, no web search, lean context",
-   "with the fallback, when Codex has no room or its figures are too old: same-vendor checks",
+   "with the fallback, when Codex has no room or its figures are too old at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks",
    "  every label: claude opus/high, permission mode auto, tools Read,Glob,Grep, lean context",
    "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (the call named no windows): the old figures stand",
    "Codex has no room (Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)): its seats go to the fallback for the whole run, so the checks are same-vendor",

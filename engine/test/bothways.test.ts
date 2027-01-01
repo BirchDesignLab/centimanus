@@ -312,7 +312,7 @@ test('brief --on claude --fallback: the look says where the seat would go, now o
   const later = await lookAt(w, briefCommand, argv)
   const seats = later.seats.join('\n')
   assert.match(seats, /^ {2}every label: claude sonnet\/high, .*tools Read,Glob,Grep, /m)
-  assert.match(seats, /^with the fallback, when Claude has no room, at the start or later in the run: same-vendor checks\n {2}every label: codex gpt-6\.3-astra\/high, sandbox read-only, /m)
+  assert.match(seats, /^with the fallback, when Claude has no room at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks\n {2}every label: codex gpt-6\.3-astra\/high, sandbox read-only, /m)
   assert.match(seats, /^limits in force: Claude .*; Codex /m)
   assert.doesNotMatch(later.notes.join('\n'), /has no room/)
   assert.notEqual((await lookAt(w, briefCommand, flags(w))).digest, later.digest)
