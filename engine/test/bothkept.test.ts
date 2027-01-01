@@ -2,17 +2,23 @@
 // built it. The seats are stand-ins (both-rig.ts), the repos are throwaway, and nothing is paid for.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
 import { beforeEach, test } from 'node:test'
-import { callsOut } from '../src/budget.ts'
-import { seams } from '../src/main.ts'
+import { callsOut, keepClaudeLimits } from '../src/budget.ts'
+import { continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
+import { runsDir } from '../src/paths.ts'
 import type { SeatMap } from '../src/runtime.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
 import type { Limits } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { VENDORS } from '../src/seats/vendors.ts'
-import { BOTH, CODEX, HOUR, OPUS, free, scriptOf, start, tries } from './both-rig.ts'
+import { installedKit } from '../src/wave.ts'
+import { BOTH, CODEX, HOUR, OPUS, farOff, free, scriptOf, start, tries, waveOf } from './both-rig.ts'
 import type { Ran } from './both-rig.ts'
-import { guard, limits, repo } from './helpers.ts'
+import { guard, limits, repo, sh } from './helpers.ts'
+import { head, labels, runs, text } from './review-rig.ts'
+import type { Setup } from './review-rig.ts'
 
 beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
@@ -112,4 +118,104 @@ test('a call that could not be started is not tried again at a vendor that refus
 test('with no reset named, nothing is known to be shut: each call is made as before', async () => {
   const got = await start({ labels: ['r1', 'r2'], map: BOTH, codex: (q) => ({ ...NAMES.codex(Date.now() + HOUR), afterMs: q.label === 'r2' ? 300 : 0 }), claude: () => ({ fail: 'refused', failure: 'exit', wall: { until: null } }) })
   assert.deepEqual([tries(got, 'r1'), tries(got, 'r2')], [['codex', 'claude'], ['codex', 'claude']])
+})
+
+// ---------- who built, over runs that go on from one another ----------
+// The kit's controller mode: the implementer leaves its work in the tree, and the committer commits it.
+const CONTROLLER = `export const meta = {
+  name: 'sdd-wave',
+}
+const tasks = []
+for (const t of args.tasks) {
+  for (const label of ['gate-0', 'implementer', 'committer', 'review']) {
+    if ((await agent(label + ' ' + t.task, { label, model: 'sonnet' })) === null) return { status: 'stopped', stop: { task: t.task, stopPoint: label }, tasks }
+  }
+  tasks.push({ task: t.task, status: 'complete' })
+}
+return { status: 'complete', tasks }
+`
+// Two tasks on a branch whose every commit is of a run, capped after the first implementer. `idle`: an implementer
+// that writes nothing.
+async function cappedWave(idle: (on: string) => boolean = () => false): Promise<{ s: Setup; one: string }> {
+  const s = waveOf('claude', true)
+  fs.writeFileSync(path.join(installedKit(s.dir), 'sdd-wave.js'), CONTROLLER)
+  sh(s.dir, 'push', '-q', 'origin', 'lane:main')
+  sh(s.dir, 'fetch', '-q', 'origin')
+  s.reply = (req, on) => {
+    if (/^Review /.test(req.prompt)) return undefined
+    if (req.label === 'implementer') {
+      if (!idle(on)) fs.writeFileSync(path.join(s.dir, `${req.prompt.split('\n')[0]?.replace(' ', '-')}.txt`), `by ${on}\n`)
+      return { output: { status: 'DONE', head: head(s), commits: [] } }
+    }
+    if (req.label !== 'committer') return { output: 'fine' }
+    if (!/Engine note/.test(req.prompt) && sh(s.dir, 'status', '--porcelain')) {
+      sh(s.dir, 'add', '-A')
+      sh(s.dir, 'commit', '-q', '-m', `by ${on}`)
+    }
+    return { output: { committed: true, sha: head(s), subject: 's', committedFiles: [], ignored: [], failed: [], problem: '' } }
+  }
+  assert.equal(await waveCommand([...s.argv.filter((a) => a !== '--then' && a !== 'pr').map((a, i, all) => (all[i - 1] === '--cap' ? '2' : a)), '--commit', 'controller']), 1, text(s))
+  return { s, one: String(runs(s)[0]?.p.runId) }
+}
+// The run that goes on from another, by its id. What was said before it is dropped.
+async function goesOn(s: Setup, from: string, code: number, ...more: string[]): Promise<string> {
+  s.said.length = 0
+  assert.equal(await continueCommand([from, '--cap', '20', ...more]), code, text(s))
+  return String(runs(s)[0]?.p.runId)
+}
+// Claude has no room as the next run begins, and has it again by the review, whose small calls are Claude's.
+function onlyAtFirst(s: Setup): void {
+  keepClaudeLimits(s.data, farOff())
+  const { reply } = s
+  s.reply = (req, on) => {
+    if (on === 'codex') keepClaudeLimits(s.data, free())
+    return reply(req, on)
+  }
+}
+const review = (s: Setup, ...more: string[]): Promise<number> => reviewCommand(['--repo', s.dir, '--plan', s.plan, '--cap', '5', ...more])
+
+test('Claude wrote the first task and was capped before it was committed; Codex commits it and builds the second: neither reviews as if it had not built, and both are named', async () => {
+  const { s, one } = await cappedWave()
+  assert.match(sh(s.dir, 'status', '--porcelain'), /implementer-1\.txt/)
+  onlyAtFirst(s)
+  const two = await goesOn(s, one, 0, '--then', 'pr')
+  assert.match(text(s), new RegExp(`the whole branch is reviewed: Codex reviews, and it built here too \\(run ${two}\\), so the review is not independent$`, 'm'))
+  assert.match(text(s), new RegExp(`^Codex reviewed this branch and built in it too \\(run ${two}\\): the review is not independent$`, 'm'))
+  assert.deepEqual([labels(s.codex).includes('reviewer'), labels(s.claude).includes('reviewer')], [true, false])
+  // By itself the review asks who is to make it, and Claude's says what Claude did.
+  await assert.rejects(review(s), /more than one built it: (claude, codex|codex, claude)/)
+  s.said.length = 0
+  assert.equal(await review(s, '--on', 'claude'), 0, text(s))
+  assert.match(text(s), new RegExp(`^Claude reviewed this branch and built in it too \\(run ${one}\\): the review is not independent$`, 'm'))
+})
+
+test('the same over a run between them that built nothing; and where one on the way cannot be read, who built is not known', async () => {
+  const { s, one } = await cappedWave()
+  keepClaudeLimits(s.data, farOff())
+  const { reply } = s
+  s.reply = (req, on) => (req.label === 'committer' ? { fail: 'it broke' } : reply(req, on))
+  const between = await goesOn(s, one, 3)
+  s.reply = reply
+  await goesOn(s, between, 0)
+  await assert.rejects(review(s), /more than one built it/)
+  const file = path.join(runsDir(s.data), `${one}.json`)
+  fs.renameSync(file, `${file}.gone`)
+  await assert.rejects(review(s), /not every commit of it is of a run kept here/)
+})
+
+test('a run before that left nothing in the tree is no builder: what Codex made after it, Claude reviews', async () => {
+  const { s, one } = await cappedWave((on) => on === 'claude')
+  assert.equal(sh(s.dir, 'status', '--porcelain'), '')
+  onlyAtFirst(s)
+  await goesOn(s, one, 0, '--then', 'pr')
+  assert.match(text(s), /the whole branch is reviewed: Claude reviews, since Codex built all of it in its place$/m)
+  assert.doesNotMatch(text(s), /not independent$/m)
+})
+
+test('a wave that was capped and gone on from with nobody falling keeps its reviewer, and the review is independent', async () => {
+  const { s, one } = await cappedWave()
+  await goesOn(s, one, 0, '--then', 'pr')
+  assert.match(text(s), /the whole branch is reviewed: Codex reviews, since Claude builds here$/m)
+  assert.doesNotMatch(text(s), /not independent$/m)
+  assert.equal(labels(s.codex).at(-1), 'reviewer')
 })

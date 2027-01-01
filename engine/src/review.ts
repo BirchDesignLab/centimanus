@@ -308,12 +308,35 @@ function builtNothing(lines: Line[], l: Line): boolean {
 }
 
 // Which vendors built the commits of base..head, with the runs that say so. `whole`: every one of those
-// commits is of a run whose builders are known.
+// commits is of a run whose builders are known. A run that goes on from another, and found a tree that was not
+// clean as its first call began, commits what the one before left: whoever built there built its commits too, as
+// far back as that goes.
 export function buildersOf(data: string, repo: string, base: string, head: string): { by: Map<string, string[]>; whole: boolean } {
   const list = (range: string): string[] => git(repo, ['rev-list', range]).out.split('\n').filter(Boolean)
   const open = new Set(list(`${base}..${head}`))
   const left = new Set(open)
   const by = new Map<string, string[]>()
+  let broken = false // a run that one goes on from cannot be read
+  const linesOf = (runId: string): Line[] | null => {
+    try {
+      const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), `${runId}.json`), 'utf8')) as { runDir: string }
+      return readJournal(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
+    } catch {
+      return null
+    }
+  }
+  // [vendor, run] of each that built what this run committed. `on`: the runs on the way to it.
+  const built = (runId: string, lines: Line[], on: string[] = []): Array<[string, string]> => {
+    const start = lines.find((l) => l.type === 'run_start')
+    const calls = lines.filter((l) => l.type === 'agent_reserved')
+    const brief = isBriefScript(String(start?.script))
+    const own = calls.filter((l) => (brief ? l.label !== READER_LABEL : BUILD_LABEL.test(String(l.label))) && !builtNothing(lines, l)).map((l): [string, string] => [String(l.seat), runId])
+    const before = start?.follows
+    if (typeof before !== 'string' || (calls[0]?.tree as TreeSeen | null | undefined)?.changed === 0 || on.includes(before)) return own
+    const left = linesOf(before)
+    if (!left) broken = true
+    return left ? [...own, ...built(before, left, [...on, runId])] : own
+  }
   let files: string[] = []
   try {
     files = fs.readdirSync(runsDir(data)).filter((f) => f.endsWith('.json'))
@@ -322,23 +345,17 @@ export function buildersOf(data: string, repo: string, base: string, head: strin
   }
   for (const f of files) {
     const runId = f.slice(0, -'.json'.length)
-    let lines: Line[]
-    try {
-      const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), f), 'utf8')) as { runDir: string }
-      lines = readJournal(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
-    } catch {
-      continue // it says nothing, so its commits are of nobody known
-    }
+    const lines = linesOf(runId)
+    if (!lines) continue // it says nothing, so its commits are of nobody known
     const added = lines.findLast((l) => l.type === 'files_added')
     const [from, to] = [added?.from, added?.to]
     if (typeof from !== 'string' || typeof to !== 'string' || from === to || !open.has(to)) continue
-    const brief = isBriefScript(String(lines.find((l) => l.type === 'run_start')?.script))
-    const seats = new Set(lines.filter((l) => l.type === 'agent_reserved' && (brief ? l.label !== READER_LABEL : BUILD_LABEL.test(String(l.label))) && !builtNothing(lines, l)).map((l) => String(l.seat)))
-    if (!seats.size) continue
-    for (const seat of seats) by.set(seat, [...(by.get(seat) ?? []), runId])
+    const who = built(runId, lines)
+    if (!who.length) continue
+    for (const [seat, run] of who) by.set(seat, [...new Set([...(by.get(seat) ?? []), run])])
     for (const sha of list(`${from}..${to}`)) left.delete(sha)
   }
-  return { by, whole: open.size > 0 && left.size === 0 }
+  return { by, whole: open.size > 0 && left.size === 0 && !broken }
 }
 
 // What follows an approval, for the look at a review that is named with --then.
