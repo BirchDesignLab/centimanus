@@ -77,12 +77,15 @@ export function pairSteps(o: StepsOptions): Own {
 
   // ---------- keeping a folder clean ----------
   let say: (line: string) => void = () => {} // into the run's log
-  // The files that git was told to say no change of (assume-unchanged, skip-worktree), but for those that the person had
-  // so in the step's folder before it was taken, and those that are not there, as in a sparse checkout.
+  // The files that git was told to say no change of (assume-unchanged, skip-worktree), but for those that were so before
+  // anything of ours was at work there: the person's own in the step's folder, and what a sparse checkout leaves out.
   let persons = new Set<string>()
+  let born: Set<string> | null = null // of the second folder, as it was made
   const marked = (cwd: string): string[] => spawned(cwd, ['ls-files', '-v', '-z']).toString('utf8').split('\0').filter((l) => /^(?:S|[a-z]) /.test(l)).map((l) => l.slice(2))
-  const lies = (cwd: string, f: string): boolean => fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false }) !== undefined
-  const hidden = (cwd: string): string[] => marked(cwd).filter((f) => (cwd !== step || !persons.has(f)) && lies(cwd, f))
+  const hidden = (cwd: string): string[] => {
+    const before = cwd === step ? persons : (born ??= new Set(placed(o)?.marked))
+    return marked(cwd).filter((f) => !before.has(f))
+  }
   // So that git says what is changed there. Asked after whatever was at work in a folder.
   const unhide = (cwd: string): void => {
     const all = hidden(cwd)
@@ -129,7 +132,9 @@ export function pairSteps(o: StepsOptions): Own {
         }
       }
       const fresh = all.filter((f) => f.state === '??')
-      if (fresh.length < all.length) asked(cwd, 'restore', '--source=HEAD', '--staged', '--worktree', '--', ':/')
+      // By name: a file that the person told git to say nothing of is not to be written over.
+      const known = all.filter((f) => f.state !== '??')
+      if (known.length) spawned(cwd, ['--literal-pathspecs', 'restore', '--source=HEAD', '--staged', '--worktree', '--pathspec-from-file=-', '--pathspec-file-nul'], known.map((f) => `${f.name}\0`).join(''))
       for (const f of fresh) away(cwd, f.name)
       const still = changed(cwd)
       if (still.length) throw new Error(`${still[0]?.name} is still changed`)
@@ -189,7 +194,7 @@ export function pairSteps(o: StepsOptions): Own {
   const runChecks = (cwd: string, checks: Check[], c: StepContext, from = env, held?: () => string | null): Promise<Judged> => {
     const scratch = path.join(o.runDir, 'reports')
     fs.mkdirSync(scratch, { recursive: true })
-    return judge({ ...limits(cwd, c, args.check, from), command: args.check, checks, scratch, ...(held ? { held } : {}) })
+    return judge({ ...limits(cwd, c, args.check, from), command: args.check, checks, scratch, held: () => held?.() ?? (hidden(cwd).length ? `git is told to say no change of ${listed(hidden(cwd))}` : null) })
   }
   const judged = async (cwd: string, s: Sealed, checks: Check[], c: StepContext, from = env): Promise<Judged> => {
     if (cwd === step && !ours) take()
@@ -197,7 +202,7 @@ export function pairSteps(o: StepsOptions): Own {
     try {
       layOut({ ...s, tree: cwd, again: false })
       laid = true
-      return await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd) ?? (hidden(cwd).length ? `git is told to say no change of ${listed(hidden(cwd))}` : null))
+      return await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd))
     } finally {
       try {
         if (laid) for (const f of s.files) away(cwd, f.path)
@@ -263,13 +268,13 @@ export function pairSteps(o: StepsOptions): Own {
       for (const [what, names] of [['copied', got.copied], ['linked', got.linked], ['there already', [...got.left, ...got.leftLinks]]] as const) if (names.length) say(`into the second folder ${build}: ${what} ${names.join(', ')}`)
       for (const n of got.notes) say(`into the second folder ${build}: ${n}`)
       // What of the step's folder the builder is led to, by git or by a link.
-      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], links: Object.fromEntries(got.linked.map((l) => [l, linkId(path.join(build, l))])), notes: got.notes, args: argsDigest(args) })
+      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], links: Object.fromEntries(got.linked.map((l) => [l, linkId(path.join(build, l))])), notes: got.notes, marked: marked(build), args: argsDigest(args) })
     },
 
     cover(input) {
       take() // for who writes the checks
       ours = false
-      const own = [...persons].filter((f) => lies(step, f))
+      const own = [...persons].filter((f) => fs.existsSync(path.join(step, f)))
       if (own.length) say(`git is told to say no change of ${listed(own)} in ${step}. The checks run there with ${own.length > 1 ? 'them' : 'it'} as ${own.length > 1 ? 'they are' : 'it is'}, which may not be what the commit has`)
       return known(cover({ ...input, names: { check: VENDORS[challenger(args.builds)].name, build: VENDORS[args.builds].name } }))
     },
@@ -523,6 +528,8 @@ export function pairSteps(o: StepsOptions): Own {
     place(name, opts): Place {
       if (opts === undefined) return { cwd: ['land', 'diff', 'original', 'look'].includes(name) || name.startsWith('plant ') ? build : step, writable: true }
       const checks = CHECKS_LABEL.test(name)
+      // `cover` looked that nobody has changed it, or the run that goes on did at its start.
+      if (checks) persons = new Set(marked(step))
       if (checks) ours = writing = true
       if (checks && opts.lay) layBack(opts.lay as Draft)
       const here = checks || name === 'reading-check' || name === 'compare'
@@ -640,12 +647,18 @@ function chain(o: Pick<StepsOptions, 'runDir' | 'runId' | 'data'>): Linked[] {
   }
 }
 
-const beganAt = (o: StepsOptions): string => {
+// What `place` said of the second folder as it made it, in this run or one before. Null where none has.
+function placed(o: StepsOptions): { base: string; marked: string[] } | null {
   for (const { lines } of chain(o)) {
-    const at = lines.find((l) => (l.type === 'step_end' || l.type === 'step_replayed') && l.name === 'place' && l.known !== false)?.output as { base?: string } | undefined
-    if (at?.base) return at.base
+    const at = lines.find((l) => (l.type === 'step_end' || l.type === 'step_replayed') && l.name === 'place' && l.known !== false)?.output as { base: string; marked: string[] } | undefined
+    if (at?.base) return at
   }
-  throw new Error('where the build began is not in the journal')
+  return null
+}
+const beganAt = (o: StepsOptions): string => {
+  const at = placed(o)
+  if (!at) throw new Error('where the build began is not in the journal')
+  return at.base
 }
 
 // Each call of who builds that was started once the checks were sealed, with its raw events. One whose events are

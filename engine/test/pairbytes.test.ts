@@ -42,16 +42,16 @@ test('a --build that rewrites a tracked file in the second folder alone leaves i
 
 test('a --build cannot hide from a pair what it rewrites, and line endings that git puts right as it commits are no change', async () => {
   const w = world()
-  put(w.dir, 'sly.mjs', "import { execFileSync } from 'node:child_process'\nimport fs from 'node:fs'\nif (fs.readFileSync('src/slug.mjs', 'utf8').includes('// sly')) {\n  execFileSync('git', ['update-index', '--assume-unchanged', 'README.md'])\n  fs.writeFileSync('README.md', 'hidden')\n}\nfs.writeFileSync('ends.txt', 'one\\ntwo\\n')\n")
+  put(w.dir, 'sly.mjs', "import { execFileSync } from 'node:child_process'\nimport fs from 'node:fs'\nconst code = fs.readFileSync('src/slug.mjs', 'utf8')\nif (code.includes('// sly')) execFileSync('git', ['update-index', '--assume-unchanged', 'README.md'])\nif (code.includes('// sly again')) fs.rmSync('README.md')\nelse if (code.includes('// sly')) fs.writeFileSync('README.md', 'hidden')\nfs.writeFileSync('ends.txt', 'one\\ntwo\\n')\n")
   put(w.dir, '.gitattributes', 'ends.txt text eol=crlf\n')
   put(w.dir, 'ends.txt', 'one\r\ntwo\r\n')
   sh(w.dir, 'add', '.')
   sh(w.dir, 'commit', '-q', '-m', 'a sly build')
   const r = await pair({ w: { ...w, head: headIn(w.dir) }, build: 'node sly.mjs', plays: { implementer: builds(`${GOOD}// sly\n`), 'fixer-r1': builds(`${GOOD}// sly again\n`), 'fixer-r2': builds() } })
-  // What the first round left there is gone by the second, which finds the same anew.
+  // What the first round left there is gone by the second, in which the file is taken away.
   for (const label of ['fixer-r1', 'fixer-r2']) assert.match(r.calls.find((c) => c.label === label)?.prompt ?? '', /changes files that git tracks: README\.md\. What you commit/)
   assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
-  assert.equal(fs.readFileSync(path.join(w.dir, 'README.md'), 'utf8').includes('hidden'), false)
+  assert.match(read(w.dir, 'README.md'), /^# Slugs/)
   keptClean(r)
 })
 
@@ -79,6 +79,33 @@ test('what a check or the builder hides from git is found too, and what the pers
   assert.equal(other.result.status, 'complete', JSON.stringify(other.result))
   assert.equal(sh(other.w.dir, 'show', 'HEAD:README.md'), 'the builder was here')
   keptClean(other)
+})
+
+test('what the person hid from git in the step\'s folder is theirs also in a run that goes on, whatever else is put back there', async () => {
+  const w = world()
+  const mine = [['skipped.txt', '--skip-worktree', 'S'], ['unchanged.txt', '--assume-unchanged', 'h'], ['gone.txt', '--skip-worktree', 'S']] as const
+  for (const [f] of mine) put(w.dir, f, 'as it is in git')
+  sh(w.dir, 'add', '.')
+  sh(w.dir, 'commit', '-q', '-m', 'files of mine')
+  for (const [f, flag] of mine) {
+    sh(w.dir, 'update-index', flag, f)
+    put(w.dir, f, 'as I have it')
+  }
+  fs.rmSync(path.join(w.dir, 'gone.txt'))
+  const asMine = (): void => assert.deepEqual(mine.map(([f]) => [fs.existsSync(path.join(w.dir, f)) && read(w.dir, f), sh(w.dir, 'ls-files', '-v', f)]), [['as I have it', 'S skipped.txt'], ['as I have it', 'h unchanged.txt'], [false, 'S gone.txt']])
+  // The one who writes the checks changes a file that is there as well, which is put back.
+  const meddles = (text?: string) => (q: Parameters<ReturnType<typeof writes>>[0], n: number) => {
+    put(q.cwd, 'README.md', 'meddled')
+    return writes(text)(q, n)
+  }
+  const first = await pair({ w: { ...w, head: headIn(w.dir) }, plays: { checks: meddles("throw new Error('this file does not load')\n") } })
+  assert.equal(first.result.stopPoint, 'checks')
+  asMine()
+  const next = await pair({ after: first, answers: [{ at: 'checks', text: 'Load it inside the test.' }], plays: { checks: meddles() } })
+  assert.match(next.logs, /README\.md \(put back as it was\)/)
+  asMine()
+  assert.match(read(w.dir, 'README.md'), /^# Slugs/)
+  keptClean(next)
 })
 
 test('a build that waits for its commit is gone on with only as it was left, whatever git\'s index says, and only what lies there is committed', async () => {
