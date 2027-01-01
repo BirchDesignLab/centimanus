@@ -87,7 +87,8 @@ export function laterOf(e: Pick<RowEngine, 'script' | 'then'> | null | undefined
   const was = e?.then === 'not said' ? 'That run was to push its branch or to open a pull request, and which of the two was not kept.' : ''
   if (!review && e?.script !== 'sdd-wave.js') return { asks: false, ticked: false, label: '', says: `${was && `${was} `}Going on from here pushes nothing. Once it is complete, push its branch by hand, in its folder. The engine does not look through that one first (npm run engine -- outgoing does):`, by: 'git push origin HEAD' }
   const label = review ? 'When it approves, push the branch, and open a pull request if it has none' : 'When it is complete, have the branch reviewed, and once approved push it, and open a pull request if it has none'
-  return { asks: true, ticked: e?.then === 'pr', label, says: e?.then === 'pr' ? 'That run was started to open a pull request. Without the tick nothing is pushed.' : `${was && `${was} `}Nothing is pushed unless you tick this.`, by: null }
+  const anew = review ? '' : ' Who reviews it, and with what cap, is chosen anew, and the look names both.'
+  return { asks: true, ticked: e?.then === 'pr', label, says: `${e?.then === 'pr' ? 'That run was started to open a pull request. Without the tick nothing is pushed.' : `${was && `${was} `}Nothing is pushed unless you tick this.`}${anew}`, by: null }
 }
 
 // ---------- mended and reviewed ----------

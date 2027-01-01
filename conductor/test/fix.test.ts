@@ -283,8 +283,8 @@ test('fix: nothing that is not seen stays in the brief, in a log, a name or an a
   const w = world({ rollup, logs: () => line(`\tat on${ODD.join('')}e\u2028two \u2029\`\`${ODD.join('')}\``) })
   assert.equal(w.cli('fix', 'site', 'A').code, 0)
   const text = w.brief()
-  for (const c of [...ODD, '\u2028', '\u2029', '\ufffd']) assert.ok(!text.includes(c), c.codePointAt(0)?.toString(16))
-  assert.match(text ?? '', /^unit tests {2}https/m)
+  for (const c of [...ODD, '\u2028', '\u2029', '\ufffd']) assert.ok(!text.includes(c), c.codePointAt(0)?.toString(16) ?? '')
+  assert.match(text, /^unit tests {2}https/m)
   // What is taken out cannot make a row of backticks that closes the fence.
   assert.ok(text.includes('````text\n\tat one\ntwo \n```\n````'), text)
 })

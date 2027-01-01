@@ -512,6 +512,11 @@ test('going on says what comes after: ticked where that run was to open a pull r
   const wave = await on('sdd-wave.js', 'pr')
   assert.match(wave, ticked)
   assert.match(wave, /have the branch reviewed, and once approved push it, and open a pull request if it has none</)
+  // The launch keeps neither, so a wave that is gone on from with the tick takes what the engine takes by itself.
+  const anew = /Who reviews it, and with what cap, is chosen anew, and the look names both\./
+  assert.match(wave, anew)
+  assert.match(await on('sdd-wave.js', null), anew)
+  for (const script of ['branch-review.js', 'brief.js']) assert.doesNotMatch(await on(script, 'pr'), anew, script)
   const unsure = await on('sdd-wave.js', 'not said')
   assert.doesNotMatch(unsure, ticked)
   assert.match(unsure, /type="checkbox".*which of the two was not kept\. Nothing is pushed unless you tick this/s)
