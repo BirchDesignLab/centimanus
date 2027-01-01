@@ -4,7 +4,8 @@
 // of made-up lines under the demo's own data folder, which the demo's inbox then reads as it reads any.
 //
 //   folder ...            says that the folder was made. None is.
-//   brief|wave|review|continue ... --show    a look. One with `sync-2` in its command has a problem, to look at that.
+//   brief|wave|review|continue ... --show    a look. One with `sync-2` in its command has a problem, to look at that. A
+//                         review with no `--on` cannot tell who built the branch, and asks who reviews it.
 //   brief|wave ... --show --seats-only    who would be paid, for a step that may not start yet.
 //   brief|wave|review|continue ... --expect <digest> --run-id-file <file>    a run of 25 seconds, ended by a stop.
 //                         With `--then pr` it leaves word of a pull request, which scripts/demo-work.mjs reads.
@@ -86,7 +87,7 @@ const digestOf = (args) => crypto.createHash('sha256').update(JSON.stringify(arg
 function launchOf(args, data) {
   const going = args[0] === 'continue'
   const repo = going ? JSON.parse(fs.readFileSync(path.join(data, 'engine-runs', `${path.basename(args[1])}.json`), 'utf8')).repo : valueOf(args, '--repo')
-  const on = args[0] === 'review' ? (valueOf(args, '--on') ?? 'claude') : going || args[0] === 'wave' ? 'claude' : valueOf(args, '--on')
+  const on = going || args[0] === 'wave' ? 'claude' : valueOf(args, '--on')
   const cap = Number(valueOf(args, '--cap') ?? 8)
   const model = valueOf(args, '--model') ?? (on === 'codex' ? 'gpt-6.3-astra' : 'sonnet')
   return { going, repo, on, cap, model, then: valueOf(args, '--then'), effort: valueOf(args, '--effort') ?? 'high', title: going ? `go on: ${path.basename(repo)}` : args[0] === 'wave' ? `wave: task ${valueOf(args, '--task')}` : args[0] === 'review' ? `review: ${path.basename(repo)}` : path.basename(args[1] ?? '', '.md').replaceAll('-', ' ') }
@@ -181,6 +182,9 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLTo
     const { seats, cap } = look(args.slice(0, -2), data)
     const l = launchOf(args, data)
     console.log(JSON.stringify({ seats, cap, small: l.on !== 'claude' ? 0 : args[0] === 'wave' && l.then === 'pr' ? 3 : 1, problems: [] }))
+  } else if (args[0] === 'review' && valueOf(args, '--on') === null) {
+    console.error('who built this branch cannot be told (not every commit of it is of a run kept here): say who reviews it with --on claude|codex. The other one fixes')
+    process.exitCode = 1
   } else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1), data)))
   else if (args.includes('--expect')) process.exitCode = await start(args, data)
   else {
