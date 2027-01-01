@@ -81,6 +81,7 @@ export function toLookAt(m: Moment): LookAt {
   const items: Array<{ at: number; text: string }> = []
   let count = 0
   const failed: Agent[] = []
+  const unended: Agent[] = []
   const lost: Agent[] = []
   for (const a of m.agents) {
     const at = seenOf(m, a)
@@ -94,6 +95,7 @@ export function toLookAt(m: Moment): LookAt {
     count += (a.asks > 0 ? 1 : 0) + (a.held !== null ? 1 : 0) + (a.wants > 0 ? 1 : 0) + (refused > 0 ? 1 : 0)
     if (a.state === 'failed') failed.push(a)
     if (a.state === 'lost') lost.push(a)
+    if (a.unended) unended.push(a)
   }
   const group = (agents: Agent[], said: string): void => {
     if (!agents.length) return
@@ -103,6 +105,11 @@ export function toLookAt(m: Moment): LookAt {
   }
   group(failed, 'failed')
   group(lost, 'never reported a result')
+  if (unended.length) {
+    count += unended.length
+    const n = unended.length
+    items.push({ at: Math.min(...unended.map((a) => seenOf(m, a))), text: `${cap(spell(n))} ${plural(n, 'agent left a process that may', 'agents left processes that may')} still be running.` })
+  }
   return { count, items: items.sort((a, b) => a.at - b.at).map((i) => i.text) }
 }
 
@@ -113,10 +120,27 @@ const ENGINE_ENDED: Record<string, string> = {
   precondition: 'The run stopped at precondition.',
   capped: 'The run reached its cap on attempts.',
   interrupted: 'The run was ended by you.',
+  broke: 'The engine broke.',
+  unkept: 'The script returned, but its result could not be kept.',
+}
+
+// The first line of the reason the engine gave, cut at 200 characters, with one full stop at its end.
+function reasonLine(why: string): string {
+  const first = why.split('\n').map((l) => l.trim()).find((l) => l) ?? ''
+  let cut = first.slice(0, 200)
+  while (cut.endsWith('.') || cut.endsWith(' ')) cut = cut.slice(0, -1)
+  return cut
 }
 
 function endedLine(r: Run): string {
-  if (r.source === 'engine' && r.how !== null && ENGINE_ENDED[r.how]) return ENGINE_ENDED[r.how]!
+  if (r.source === 'engine' && r.how !== null) {
+    if (r.how === 'interrupted' && r.endedWhy) {
+      const why = reasonLine(r.endedWhy)
+      if (why) return `The engine ended the run: ${why}.`
+    }
+    if (ENGINE_ENDED[r.how]) return ENGINE_ENDED[r.how]!
+    return 'The run ended in a way this inbox does not know.'
+  }
   if (r.status === 'killed') return 'The run was killed.'
   if (r.status === 'failed') return 'The run failed.'
   return 'The run ended.'
@@ -503,6 +527,7 @@ export function readout(m: Moment, agent: { id: string }): Readout | null {
     tokensSaid(a),
     verdictOf(m, a),
     engine && a.denials !== null && a.denials > 0 ? `refused ${spell(a.denials)} ${plural(a.denials, 'tool use', 'tool uses')}` : null,
+    a.unended ? 'its process may still be running' : null,
     a.asks > 0 ? `returned ${spell(a.asks)} ${plural(a.asks, 'question', 'questions')}` : null,
     a.wants > 0 ? `marked ${spell(a.wants)} ${plural(a.wants, 'thing', 'things')} for you` : null,
   ].filter((p): p is string => p !== null)

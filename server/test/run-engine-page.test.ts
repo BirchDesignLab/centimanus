@@ -207,3 +207,79 @@ test("the books in words: each call's window points, and each vendor's totals wi
   assert.deepEqual(old.vendors.map((v) => [v.fiveHour, v.weekly]), [['not known', 'not known'], ['not known', 'not known']])
   assert.equal(old.pointsNote, '')
 })
+
+// A run as the engine ended it, with the words it gave.
+const endedAs = (how: string | null, endedWhy: string | null) => {
+  const run = wave()
+  return { ...run, how, endedWhy } as typeof run
+}
+
+test('every way the engine says a run ended has its own words, with and without a reason', () => {
+  const said = (how: string | null, why: string | null = null) => sayNow(momentOf(endedAs(how, why)))[0]
+  assert.equal(said('returned'), 'The run ended.')
+  assert.equal(said('threw'), 'The script threw.')
+  assert.equal(said('precondition'), 'The run stopped at precondition.')
+  assert.equal(said('capped'), 'The run reached its cap on attempts.')
+  assert.equal(said('broke'), 'The engine broke.')
+  assert.equal(said('broke', 'the journal could not be written'), 'The engine broke.')
+  assert.equal(said('unkept'), 'The script returned, but its result could not be kept.')
+  assert.equal(said('interrupted'), 'The run was ended by you.')
+  assert.equal(said('interrupted', 'the machine went to sleep'), 'The engine ended the run: the machine went to sleep.')
+  assert.equal(said('interrupted', 'it stopped.'), 'The engine ended the run: it stopped.')
+  assert.equal(said('interrupted', 'first line\nsecond line'), 'The engine ended the run: first line.')
+  assert.equal(said('interrupted', '\nfirst after a blank\nsecond'), 'The engine ended the run: first after a blank.')
+  assert.equal(said('somethingnew'), 'The run ended in a way this inbox does not know.')
+})
+
+test('a long reason is cut at 200 characters with one full stop', () => {
+  const line = sayNow(momentOf(endedAs('interrupted', 'x'.repeat(500))))[0]!
+  assert.ok(line.startsWith('The engine ended the run: x'), line)
+  assert.ok(line.endsWith('.') && !line.endsWith('..'), line)
+  assert.ok(line.length <= 'The engine ended the run: '.length + 201, String(line.length))
+  assert.ok(!line.includes('x'.repeat(201)))
+})
+
+const withUnended = (n: number, failed = false) => {
+  const run = wave()
+  const agents = run.agents.map((a) => ({ ...a }))
+  const done = agents.filter((a) => a.state === 'returned').slice(0, n)
+  for (const a of done) {
+    a.unended = true
+    if (failed) a.state = 'failed'
+  }
+  assert.equal(done.length, n)
+  return { ...run, agents }
+}
+
+test('agents that left a process running are one line to look at, counted alike on the page and the list line', () => {
+  for (const [n, text] of [
+    [1, 'One agent left a process that may still be running.'],
+    [2, 'Two agents left processes that may still be running.'],
+  ] as const) {
+    const run = withUnended(n)
+    const base = toLookAt(momentOf(wave()))
+    const look = toLookAt(momentOf(run))
+    assert.ok(look.items.includes(text), look.items.join(' | '))
+    assert.equal(look.count, base.count + n)
+    assert.equal(summary(run).toLookAt, look.count)
+  }
+})
+
+test('one agent that failed and left a process is two things to look at, on the page and on the list line', () => {
+  const run = withUnended(1, true)
+  const look = toLookAt(momentOf(run))
+  const base = toLookAt(momentOf(wave()))
+  assert.equal(look.count, base.count + 2)
+  assert.ok(look.items.includes('One agent left a process that may still be running.'), look.items.join(' | '))
+  assert.equal(summary(run).toLookAt, look.count)
+})
+
+test('the readout of an agent that left a process says so, after what it was refused', () => {
+  const m = momentOf(withUnended(2))
+  const impl = m.agents.find((a) => a.label === 'implementer' && a.task === '3')!
+  assert.equal(impl.unended, true)
+  const parts = readout(m, impl)!.parts
+  assert.equal(parts[parts.indexOf('refused two tool uses') + 1], 'its process may still be running', parts.join(' | '))
+  const other = m.agents.find((a) => !a.unended && a.state === 'returned')
+  if (other) assert.ok(!readout(m, other)!.parts.includes('its process may still be running'))
+})
