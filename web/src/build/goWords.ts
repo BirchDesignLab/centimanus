@@ -184,7 +184,8 @@ export function decisionsAsked(run: string, items: string[], t: Typed): Asked {
 export function elsewhere({ then, dest }: GoLook): string | null {
   if (then !== 'pr' || !dest || dest.into === null || dest.into === dest.base) return null
   const { base, into, pull, other } = dest
-  if (other) return `The push updates pull request #${other.number} into ${into}, which is origin's default branch, and not into ${base}. ${pull ? `The one into ${base}, which this step waits for, is #${pull.number}, and is updated too` : `This step waits for one that is merged into ${base}, so it still waits after that one`}.`
+  if (pull && other) return `The push updates pull request #${pull.number} into ${base}, and #${other.number} into ${into}, which is origin's default branch. This step waits for the one into ${base}.`
+  if (other) return `The push updates pull request #${other.number} into ${into}, which is origin's default branch, and not into ${base}. This step waits for one that is merged into ${base}, so it still waits after that one.`
   return !pull
     ? `The pull request goes into ${into}, which is origin's default branch, and not into ${base}. This step waits for one that is merged into ${base}, so it still waits after that one.`
     : `The push updates pull request #${pull.number} into ${base}, and a second one is opened into ${into}, which is origin's default branch. This step waits for the one into ${base}.`
