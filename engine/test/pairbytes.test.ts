@@ -40,6 +40,22 @@ test('a --build that rewrites a tracked file in the second folder alone leaves i
   keptClean(r)
 })
 
+test('a --build cannot hide from a pair what it rewrites, and line endings that git puts right as it commits are no change', async () => {
+  const w = world()
+  put(w.dir, 'sly.mjs', "import { execFileSync } from 'node:child_process'\nimport fs from 'node:fs'\nif (fs.readFileSync('src/slug.mjs', 'utf8').includes('// sly')) {\n  execFileSync('git', ['update-index', '--assume-unchanged', 'README.md'])\n  fs.writeFileSync('README.md', 'hidden')\n}\nfs.writeFileSync('ends.txt', 'one\\ntwo\\n')\n")
+  put(w.dir, '.gitattributes', 'ends.txt text eol=crlf\n')
+  put(w.dir, 'ends.txt', 'one\r\ntwo\r\n')
+  sh(w.dir, 'add', '.')
+  sh(w.dir, 'commit', '-q', '-m', 'a sly build')
+  const r = await pair({ w: { ...w, head: headIn(w.dir) }, build: 'node sly.mjs', plays: { implementer: builds(`${GOOD}// sly\n`), fixer: (q, n) => {
+    sh(w.dir, 'update-index', '--no-assume-unchanged', 'README.md')
+    sh(w.dir, 'restore', 'README.md')
+    return builds()(q, n)
+  } } })
+  assert.match(r.calls.find((c) => c.label === 'fixer-r1')?.prompt ?? '', /changes files that git tracks: README\.md\. What you commit/)
+  assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
+})
+
 test('a build that waits for its commit is gone on with only as it was left, whatever git\'s index says, and only what lies there is committed', async () => {
   const w = world()
   put(w.dir, '.gitignore', 'sandbox/\nkeys.txt\n')
@@ -91,6 +107,19 @@ test('a build that waits for its commit is gone on with only as it was left, wha
   const journal = path.join(r.runDir, 'journal.jsonl')
   fs.writeFileSync(journal, read(journal).replace('"name":"what was left"', '"name":"something"'))
   assert.match(notLeft(r), /the run did not write down what that was/)
+})
+
+test('a build that waits because its folder was on another branch is gone on with once that is on the pair\'s own again', async () => {
+  const r = await pair({ plays: { implementer: (q, n) => {
+    sh(q.cwd, 'checkout', '-q', '-b', 'other')
+    return builds()(q, n)
+  } } })
+  assert.match(String(r.result.problem), /is on other and not on centimanus\/build-\S+: what was built is there and was not taken$/)
+  assert.match(notLeft(r), /is on other and was on centimanus/)
+  sh(r.args.folder, 'checkout', '-q', r.args.made)
+  const next = await pair({ after: r })
+  assert.deepEqual([next.result.status, labels(next)], ['complete', ['faults']], JSON.stringify(next.result))
+  keptClean(next)
 })
 
 test('a fault is put in and taken out without a byte going through a link, whatever a command puts in the place of its file', async () => {

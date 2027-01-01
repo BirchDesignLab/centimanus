@@ -19,7 +19,7 @@ import { bring, linkId, linkOn, linksIn, targetOf } from './bring.ts'
 import { JOURNAL_FILE, readJournal, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
 import { judge, runCommand } from './judge.ts'
-import type { Check, Judged, Told } from './judge.ts'
+import type { Check, CommandOptions, Judged, Told } from './judge.ts'
 import { runFolderNow } from './keep.ts'
 import { CHECKS_LABEL, READS, cameTo, challenger, checksProblem, cover, isPairScript, namesPackages, packagesOnlyIn } from './pair.ts'
 import type { Fault, PairArgs } from './pair.ts'
@@ -53,8 +53,8 @@ const ALL_READ = 256 * 1024 * 1024
 const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 const listed = (names: string[]): string => `${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}`
 
-// `from`: the environment the two commands are given theirs from, for a test.
-export type StepsOptions = { args: PairArgs; cwd: string; runDir: string; runId: string; data: string; from?: NodeJS.ProcessEnv }
+// For a test: `from` is the environment the two commands are given theirs from, `proc` how they are ended.
+export type StepsOptions = { args: PairArgs; cwd: string; runDir: string; runId: string; data: string; from?: NodeJS.ProcessEnv; proc?: CommandOptions['proc'] }
 
 export function pairSteps(o: StepsOptions): Own {
   const { args } = o
@@ -151,8 +151,8 @@ export function pairSteps(o: StepsOptions): Own {
   const never = (): string | null => {
     const head = asked(step, 'rev-parse', 'HEAD')
     const committed = head !== baseOf()
-    const inGit = committed ? 'made a commit' : changed(step).some((f) => f.state[0] === 'A') ? 'added a check to git' : null
-    return inGit && `the seat that wrote the checks ${inGit}, where who builds could find them, and that cannot be taken back. Nothing goes on from here: start a new pair${committed ? `, once the commit ${head.slice(0, 12)} is off the branch` : ''}`
+    const inGit = committed ? 'made a commit' : changed(step).some((f) => !' ?'.includes(f.state[0] as string)) ? 'staged a file' : null
+    return inGit && `the seat that wrote the checks ${inGit}, and who builds could find what git keeps of it. That cannot be taken back. Nothing goes on from here: start a new pair${committed ? `, once the commit ${head.slice(0, 12)} is off the branch` : ''}`
   }
   const giveBack = (name: string): Draft => {
     const d = putAway(step, name)
@@ -169,7 +169,8 @@ export function pairSteps(o: StepsOptions): Own {
   }
 
   // ---------- the two commands ----------
-  const limits = (cwd: string, c: StepContext, command: string, from = env) => ({ cwd, from, timeoutMs: args.checkMin * 60_000, signal: c.signal, onStart: (pid: number) => c.started(pid, command, cwd) })
+  let stays = false // a process of this step's that the engine could not end, whatever else goes wrong after it
+  const limits = (cwd: string, c: StepContext, command: string, from = env): CommandOptions => ({ cwd, from, timeoutMs: args.checkMin * 60_000, signal: c.signal, onStart: (pid) => c.started(pid, command, cwd), onUnended: () => void (stays = true), ...(o.proc ? { proc: o.proc } : {}) })
 
   // The checks are laid into the folder, run there and taken out again, whatever comes of it.
   const runChecks = (cwd: string, checks: Check[], c: StepContext, from = env, held?: () => string | null): Promise<Judged> => {
@@ -179,19 +180,18 @@ export function pairSteps(o: StepsOptions): Own {
   }
   const judged = async (cwd: string, s: Sealed, checks: Check[], c: StepContext, from = env): Promise<Judged> => {
     if (cwd === step && !ours) take()
-    let [got, laid]: [Judged | null, boolean] = [null, false]
+    let laid = false
     try {
       layOut({ ...s, tree: cwd, again: false })
       laid = true
-      got = await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd))
-      return got
+      return await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd))
     } finally {
       try {
         if (laid) for (const f of s.files) away(cwd, f.path)
         if (cwd === step) giveBack('left')
       } catch (e) {
         // Under a process that would not go there is nothing more to do: that is what is said.
-        if (!got?.unended) throw e
+        if (!stays) throw e
       }
     }
   }
@@ -203,29 +203,27 @@ export function pairSteps(o: StepsOptions): Own {
   // Then what is checked is not what is committed.
   type Built = { built: string | null; rewrote: string | null; printed: string; unknown: string | null; unended: number | null }
   const runBuild = async (cwd: string, c: StepContext): Promise<Built> => {
+    const was = new Map(differsIn(cwd).map((f) => [f.name, f.is]))
     const b = await runCommand(args.build, limits(cwd, c, args.build))
-    const tracked = b.why === null && b.exit === 0 ? changed(cwd).filter((f) => f.state !== '??').map((f) => f.name) : []
+    const tracked = b.why === null && b.exit === 0 ? differsIn(cwd).filter((f) => f.tracked && f.is !== was.get(f.name)).map((f) => f.name) : []
     return { rewrote: tracked.length ? `changes files that git tracks: ${listed(tracked)}` : null, built: b.why === null && b.exit !== 0 ? `--build ended with ${b.exit}` : null, printed: printed(b.tail), unknown: b.why === null ? null : `--build: ${b.why}`, unended: b.unended }
   }
   // --build, and then the checks, in the second folder, which is then as it was built. `last`: done first of all
   // once they are over, whatever came of it. It is given with a fault in, and what --build rewrites then is no matter.
   type Ran = Built & { told: Told[] }
   const inBuild = async (s: Sealed, checks: Check[], c: StepContext, counts: string, last?: () => void): Promise<Ran> => {
-    let unended: number | null = null
     try {
       const b = await runBuild(build, c)
-      unended = b.unended
       if (b.unknown !== null || b.built !== null) return { ...b, told: [] }
       if (b.rewrote !== null && !last) return { ...b, told: [], unknown: `--build ${b.rewrote}` }
       const j = await judged(build, s, checks, c, { ...env, NODE_V8_COVERAGE: counts })
-      unended = j.unended
-      return { ...b, told: j.checks, unknown: unknownOf(j), unended }
+      return { ...b, told: j.checks, unknown: unknownOf(j), unended: j.unended }
     } finally {
       try {
         last?.()
         putAway(build, 'left')
       } catch (e) {
-        if (unended === null) throw e
+        if (!stays) throw e
       }
     }
   }
@@ -495,7 +493,14 @@ export function pairSteps(o: StepsOptions): Own {
       const act = steps[name.startsWith('plant ') ? 'plant' : name]
       if (!act) throw new Error(`a pair has no step "${name}"`)
       say = c.log
-      return act(input, c)
+      stays = false
+      try {
+        const got = await act(input, c)
+        return stays ? { ...got, unended: true } : got
+      } catch (e) {
+        if (!stays) throw e
+        return { output: { failed: message(e) }, known: false, unended: true }
+      }
     },
     place(name, opts): Place {
       if (opts === undefined) return { cwd: ['land', 'diff', 'original', 'look'].includes(name) || name.startsWith('plant ') ? build : step, writable: true }
@@ -576,10 +581,10 @@ function textsAt(cwd: string, commit: string): string[] {
   return out
 }
 
-// What lies in a folder and is not as its commit has it, by name, kind and bytes. Git is asked with an index made of
-// the commit alone: what is staged, or said of a file in the folder's own index, makes no difference.
-type Lying = { branch: string; head: string | null; digest: string }
-function lyingIn(cwd: string): Lying {
+// What lies in a folder and is not as its commit has it, by name, kind and bytes (`is`). Git is asked with an index made
+// of the commit alone: what is staged, or said of a file in the folder's own index, makes no difference. Line endings
+// that git itself puts right as it commits are no difference to it, so they are none here.
+function differsIn(cwd: string): Array<{ name: string; tracked: boolean; is: string }> {
   const kind = (at: string): unknown => {
     const stat = fs.lstatSync(at, { throwIfNoEntry: false })
     if (!stat) return 'gone'
@@ -592,12 +597,15 @@ function lyingIn(cwd: string): Lying {
   try {
     const env = { ...process.env, GIT_INDEX_FILE: path.join(own, 'index') }
     spawned(cwd, ['read-tree', 'HEAD'], undefined, env)
-    const names = spawned(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], undefined, env).toString('utf8').split('\0').filter(Boolean).map((l) => l.slice(3)).sort()
-    return { branch: git(cwd, ['branch', '--show-current']).out, head: headOf(cwd), digest: sha256(JSON.stringify(names.map((n) => [n, kind(path.join(cwd, n))]))) }
+    const all = spawned(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], undefined, env).toString('utf8').split('\0').filter(Boolean)
+    return all.map((l) => ({ name: l.slice(3), tracked: !l.startsWith('??'), is: JSON.stringify(kind(path.join(cwd, l.slice(3)))) }))
   } finally {
     fs.rmSync(own, { recursive: true, force: true })
   }
 }
+// The same as one digest. The branch is not in it: a build is only ever gone on with on the pair's own.
+type Lying = { head: string | null; digest: string }
+const lyingIn = (cwd: string): Lying => ({ head: headOf(cwd), digest: sha256(JSON.stringify(differsIn(cwd).map((f) => [f.name, f.is]).sort())) })
 
 // This run's journal, and those of the runs it goes on from, the newest first, each with the folder it is in now.
 // `lacks`: what of it is not there, for one that has ended.

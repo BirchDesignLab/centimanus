@@ -70,6 +70,7 @@ export type CommandOptions = {
   from?: NodeJS.ProcessEnv
   signal?: AbortSignal
   onStart?: (pid: number) => void
+  onUnended?: () => void // told at once, before anything else can go wrong
   // For tests: how it is ended, when it is past its time, and how much it may print.
   proc?: Pick<ProcOptions, 'kill' | 'endWaitMs' | 'overdue' | 'maxOutput'>
 }
@@ -91,6 +92,7 @@ export async function runCommand(line: string, o: CommandOptions): Promise<Comma
   const { cmd, args, env } = shell(line, commandEnv(o.from).env)
   const maxOutput = o.proc?.maxOutput ?? MOST_OUTPUT
   const r = await runProcess(cmd, args, { cwd: o.cwd, env, input: '', timeoutMs: o.timeoutMs, ...(o.signal ? { signal: o.signal } : {}), ...(o.onStart ? { onStart: o.onStart } : {}), ...o.proc, maxOutput })
+  if (r.unended) o.onUnended?.()
   const why = !r.started ? `it could not be started: ${clean(r.stderr)}`
     : r.tooMuch ? `it printed more than ${maxOutput} bytes and was ended`
     : r.aborted ? 'the engine was asked to end it'

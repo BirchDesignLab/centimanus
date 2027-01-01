@@ -534,6 +534,7 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 - That two readers who read the contract wrong in the same way did so. Only you can see that.
 - That the builder's seat did not find the checks unseen, that who wrote the checks had not seen an earlier try, and what the code under test does to the report: both run with your rights in one process tree.
 - Whether a fault that no check caught is a hole in the checks or makes no difference.
+- Whether a check would come out otherwise with other line endings. Where git puts those right as it commits, a file that `--build` wrote with others counts as unchanged.
 - That a check is steady. One that fails now and then can fail just while a fault is in, and then looks like a catch.
 - Whether a line ran, for anything but Node's own JavaScript and TypeScript. A fault counts there only when another check of the same file, red before the build, still passes with it in.
 - It has not been run with real seats yet: its tests are stand-ins for both vendors, with real git and real `node --test`.

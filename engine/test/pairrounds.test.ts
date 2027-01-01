@@ -41,13 +41,13 @@ test('a check that was put into git ends the pair, since who builds could find i
     return got
   } } })
   assert.equal(r.result.stopPoint, 'checks')
-  assert.match(String(r.result.problem), /added a check to git.*start a new pair/)
+  assert.match(String(r.result.problem), /staged a file.*start a new pair/)
   assert.deepEqual([r.result.answer, labels(r).at(-1)], [undefined, 'checks'])
   keptClean(r)
 })
 
 test('a check that was put into git ends the pair also where the call then failed or was stopped, and nothing goes on from there', async () => {
-  const never = /^the seat that wrote the checks (?:added a check to git|made a commit), where who builds could find them, and that cannot be taken back\. Nothing goes on from here: start a new pair/
+  const never = /^the seat that wrote the checks (?:staged a file|made a commit), and who builds could find what git keeps of it\. That cannot be taken back\. Nothing goes on from here: start a new pair/
   const goesOn = (r: Ran): string => {
     const p = readPrior(r.w.data, r.runId)
     assert.ok(!('refused' in p))
@@ -67,6 +67,16 @@ test('a check that was put into git ends the pair also where the call then faile
   assert.equal(failed.result.answer, undefined)
   assert.ok(goesOn(failed).endsWith(String(failed.result.problem)), goesOn(failed))
   keptClean(failed)
+
+  // Also where it wrote into a file that was there.
+  const into = await pair({ over: { keep: true }, plays: { checks: (req) => {
+    put(req.cwd, 'README.md', checksText())
+    sh(req.cwd, 'add', '.')
+    return { fail: 'broke off' }
+  } } })
+  assert.match(String(into.result.problem), never)
+  assert.ok(goesOn(into).endsWith(String(into.result.problem)))
+  keptClean(into)
 
   const ac = new AbortController()
   const stopped = await pair({ over: { keep: true, signal: ac.signal }, plays: { checks: (req, n) => {

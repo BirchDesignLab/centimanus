@@ -5,15 +5,17 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { heldReason, readLock, lockFile, whoHolds } from '../src/checkout.ts'
 import type { Lock } from '../src/checkout.ts'
 import { clearCommand, seams } from '../src/main.ts'
 import { run } from '../src/runtime.ts'
 import type { Own, RunEnd, StepEnd } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
-import { builds, headIn, keptClean, labels, notLeft, pair, world } from './pair-rig.ts'
+import { killTree } from '../src/seats/proc.ts'
+import { builds, headIn, keptClean, labels, notLeft, pair, put, world } from './pair-rig.ts'
 import type { Ran } from './pair-rig.ts'
-import { guard, sh } from './helpers.ts'
+import { guard, sh, tmp } from './helpers.ts'
 
 beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
@@ -89,6 +91,30 @@ test('a command that would not go leaves both folders held, each with why, and c
   assert.ok(told.includes(`Released ${full(r.args.folder)}.\nReleased. Going again`), told)
   assert.match((await clear(r.runId))[1], /no checkout is held by run/)
   sh(r.args.folder, 'status')
+})
+
+test('both folders stay held also where the command that would not go left something that the engine then trips over', async () => {
+  const w = world()
+  const at = path.join(tmp('engine-stays-'), 'pid')
+  // In the second folder alone it commits, so that the build is not where it was, and stays.
+  put(w.dir, 'stays.mjs', `import { execFileSync } from 'node:child_process'\nimport fs from 'node:fs'\nif (process.cwd().includes('-build-')) {\n  execFileSync('git', ['commit', '-q', '--allow-empty', '-m', 'mine'])\n  fs.writeFileSync(${JSON.stringify(`${at}.part`)}, String(process.pid))\n  fs.renameSync(${JSON.stringify(`${at}.part`)}, ${JSON.stringify(at)})\n  setInterval(() => {}, 1000)\n}\n`)
+  sh(w.dir, 'add', '.')
+  sh(w.dir, 'commit', '-q', '-m', 'a build that stays')
+  let over = false
+  const there = (async () => {
+    while (!over && !fs.existsSync(at)) await sleep(20)
+  })()
+  try {
+    const r = await pair({ w: { ...w, head: headIn(w.dir) }, build: 'node stays.mjs', proc: { overdue: there, endWaitMs: 50, kill: () => {} } })
+    assert.equal(r.result.stopPoint, 'faults', JSON.stringify(r.result))
+    assert.match(String(r.result.problem), /is not at [0-9a-f]{12}, where the build ended/)
+    assert.deepEqual(r.of('step_end', 'original').map((l) => [l.known, l.unended]), [[false, true]])
+    for (const held of await holders(r)) assert.match(String(held), new RegExp(`left by run ${r.runId}, which is not running`))
+    assert.match(r.logs, /the second folder \S+ is not given back: 1 process\(es\) the engine could not end/)
+  } finally {
+    over = true
+    if (fs.existsSync(at)) killTree(Number(fs.readFileSync(at, 'utf8')))
+  }
 })
 
 test('where somebody holds the second folder that a pair made, the pair stops and leaves it as it is', async () => {
