@@ -183,7 +183,8 @@ export function decisionsAsked(run: string, items: string[], t: Typed): Asked {
  */
 export function elsewhere({ then, dest }: GoLook): string | null {
   if (then !== 'pr' || !dest || dest.into === null || dest.into === dest.base) return null
-  const { base, into, pull } = dest
+  const { base, into, pull, other } = dest
+  if (other) return `The push updates pull request #${other.number} into ${into}, which is origin's default branch, and not into ${base}. ${pull ? `The one into ${base}, which this step waits for, is #${pull.number}, and is updated too` : `This step waits for one that is merged into ${base}, so it still waits after that one`}.`
   return !pull
     ? `The pull request goes into ${into}, which is origin's default branch, and not into ${base}. This step waits for one that is merged into ${base}, so it still waits after that one.`
     : `The push updates pull request #${pull.number} into ${base}, and a second one is opened into ${into}, which is origin's default branch. This step waits for the one into ${base}.`
@@ -192,8 +193,14 @@ export function elsewhere({ then, dest }: GoLook): string | null {
 /** The button that starts it: the act and the most it may pay for. */
 export const goWords = (look: GoLook, act: string): string => `${act}, at most ${paidCalls(look.cap)}`
 
-// Where the branch goes: to the pull request that is open, or to a new one. Undefined: whether one is open is not known.
-export const pushed = (then: string, pull: GoDest['pull']): string => (pull ? `pushed to pull request #${pull.number}` : then !== 'pr' ? 'pushed' : `pushed and a pull request is opened${pull === undefined ? ' if it has none' : ''}`)
+// Where the branch goes: to each pull request that is open, or to a new one. One that is left out: whether it is open is
+// not known. A new one is opened into origin's default branch, so it is that one that counts.
+export function pushed(then: string, dest: Partial<GoDest> = {}): string {
+  const open = [dest.pull, dest.other].flatMap((p) => (p ? [`#${p.number}`] : []))
+  if (open.length > 0) return `pushed to pull request ${open.join(' and ')}`
+  const its = dest.into && dest.into !== dest.base ? dest.other : dest.pull
+  return then !== 'pr' ? 'pushed' : `pushed and a pull request is opened${its === undefined ? ' if it has none' : ''}`
+}
 
 /** What would be started, a name and its lines. */
 export function lookRows(look: GoLook): [string, string[]][] {
@@ -204,7 +211,7 @@ export function lookRows(look: GoLook): [string, string[]][] {
     ['At most', [paidCalls(look.cap)]],
   ]
   if (look.follows) rows.push(['Goes on from', [`${look.follows.run}. Of its calls at most ${look.follows.answered} ${look.follows.answered === 1 ? 'is' : 'are'} answered from it and not made again`]])
-  rows.push(['Then', [look.then === null ? 'Nothing is pushed' : look.then === 'pr' || look.then === 'push' ? `When it is complete, its branch is ${pushed(look.then, look.dest?.pull)}` : look.then]])
+  rows.push(['Then', [look.then === null ? 'Nothing is pushed' : look.then === 'pr' || look.then === 'push' ? `When it is complete, its branch is ${pushed(look.then, look.dest)}` : look.then]])
   if (look.wait) rows.push(['Waits', ['It starts also when a window has no room, and waits for it']])
   if (look.notes.length > 0) rows.push(['Notes', look.notes])
   if (look.notChecked.length > 0) rows.push(['Not checked yet', look.notChecked])

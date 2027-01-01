@@ -922,11 +922,12 @@ export type GoWhat = { step: GoStep; on?: 'claude' | 'codex'; cap?: number; push
 // Where what is pushed for a step goes, as it was when the look was made. `base`: the branch that the step's pull request is
 // to be merged into. `into`: the one that the engine opens it into, origin's default, null where that is not known.
 // `pull`: the step's own pull request that is open into `base`, by its number and the commit it stands at, or null where
-// none is. Left out: not known.
+// none is. Left out: not known. `other`: the same of the one into `into`, where that is another branch.
 export interface GoDest {
   base: string
   into: string | null
   pull?: { number: number; head: string | null } | null
+  other?: { number: number; head: string | null } | null
 }
 
 // The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was

@@ -209,15 +209,17 @@ export function runWaits(states: Iterable<SessionState>, what: GoRun): string | 
 }
 
 // Where what is pushed for this step goes, by this reading. The engine updates a pull request that is open from this very
-// repository and looks past a fork's (`openOf`, engine/src/review.ts). Where one is open into the other branch already, which
-// of them the words are of is left open.
+// repository and looks past a fork's (`openOf`, engine/src/review.ts).
 function destOf({ base, into }: WorkView, s: WorkStep): GoDest {
   const { pulls } = s.evidence
   const all = pulls.known ? pulls.value.filter((p) => p.branch === s.branch && p.state === 'OPEN' && p.fork !== true) : null
-  if (into !== null && into !== base && all?.some((p) => p.base === into)) return { base, into }
-  const open = all?.filter((p) => p.base === base)
-  const own = open?.find((p) => p.fork === false)
-  return { base, into, ...(own ? { pull: { number: own.number, head: own.head } } : open?.length === 0 ? { pull: null } : {}) }
+  const openInto = (branch: string): GoDest['pull'] => {
+    const open = all?.filter((p) => p.base === branch)
+    const own = open?.find((p) => p.fork === false)
+    return own ? { number: own.number, head: own.head } : open?.length === 0 ? null : undefined
+  }
+  const [pull, other] = [openInto(base), into === null || into === base ? undefined : openInto(into)]
+  return { base, into, ...(pull === undefined ? {} : { pull }), ...(other === undefined ? {} : { other }) }
 }
 
 // ---------- the engine's words ----------
@@ -560,7 +562,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     if (isOut(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
     if ('run' in t.what) {
       // The slow one first. Where it was not known, the look said no more than what the engine does either way.
-      if (t.dest?.pull !== undefined && JSON.stringify(await destNow(t.what)) !== JSON.stringify(t.dest)) return not('where its branch goes is not as it was looked at, or is not known now. Look once more')
+      if ((t.dest?.pull !== undefined || t.dest?.other !== undefined) && JSON.stringify(await destNow(t.what)) !== JSON.stringify(t.dest)) return not('where its branch goes is not as it was looked at, or is not known now. Look once more')
       const l = await o.runs.left(t.what)
       if ('why' in l) return not(l.why)
       if (l.left !== t.own) return not('what the run left was changed since it was looked at. Look once more')

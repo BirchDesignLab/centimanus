@@ -373,9 +373,14 @@ test('a run that is gone on from with a push says it too where its step is named
   assert.deepEqual(await destOf(b, what), { base: 'main', into: 'main', pull: null })
   b.world.build = { ...going, prs: [older] }
   assert.deepEqual(await destOf(b, what), { base: 'main', into: 'main' })
-  // One is open into origin's default already, which is not the program's base: no second one is opened then.
-  b.world.build = { ...going, base: 'develop', prs: [open(9, 'b-a')] }
-  assert.deepEqual(await destOf(b, what), { base: 'develop', into: 'main' })
+  // The two branches are not one: what is open into each is there by itself.
+  const [into, own] = [open(9, 'b-a'), { ...open(7, 'b-a'), baseRefName: 'develop' }]
+  const two = { ...going, base: 'develop' }
+  const [nine, seven] = [9, 7].map((number) => ({ number, head: HEAD }))
+  for (const [prs, got] of [[[into], { pull: null, other: nine }], [[own], { pull: seven, other: null }], [[into, own], { pull: seven, other: nine }], [[], { pull: null, other: null }]] as const) {
+    b.world.build = { ...two, prs: [...prs] }
+    assert.deepEqual(await destOf(b, what), { base: 'develop', into: 'main', ...got })
+  }
   const reads = b.seen.reads
   assert.equal(await destOf(b, { run: RUN, cap: 3, push: true }), undefined, 'its step is not named')
   assert.equal(await destOf(b, { run: RUN, cap: 3, of: STEP } as GoWhat), undefined, 'nothing is pushed')
@@ -389,11 +394,11 @@ test('a run that is gone on from with a push says it too where its step is named
 })
 
 test('at the go the same pull request is open at the same commit, or none still; else nothing starts', async (t) => {
-  const going: With = { steps: [WAVE], runs: { a: [ended(RUN, { isWave: true, how: known('capped') })] } }
+  const going: With = { steps: [WAVE], runs: { a: [ended(RUN, { isWave: true, how: known('capped') })] }, into: 'main' }
   const what = { run: RUN, cap: 3, push: true, of: STEP } as GoWhat
   const at = (n: number, head = HEAD): With => ({ ...going, prs: [{ ...open(n, 'b-a'), headRefOid: head }] })
   const b = bench(t, going)
-  for (const [was, now] of [[at(7), going], [going, at(7)], [at(7), at(8)], [at(7), at(7, NEXT)], [at(7), { ...going, prs: 'gh is away' }]] as [With, With][]) {
+  for (const [was, now] of [[at(7), going], [going, at(7)], [at(7), at(8)], [at(7), at(7, NEXT)], [at(7), { ...going, prs: 'gh is away' }], [{ ...at(9), base: 'develop' }, { ...at(9), base: 'develop', prs: [{ ...open(9, 'b-a'), baseRefName: 'develop' }] }], [{ ...at(9), base: 'develop' }, { ...going, base: 'develop' }]] as [With, With][]) {
     b.world.build = was
     const ticket = await b.ticket(what)
     b.world.build = now

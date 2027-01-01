@@ -174,7 +174,7 @@ export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; 
       {mend && (
         <>
           <p className="build__text">
-            {mend.standing.conflicts === 'yes' ? 'Claude settles its conflicts' : mend.on ? `${vendorName(mend.on)}, which built it, mends it` : 'One brief mends it'} in the step's folder, in one paid call. What it changed is {pushed('push', box.seen?.look.dest ? box.seen.look.dest.pull : { number: mend.pull, head: null })}.
+            {mend.standing.conflicts === 'yes' ? 'Claude settles its conflicts' : mend.on ? `${vendorName(mend.on)}, which built it, mends it` : 'One brief mends it'} in the step's folder, in one paid call. What it changed is {pushed('push', box.seen?.look.dest ?? { pull: { number: mend.pull, head: null } })}.
           </p>
           {mend.on === null && (
             <div className="go__fields">
@@ -200,7 +200,7 @@ export function ReviewStep({ at, step, review, onChanged }: { at: At; step: stri
     <section className="go" aria-label="Review the branch">
       {review && (
         <>
-          <p className="build__text">Its wave is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is {pushed('pr', box.seen?.look.dest ? box.seen.look.dest.pull : review.pull)}.</p>
+          <p className="build__text">Its wave is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is {pushed('pr', box.seen?.look.dest ?? { pull: review.pull })}.</p>
           {asks && (
             <>
               <p className="build__text">Who built this branch cannot be told from its runs.{review.builds && ` By the program, ${vendorName(review.builds)} builds this step.`} The one that does not review makes the fixes.</p>

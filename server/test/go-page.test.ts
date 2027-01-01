@@ -524,6 +524,17 @@ test("a pull request that goes into another branch than the program's base is sa
   // Over one that is open, a second one is opened.
   const over7 = await looked({ ...OTHER, pull: { number: 7, head: HEAD } })
   assert.match(await over7.detail(UNREVIEWED), /The push updates pull request #7 into develop, and a second one is opened into main, which is origin&#x27;s default branch\. This step waits for the one into develop\./)
+  // One is open into that other branch already: it is updated, and none is opened.
+  const [seven, nine] = [7, 9].map((number) => ({ number, head: HEAD }))
+  for (const [pull, rest, then] of [
+    [null, 'This step waits for one that is merged into develop, so it still waits after that one', '#9'],
+    [seven, 'The one into develop, which this step waits for, is #7, and is updated too', '#7 and #9'],
+  ] as const) {
+    const d = await (await looked({ ...OTHER, pull: pull ?? null, other: nine })).detail(UNREVIEWED)
+    assert.match(d, new RegExp(`The push updates pull request #9 into main, which is origin&#x27;s default branch, and not into develop\\. ${rest}\\.`))
+    assert.match(d, new RegExp(`its branch is pushed to pull request ${then}<`))
+    assert.doesNotMatch(d, /pull request is opened|one is opened/)
+  }
   // With nothing pushed, or no pull request, there is nothing to say.
   for (const then of [null, 'push']) {
     const c = await looked({ ...OTHER, pull: null }, then)
