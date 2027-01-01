@@ -10,7 +10,7 @@ import { after, before, test } from 'node:test'
 import { CHECKS, howToRunAgain, runProcess, shardAsked, shardOf, testProblem } from './check.mjs'
 import { root } from './lib.mjs'
 import { tempNow } from './ran-reporter.mjs'
-import { SHARDS, SPLIT, TEST_DIRS, deal, filesCommand, filesOf, holdLists, inventory, listOf, outsideTheGlobs, readLists, repoFiles, suite, suiteArgv, summarize } from './shards.mjs'
+import { SHARDS, SPLIT, TEST_DIRS, deal, filesCommand, filesOf, holdLists, inventory, listOf, outsideTheGlobs, readLists, readWeights, repoFiles, suite, suiteArgv, summarize } from './shards.mjs'
 
 // One file of each folder for every shard, in the order of their names.
 const FILES = ['a', 'b'].flatMap((d) => Array.from({ length: SHARDS }, (_, i) => `${d}/test/${['one', 'two'][i] ?? `with-${i}`}.test.ts`))
@@ -167,6 +167,15 @@ test('the shards hold every file of npm test, each in one shard, and each check 
   assert.equal(new Set(shards.flat()).size, shards.flat().length)
   const all = SPLIT.flatMap((name) => Array.from({ length: SHARDS }, (_, i) => shardOf(name, i + 1)))
   for (const key of ['key', 'junit', 'ran', 'list', 'title']) assert.equal(new Set(all.map((c) => c[key])).size, all.length, key)
+})
+
+// Dealt to four, a shard had 787 weighed seconds and two of four runs of main ran out of their 10 minutes (1-1-27).
+test('no shard is dealt more than fits its time: a suite that has outgrown the shards needs one more', () => {
+  const weights = readWeights()
+  for (let i = 1; i <= SHARDS; i++) {
+    const load = filesOf(i).reduce((sum, file) => sum + weights.of(file), 0)
+    assert.ok(load <= 650, `shard ${i} of ${SHARDS} is dealt ${load} weighed seconds, over 650: raise SHARDS in scripts/ci/shards.mjs and both shard lists in ci.yml`)
+  }
 })
 
 test('the whole suite is the command of npm test and the reporters, read from its script and nowhere else', () => {

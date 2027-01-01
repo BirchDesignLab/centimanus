@@ -28,7 +28,7 @@ import path from 'node:path'
 import { annotate, repoPath, root, seconds, writeSummary } from './lib.mjs'
 
 /** How many shards each test run is split into. The matrix in ci.yml names each one, and workflow.test.mjs holds it to this. */
-export const SHARDS = 4
+export const SHARDS = 6
 
 /** The test runs that are split, by their check's name. */
 export const SPLIT = ['test', 'test-short-temp']

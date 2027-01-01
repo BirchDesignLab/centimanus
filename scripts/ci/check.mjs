@@ -63,7 +63,7 @@ export const CHECKS = {
   rules: { title: 'House rules', minutes: 2, argv: (rest) => [process.execPath, 'scripts/ci/rules.mjs', ...rest], reportsItself: true },
   mutants: { title: 'Mutants', minutes: 8, argv: () => npmArgv(['run', 'mutants']), onlyIfChanged: REDUCER },
 }
-// A shard's own watchdog: the slowest one is reckoned at about 4 and a half min, over 13 runs dealt to four.
+// A shard's own watchdog. Dealt to four, a shard that passed took 4 to 10 min over three runs of main (1-1-27), and two ran out of time. Six makes each a third lighter.
 const SHARD_MINUTES = 10
 const ORDER = ['typecheck', 'test', 'test-short-temp', 'build', 'rules', 'mutants']
 
