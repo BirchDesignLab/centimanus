@@ -117,16 +117,16 @@ A pair is meant to be blind: who builds does not know the checks, and who writes
 1. Both vendors read the contract, each alone. Whatever only one of them took from it, whatever the two cannot both be right about, and each demand that they give other examples for is a question to you. The engine compares the lines and the examples by itself, so the seat that sorts them cannot leave a difference out.
 2. One writes checks, one or more for each demand, while nothing is built. The engine seals them and runs them: each must fail at its own assertion, or be true already. It has one repair.
 3. The other builds in a second folder, `<repo>-build-<id>` beside the repository, on a branch `centimanus/build-<id>`. The engine commits what it built, takes the step's branch along, runs the checks there, and takes them out again. A builder is told the id and the message of each check that did not pass, and nothing else of it. It has two rounds of fixing.
-4. The builder's vendor names one mistake for each demand. The engine puts each in, one at a time, runs `--build` and the checks, and takes it out. A mistake counts as caught only when it built, a check of its demand failed at its own assertion, and the line it changed is known to have run.
+4. The builder's vendor names one fault for each demand, a mistake to be put in on purpose. The engine puts each in, one at a time, runs `--build` and the checks, and takes it out. A fault counts as caught only when it built, a check of its demand failed at its own assertion, and the line it changed is known to have run.
 5. The checks are committed over the build, what the builder's calls opened is searched, and the account is written: `account.md` in the run's folder.
 
-`--check` runs test files and writes a JUnit report, with `{files}` where they go, for example `"node --test --test-reporter=junit {files}"`. `--build` ends with 0 when the build builds and loads; with `none` no mistake can count, and the pair is never complete. **The engine runs both itself, on your machine, with your rights and no sandbox, on code that two seats wrote:** the yes to the launch is the yes to them. They get your environment without what looks like a key or a token, and the look names what was left out. Of the runners only `node --test` was tried whole. pytest and vitest were not.
+`--check` runs test files and writes a JUnit report, with `{files}` where they go, for example `"node --test --test-reporter=junit {files}"`. `--build` ends with 0 when the build builds and loads; with `none` no fault can count, and the pair is never complete. **The engine runs both itself, on your machine, with your rights and no sandbox, on code that two seats wrote:** the yes to the launch is the yes to them. They get your environment without what looks like a key or a token, and the look names what was left out. Of the runners only `node --test` was tried whole. pytest and vitest were not.
 
 It usually makes 6 paid calls and at most 9 without you, so a cap below 6 is refused. A pair takes no `--then`, `--seats`, `--fallback` or `--add-dir`: who does what is fixed, and a fallback would put one vendor on both sides. It pushes nothing.
 
 It ends:
 
-- **complete** (exit 0): every check passes, a mistake against each demand was caught, none was missed, and no access was seen. A `review` after it is made by the vendor that wrote the checks, and says so.
+- **complete** (exit 0): every check passes, a fault against each demand was caught, none was missed, and no access was seen. A `review` after it is made by the vendor that wrote the checks, and says so.
 - **parked** (exit 3): the build is on the branch and its checks pass, and something of that could not be shown. The account says what. Nothing goes on from there: take it as it is, or start a new pair.
 - **stopped** (exit 3) at `readings`, `checks` or `build`, with its questions. `continue <run id> --answer "<text>"` goes on. At `readings` one answer goes to all the questions and into every later call, and a line `leave out D3` in it takes a demand out. At `checks` it is one more call to who writes them, at `build` one more round for the builder. What was paid for is answered from the journal.
 
@@ -437,7 +437,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **A finished run's record outlives its worktree.** Its folder is copied to `<data>/engine-runs/<run id>/` when the run ends, or by `clear` when it died, and the inbox, `wait`, `continue` and `conduct status` read the copy once the run folder is gone. The copy never follows a link or junction, and one that fails fails nothing. Proved by `runfolder.test.ts`, `wait.test.ts`, `continue.test.ts`, `server/test/http-engine.test.ts` and `conductor/test/runs.test.ts`.
 - **The post to the inbox carries a run id and nothing else.** A lost post breaks nothing. Proved by `guarded.test.ts`.
 - **The checks of a pair are in no folder of its builder's and in no git object while it works, and no prompt of its says where they are.** Proved by `pair.test.ts` and `pairrounds.test.ts`, on real git with real test runs.
-- **A mistake put into a pair's build counts as caught only on all three grounds, and is out again however the run ends.** A run that is killed outright cannot do that: `clear` says what it left. Proved by `pairfaults.test.ts`.
+- **A fault put into a pair's build counts as caught only on all three grounds, and is out again however the run ends.** A run that is killed outright cannot do that: `clear` says what it left. Proved by `pairfaults.test.ts`.
 - **A pair is complete only with its account beside it, saying what its result says.** Proved by `pairgoeson.test.ts`.
 - **A pair goes on only from both folders and the sealed checks as it left them.** Anything else is refused before anything is paid for. Proved by `pairgoeson.test.ts`.
 - **The engine runs a project's own command for a pair alone, as it was named in that launch.** `run` and `branch` refuse a pair, and another command is another digest. Proved by `paircommand.test.ts` and `pairgoeson.test.ts`.
@@ -525,8 +525,8 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 
 - That two readers who read the contract wrong in the same way did so. Only you can see that.
 - That the builder's seat did not find the checks unseen, that who wrote the checks had not seen an earlier try, and what the code under test does to the report: both run with your rights in one process tree.
-- Whether a mistake that no check caught is a hole in the checks or makes no difference.
-- Whether a line ran, for anything but Node's own JavaScript and TypeScript. A mistake counts there only when another check of the same file, red before the build, still passes with it in.
+- Whether a fault that no check caught is a hole in the checks or makes no difference.
+- Whether a line ran, for anything but Node's own JavaScript and TypeScript. A fault counts there only when another check of the same file, red before the build, still passes with it in.
 - It has not been run with real seats yet: its tests are stand-ins for both vendors, with real git and real `node --test`.
 
 **What a branch cannot do.**
@@ -572,8 +572,8 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |
 | `hold.ts` | `room --hold`: one paid call let through and marked as out for a program that is not a run. |
 | `brief.ts` | The `brief` command's options, seat map and args, and what a brief came to. |
-| `pair.ts` | The `pair` command's options, seat map and look, and its arithmetic: the two readings laid together, the list of checks, what a mistake comes to. |
-| `pairsteps.ts` | What the engine does in a pair: the second folder, the seal, the two commands, the commits, the mistakes, the search. And whether a run left all that as it says. |
+| `pair.ts` | The `pair` command's options, seat map and look, and its arithmetic: the two readings laid together, the list of checks, what a fault comes to. |
+| `pairsteps.ts` | What the engine does in a pair: the second folder, the seal, the two commands, the commits, the faults, the search. And whether a run left all that as it says. |
 | `pairaccount.ts` | The account of a pair, and the word it comes to. |
 | `judge.ts`, `junit.ts` | Runs a pair's check command and reads its report: each check by itself, and a crash is never a failed check. |
 | `seal.ts`, `seen.ts`, `ran.ts` | The sealed checks; the search of the builder's events for them; whether a changed line ran. |

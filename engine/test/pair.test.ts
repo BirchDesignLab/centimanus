@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { checksProblem, cover, leftOut, placeBeside } from '../src/pair.ts'
+import { realOf } from '../src/paths.ts'
 import { FAULTS, READING, TEST, builds, headIn, keptClean, labels, pair, world } from './pair-rig.ts'
 import { sh } from './helpers.ts'
 
@@ -58,7 +59,7 @@ test('the second folder has the same name for a look and its start, and another 
   const w = world(true)
   const first = placeBeside({ repo: w.dir, contract: 'a' })
   assert.deepEqual(placeBeside({ repo: w.dir, contract: 'a' }), first)
-  assert.equal(path.dirname(first.folder), path.dirname(w.main))
+  assert.equal(path.dirname(first.folder), path.dirname(realOf(w.main)))
   assert.match(path.basename(first.folder), /^slugs-build-[0-9a-f]{8}$/)
   sh(w.dir, 'branch', first.made)
   assert.notEqual(placeBeside({ repo: w.dir, contract: 'a' }).folder, first.folder)
