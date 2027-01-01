@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { callsOut, keepClaudeLimits } from '../src/budget.ts'
-import { continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
+import { branchCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
 import { runsDir } from '../src/paths.ts'
 import type { SeatMap } from '../src/runtime.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
@@ -218,4 +218,16 @@ test('a wave that was capped and gone on from with nobody falling keeps its revi
   assert.match(text(s), /the whole branch is reviewed: Codex reviews, since Claude builds here$/m)
   assert.doesNotMatch(text(s), /not independent$/m)
   assert.equal(labels(s.codex).at(-1), 'reviewer')
+})
+
+// ---------- a branch of a wave ----------
+test('a wave with --fallback is listed for a branch, and refused at a call for what its args name, as one without is', async () => {
+  const { s, one } = await cappedWave()
+  assert.ok(runs(s)[0]?.p.seatMap?.claude?.fallback)
+  const was = s.claude.calls.length + s.codex.calls.length
+  s.said.length = 0
+  assert.equal(await branchCommand([one]), 0, text(s))
+  assert.match(text(s), /^ *2 +implementer/m)
+  for (const at of ['1', '2']) for (const go of [[], ['--go']]) await assert.rejects(branchCommand([one, '--at', at, '--effort', 'low', '--cap', '3', ...go]), /This is one of the kit's scripts: .* so it cannot be branched yet/)
+  assert.equal(s.claude.calls.length + s.codex.calls.length, was)
 })
