@@ -10,29 +10,26 @@ import { briefSeatMap, parseBrief } from '../src/brief.ts'
 import { callsOut, keepClaudeLimits } from '../src/budget.ts'
 import { readPrior } from '../src/continue.ts'
 import type { Prior } from '../src/continue.ts'
-import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
-import type { Line } from '../src/journal.ts'
+import { JOURNAL_FILE } from '../src/journal.ts'
 import { describeSeats, seatsFor } from '../src/launch.ts'
 import { branchCommand, briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
-import { preflight, swapSeats } from '../src/preflight.ts'
-import type { Guard, Launch } from '../src/preflight.ts'
+import { swapSeats } from '../src/preflight.ts'
+import type { Guard } from '../src/preflight.ts'
 import { ruleFor, run } from '../src/runtime.ts'
-import type { Fallback, RunEnd, RunSpec, SeatMap, SeatRule } from '../src/runtime.ts'
+import type { Fallback, RunSpec, SeatMap } from '../src/runtime.ts'
 import { BRIEF_SCRIPT, headOf } from '../src/seatcommit.ts'
 import { taskDispatch } from '../src/kit.ts'
 import { kitSeats } from '../src/seats/defaults.ts'
-import { fakeSeat } from '../src/seats/fake.ts'
-import type { FakeReply, FakeSeat } from '../src/seats/fake.ts'
+import type { FakeReply } from '../src/seats/fake.ts'
 import type { Limits } from '../src/seats/room.ts'
 import { CLAUDE_FALLBACK, CODEX_BUILD, CODEX_FALLBACK, CODEX_REVIEW_SEAT, CODEX_SEAT } from '../src/seats/tiers.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import { VENDORS } from '../src/seats/vendors.ts'
-import { installedKit } from '../src/wave.ts'
 import { engineBooks } from '../../server/src/engine-run.ts'
-import { fixture, guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
-import type { Repo } from './helpers.ts'
-import { head, labels, pushed, runs, setup, text } from './review-rig.ts'
-import type { Setup } from './review-rig.ts'
+import { guard, limits, repo, sh, signedIn, tmp } from './helpers.ts'
+import { BOTH, CODEX, HOUR, OPUS, WALL, check, farOff, free, lastId, oks, ok, scriptOf, start, tries, waveOf } from './both-rig.ts'
+import type { Ran, Reply } from './both-rig.ts'
+import { head, labels, pushed, runs, text } from './review-rig.ts'
 import { lane } from './review-shape.ts'
 import { flags, lookAt, paid, world } from './show-world.ts'
 import type { World } from './show-world.ts'
@@ -40,14 +37,6 @@ import type { World } from './show-world.ts'
 beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
 })
-
-const HOUR = 3_600_000
-const CODEX: SeatRule = { seat: 'codex', model: 'gpt-x', effort: 'high' }
-const OPUS: SeatRule = { seat: 'claude', model: 'opus', effort: 'high' }
-// Labels that begin with r are Codex's, all else is Claude's, and each may go to the other.
-const BOTH: SeatMap = { default: { seat: 'claude' }, rules: { 'r*': CODEX }, claude: { fallback: { ...CODEX, model: 'gpt-y' } }, codex: { fallback: OPUS } }
-const free = (): Limits => limits(Date.now(), 10, 10)
-const farOff = (): Limits => limits(Date.now(), 10, 96)
 
 // ---------- where each seat goes ----------
 test('a kit run whose Claude has no room goes to Codex by role: what builds or fixes to the build seat, the reviewer to the review seat, all else by its tier', () => {
@@ -84,9 +73,6 @@ test("giving seats away changes that vendor's labels and no other, whatever rule
 })
 
 // ---------- at the launch ----------
-const check = (r: Repo, map: SeatMap, g: Partial<Guard> = {}, o: Partial<Launch> = {}) =>
-  preflight({ script: fixture('labels.js'), args: r.args, seatMap: map, cap: 5, cwd: r.dir, runDir: r.runDir, seatNames: ['claude', 'codex'], ...o }, guard(r.data, { codexLimits: free, ...g }))
-
 test('a launch with no Claude room goes to Codex, which is then asked for its program, sign-in and room; with --wait, or figures that are old or not there, it stays', async () => {
   const map: SeatMap = { default: { seat: 'claude' }, claude: { fallback: CODEX } }
   const r = repo()
@@ -153,31 +139,6 @@ test('a fallback that cannot be is refused before anything: Codex with no model,
 })
 
 // ---------- in the middle of a run ----------
-type Ran = { end: RunEnd; lines: Line[]; of: (type: string) => Line[]; logs: string; claude: FakeSeat; codex: FakeSeat; data: string }
-type Reply = (req: SeatRequest, nth: number) => FakeReply
-const ok: Reply = () => ({ output: 'ok' })
-const WALL = { claude: (until: number | null = null): FakeReply => ({ fail: 'refused', failure: 'exit', wall: { until } }), codex: (): FakeReply => ({ fail: "codex failed: You've hit your usage limit.", failure: 'exit' }) }
-let made = 0
-async function start(o: { claude?: Reply; codex?: Reply; labels: string[]; script?: string; map?: SeatMap; codexLimits?: () => Limits; r?: Repo } & { own?: Partial<RunSpec> }): Promise<Ran> {
-  const r = o.r ?? repo()
-  const runId = `en_w${++made}`
-  const dir = path.join(r.dir, 'sandbox', 'engine', runId)
-  const [claude, codex] = [fakeSeat('claude', o.claude ?? ok), fakeSeat('codex', o.codex ?? ok)]
-  const end = await run({
-    runId, script: fixture(o.script ?? 'fan.js'), args: { labels: o.labels }, argsFile: null, seats: { claude, codex }, seatMap: o.map ?? BOTH, cap: 20, runDir: dir, cwd: r.dir,
-    extraDirs: [], timeoutMs: 5000, say: () => {}, lookMs: 5, holdSpareMs: 5, guard: guard(r.data, { codexLimits: o.codexLimits ?? free }), ...o.own,
-  })
-  const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
-  const of = (type: string) => lines.filter((l) => l.type === type)
-  return { end, lines, of, logs: of('log').map((l) => String(l.message)).join('\n'), claude, codex, data: r.data }
-}
-const scriptOf = (body: string): string => {
-  const file = path.join(tmp('engine-script-'), 's.js')
-  fs.writeFileSync(file, `export const meta = {\n  name: 's',\n}\n${body}\n`)
-  return file
-}
-const tries = (g: Ran, label: string): unknown[] => g.of('agent_reserved').filter((l) => l.label === label).map((l) => l.seat)
-
 test('at a call: a Claude window past the longest wait sends its seats to Codex, and when Codex has none either the run ends with nothing paid to find that out', async () => {
   const fills: Reply = (_q, n) => ({ output: 'ok', ...(n === 1 ? { limits: farOff() } : {}) })
   const fell = await start({ labels: ['a', 'b', 'c'], script: 'labels.js', claude: fills })
@@ -191,7 +152,7 @@ test('at a call: a Claude window past the longest wait sends its seats to Codex,
     return fills(q, n)
   }, codexLimits: () => codex() })
   assert.equal(none.end.how, 'interrupted')
-  assert.match(String((none.end as { reason?: string }).reason), /^Codex's weekly window is at 96 percent, over 90 \(Claude has no room either, and its seats came here\), until /)
+  assert.match(String((none.end as { reason?: string }).reason), /^No room on either vendor: when Claude's window opens|^No room on either vendor: Claude's window opens at .* Codex's weekly window is at 96 percent, over 90, and Claude's seats had come to it/)
   assert.deepEqual([labels(none.claude), none.codex.calls.length, none.of('agent_reserved').length], [['a'], 0, 1])
 })
 
@@ -223,7 +184,7 @@ for (const [from, to] of [['claude', 'codex'], ['codex', 'claude']] as const) {
     const got = await start({ labels: [its[0] as string], [from]: () => WALL[from](), [to]: once(() => WALL[to](Date.now() + 60)), codexLimits: () => codex() })
     assert.deepEqual(got.end, { how: 'returned', result: ['ok'] }, got.logs)
     assert.deepEqual(tries(got, its[0] as string), [from, to, to])
-    assert.match(got.logs, new RegExp(`^${VENDORS[to].name} refused "\\w+" for usage \\(${name} has no room either, and its seats came here\\): the call is held until `, 'm'))
+    assert.match(got.logs, new RegExp(`^${VENDORS[to].name} refused "\\w+" for usage \\(${name} has no room either, and its seats came here: [^)]*\\): the call is held until `, 'm'))
   })
 
   test(`${name}'s refused call finds no room at the other: no attempt is paid there, and the run ends to be gone on from`, async () => {
@@ -235,7 +196,7 @@ for (const [from, to] of [['claude', 'codex'], ['codex', 'claude']] as const) {
       return WALL[from]()
     }, codexLimits: () => codex() })
     assert.equal(got.end.how, 'interrupted')
-    assert.match(String((got.end as { reason?: string }).reason), new RegExp(`${VENDORS[to].name}'s weekly window .*${name} has no room either`))
+    assert.match(String((got.end as { reason?: string }).reason), new RegExp(`^No room on either vendor: .*${VENDORS[to].name}'s weekly window .*${name}'s seats had come to it`))
     assert.deepEqual(tries(got, its[0] as string), [from])
   })
 }
@@ -404,7 +365,7 @@ async function before102(w: World): Promise<string> {
   const map: SeatMap = { default: { seat: 'claude' }, claude: { fallback: CODEX } }
   const got = await start({ r: w.r, labels: ['a', 'b'], script: 'labels.js', map, own: { cap: 1, keep: true } })
   assert.equal(got.end.how, 'capped')
-  return `en_w${made}`
+  return lastId()
 }
 
 test("a run of before that kept a fallback of Claude's is gone on from without it, and with it only when --fallback is given again", async () => {
@@ -452,7 +413,7 @@ test('Codex getting its first seats in the middle is asked for its program and s
     assert.equal(asked, 2, 'once for the look ahead, once as it gets the seats')
     assert.equal(got.codex.calls.length, out ? 0 : 3)
     assert.equal(got.end.how, out ? 'interrupted' : 'returned')
-    if (out) assert.match(String((got.end as { reason?: string }).reason), /^Codex got seats by the fallback, and no call can be made there: .*codex login/)
+    if (out) assert.match(String((got.end as { reason?: string }).reason), /^Codex got seats by the fallback, and no call can be made there\. Go on from this run once that is mended, or once Claude has room: .*What is wrong: .*codex login/)
     assert.deepEqual([callsOut(r.data, 'claude', Date.now()), callsOut(r.data, 'codex', Date.now())], [0, 0])
   }
 })
@@ -497,47 +458,6 @@ test('nothing is started once the run was ended: not by a call beside the one th
 })
 
 // ---------- a whole wave ----------
-// Two tasks, with the kit's labels: a gate, the implementer, its head check and the review of each.
-const TWO = `export const meta = {
-  name: 'sdd-wave',
-}
-const tasks = []
-for (const t of args.tasks) {
-  const stop = (at) => ({ status: 'stopped', stop: { task: t.task, stopPoint: at }, tasks })
-  if ((await agent('gate ' + t.task, { label: 'gate-0', model: 'haiku', effort: 'low' })) === null) return stop('gate')
-  const done = await agent('build ' + t.task, { label: 'implementer', model: 'sonnet', effort: 'medium' })
-  if (done === null) return stop('implementer')
-  if ((await agent('is HEAD ' + done.head, { label: 'verify-head-impl', model: 'haiku' })) === null) return stop('verify-head')
-  if ((await agent('review ' + done.head, { label: 'review', model: 'opus', effort: 'high' })) === null) return stop('review')
-  tasks.push({ task: t.task, status: 'complete' })
-}
-return { status: 'complete', tasks }
-`
-// `from`: the vendor that refuses the first build, and all after it. By the time of the review it has room again.
-function waveOf(from: 'claude' | 'codex', linked: boolean): Setup {
-  const s = setup(undefined, linked)
-  fs.writeFileSync(path.join(installedKit(s.dir), 'sdd-wave.js'), TWO)
-  fs.writeFileSync(s.plan, '# The plan\n\n### Task 1: Add the widget\n\nDo it.\n\n### Task 2: Wire the widget\n\nThen this.\n')
-  s.argv = [...s.argv.map((a, i) => (s.argv[i - 1] === '--task' ? '1,2' : s.argv[i - 1] === '--cap' ? '20' : a)), '--fallback', ...(from === 'codex' ? ['--builds', 'codex'] : [])]
-  let [gone, reviewing] = [false, false]
-  s.reply = (req, on) => {
-    if ((reviewing ||= /^Review /.test(req.prompt))) return undefined
-    if (on === from && (gone || req.label === 'implementer')) {
-      gone = true
-      return WALL[from]()
-    }
-    if (req.label !== 'implementer') return { output: 'fine' }
-    const n = sh(s.dir, 'rev-list', '--count', 'HEAD')
-    fs.writeFileSync(path.join(s.dir, `task-${n}.txt`), 'made\n')
-    if (/Engine note/.test(req.prompt)) return { output: { status: 'DONE', head: head(s), commits: [] } }
-    sh(s.dir, 'add', '-A')
-    sh(s.dir, 'commit', '-q', '-m', `by ${on}`)
-    return { output: { status: 'DONE', head: head(s), commits: [{ sha: head(s), subject: `by ${on}` }] } }
-  }
-  return s
-}
-const oks = (lines: Line[]): unknown[] => lines.filter((l) => l.type === 'agent_end' && l.ok === true).map((l) => l.key)
-
 for (const linked of [false, true]) test(`a wave of two tasks whose Claude is refused in the first goes to its end on Codex${linked ? ', in a linked worktree' : ''}: each commit is there, and the books say who did what`, async () => {
   const s = waveOf('claude', linked)
   const argv = s.argv.filter((a) => a !== '--then' && a !== 'pr')

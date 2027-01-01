@@ -17,8 +17,8 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
-import type { Checked, Claim, Guard, Launch } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, opensAt, preflight, rulesOf, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
+import type { Checked, Claim, Closed, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
@@ -166,6 +166,8 @@ const STOP_LOOK_MS = 1000
 // Five and a half hours: Codex's short window, and a little.
 export const HOLD_MAX_MS = 5.5 * 3_600_000
 
+const GO_ON = 'Go on from this run'
+
 // Waits, unless the run is ended first.
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((done) => {
@@ -266,6 +268,7 @@ const hang = () => new Promise<never>(() => {})
 type State = {
   o: RunSpec
   seatMap: SeatMap // as settled at the start, and then as it is once seats went to a fallback
+  away: Map<Vendor, number | null> // those whose seats went to a fallback, and when their window opens, where that is known
   asked: Set<Vendor> // those whose program and sign-in were looked at: every one with a seat at the start
   journal: Journal
   reserved: number // paid attempts written down, against the cap
@@ -472,7 +475,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
-    o, seatMap: checked?.seatMap ?? o.seatMap, asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
+    o, seatMap: checked?.seatMap ?? o.seatMap, away: new Map(checked?.fell.map((v) => [v, checked?.[v]?.until ?? null])), asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
     pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
@@ -822,6 +825,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     o.say(`${pad}  ${m}`)
   }
 
+  const nowAt = (): number => (o.guard?.now ?? Date.now)()
   // Each vendor's windows as they are known now, and as the room checks read them: handed to the meter.
   const windows: Record<Vendor, () => Limits | null> = { claude: () => (o.guard ? readClaudeLimits(o.guard.data) : null), codex: () => o.guard?.codexLimits() ?? null }
   const see = (vendor: Vendor): Limits | null => {
@@ -946,20 +950,30 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       }
       let { seat, model, effort } = seated()
       // A vendor with no room: its seats go to the fallback the map names, this call's among them. Null
-      // when there is none to go to, else the seat it goes to in words.
-      const falls = (vendor: Vendor): string | null => {
+      // when there is none to go to, else the seat it goes to in words. `until`: when its window opens.
+      const falls = (vendor: Vendor, until: () => number | null): string | null => {
         const to = changed ? undefined : fallbackOf(st.seatMap, vendor)
         if (!to || to.seat === vendor || !o.seats[to.seat]) return null
         st.seatMap = swapSeats(st.seatMap, vendor, to)
+        st.away.set(vendor, until() ?? st.away.get(vendor) ?? null)
         ;({ seat, model, effort } = seated())
         // One that goes by the role or the script may give the next call another model.
         const alone = to.rules !== undefined || to.tier === 'role' || !(to.tier ?? to.model)
         return `(${alone ? 'this call on ' : ''}${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
       }
-      // Said of a vendor with no room that another's seats came to: it has nowhere to send them.
-      const either = (vendor: Vendor): string => {
+      // The one whose seats came to this vendor, which then has nowhere to send them, and how that is said.
+      const gave = (vendor: Vendor): Closed | null => {
         const other = changed ? undefined : cameFrom(o.seatMap, st.seatMap, vendor)
-        return other ? ` (${VENDORS[other].name} has no room either, and its seats came here)` : ''
+        return other ? { vendor: other, until: st.away.get(other) ?? null } : null
+      }
+      const either = (vendor: Vendor): string => {
+        const other = gave(vendor)
+        return other ? ` (${VENDORS[other.vendor].name} has no room either, and its seats came here: ${opensAt(other, nowAt())})` : ''
+      }
+      // Beside what kept a call from starting at a vendor that got another's seats.
+      const beside = (): string => {
+        const other = isVendor(seat.name) ? gave(seat.name) : null
+        return other ? `. ${VENDORS[other.vendor].name}'s seats had come to ${VENDORS[seat.name as Vendor].name}: ${opensAt(other, nowAt())}` : ''
       }
       let holds = 0
       let atOnce = false // whether it was already made again at once, its named reset having passed
@@ -997,7 +1011,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           // One that had no seat until now. A Claude seat asks for its sign-in by itself (main.ts).
           if (o.guard && isLive(vendor) && !st.asked.has(vendor)) {
             return canRun(vendor, o.cwd, o.guard).then(({ why }) => {
-              if (why) st.interrupt(`${VENDORS[vendor].name} got seats by the fallback, and no call can be made there: ${why}. Nothing more is started. Go on from this run once that is mended`)
+              const other = gave(vendor)
+              if (why) st.interrupt(`${VENDORS[vendor].name} got seats by the fallback, and no call can be made there. Go on from this run once that is mended${other ? `, or once ${VENDORS[other.vendor].name} has room: ${opensAt(other, nowAt())}` : ''}. Nothing more is started. What is wrong: ${why}`)
               else st.asked.add(vendor)
             })
           }
@@ -1016,7 +1031,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             heldEnds(at)
             st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
           }
-          const fell = far ? falls(vendor) : null
+          const fell = far ? falls(vendor, () => a.until) : null
           if (fell) {
             const m = `${a.plain}: ${VENDORS[vendor].name}'s seats go to the fallback ${fell}`
             write('log', { trail: here, message: m })
@@ -1025,7 +1040,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             continue
           }
           if (far) {
-            st.interrupt(`${a.plain}${either(vendor)}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that${a.fix ? ` ${a.fix}` : ''}`)
+            const other = gave(vendor)
+            st.interrupt(other
+              ? `No room on either vendor: ${goOnAfter(o.seatMap, other, { vendor, until: a.until }, GO_ON, at)}. Nothing more is started. ${a.plain}, and ${VENDORS[other.vendor].name}'s seats had come to it${a.fix ? ` ${a.fix}` : ''}`
+              : `${a.plain}, until ${new Date(a.until as number).toISOString()}: nothing more is started. ${GO_ON} after that${a.fix ? ` ${a.fix}` : ''}`)
             return false
           }
           heldFrom ??= { at, vendor }
@@ -1152,7 +1170,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         // The run's sign-in is gone: it ends as at a window too long to wait for. No second try, and no later
         // call, on either vendor, is reserved.
         if (res.signInLost && !st.ending) {
-          st.interrupt(res.error as string)
+          st.interrupt(`${res.error}${beside()}`)
           return hang()
         }
         // The vendor refused the call for usage, so nothing ran. Its seats go to the fallback the seat map
@@ -1165,7 +1183,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         const gone = (why: string): void => st.interrupt(`"${label}", the call this run changes, was refused for usage by ${who}${why}: nothing more is started. Go on from this run once there is room`)
         if (wall && changed && !st.ending && holds >= 2) gone(` each of the ${holds + 1} times it was made`)
         if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
-          const fell = falls(walled)
+          const fell = falls(walled, () => wallUntil(walled, res, limits ?? windows[walled](), nowAt(), 0))
           let m: string
           if (fell) {
             m = `${who} refused "${label}" for usage: its seats go to the fallback ${fell}`
@@ -1187,10 +1205,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             const named = VENDORS[walled].wall.reset(res)
             const passed = named !== null && named <= at && !figures?.windows.some((w) => w.usedPercent >= 99 && w.resetsAt > at)
             const until = !passed ? wallUntil(walled, res, figures, at, o.holdSpareMs) : atOnce ? null : at
+            const other = gave(walled)
             if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) {
               if (changed) gone(until === null ? ', and when its window resets is not known' : `, and its reset at ${new Date(until).toISOString()} is past the longest wait`)
-              else if (either(walled)) {
-                m = `${who} refused "${label}" for usage${either(walled)}: it is not made again`
+              else if (other) {
+                m = `${who} refused "${label}" for usage${either(walled)}: it is not made again. ${goOnAfter(o.seatMap, other, { vendor: walled, until }, GO_ON, at)}`
                 write('log', { trail: here, message: m })
                 o.say(`${pad}  ${m}`)
               }
@@ -1220,6 +1239,11 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
         st.reserved += 1
         o.say(`${pad}  ${label} could not be started; trying once more`)
+      }
+      if (!res.ok && !res.started && beside()) {
+        const m = `"${label}" could not be started${beside()}`
+        write('log', { trail: here, message: m })
+        o.say(`${pad}  ${m}`)
       }
       // A call that failed in a checked run: what it left in the tree is kept beside its output.
       let failedLeft: ReturnType<typeof keepLeft> = null

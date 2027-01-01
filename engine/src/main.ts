@@ -1250,7 +1250,10 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
   // What it came to, and the command that goes on from it, read back from what the run left.
   const now = (): string[] => {
     const p = readPrior(dataDir(), runId)
-    return 'refused' in p ? [] : whatNow(p)
+    if ('refused' in p) return []
+    // Why the engine ended it is said right before.
+    const { reason: _said, ...rest } = p
+    return whatNow(rest)
   }
   if (end.how === 'returned') {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.

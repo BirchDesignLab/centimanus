@@ -172,6 +172,24 @@ export const cameFrom = (was: SeatMap, now: SeatMap, vendor: Vendor): Vendor | u
   const sits = (map: SeatMap, v: Vendor): boolean => vendorsIn({ ...map, calls: {} }).includes(v)
   return VENDOR_NAMES.find((v) => v !== vendor && fallbackOf(was, v)?.seat === vendor && sits(was, v) && !sits(now, v))
 }
+// A vendor with no room, and when its window resets: null where that is not known.
+export type Closed = { vendor: Vendor; until: number | null }
+export const opensAt = ({ vendor, until }: Closed, now: number): string =>
+  until === null ? `when ${VENDORS[vendor].name}'s window opens is not known` : `${VENDORS[vendor].name}'s window ${until > now ? 'opens' : 'opened'} at ${new Date(until).toISOString()}`
+// When to go on where the seats of `first` went to `last`, and that one has no room either. A run that goes on
+// begins with the seats its map names (`was`), so it is after the earlier of the two; but after the last one's
+// where that has seats of its own with no fallback. `go`: what is to be done then.
+export function goOnAfter(was: SeatMap, first: Closed, last: Closed, go: string, now: number): string {
+  const own = vendorsIn(was).includes(last.vendor) && !fallbackOf(was, last.vendor)
+  const all = own ? [last] : [first, last]
+  const known = all.flatMap((c) => c.until ?? [])
+  const at = Math.min(...known)
+  const when = !known.length ? `once ${own ? VENDORS[last.vendor].name : 'one of them'} has room`
+    : at <= now ? 'now' : `after ${own ? `${VENDORS[last.vendor].name}'s, ` : known.length > 1 ? 'the earlier of the two, ' : ''}${new Date(at).toISOString()}`
+  // The inbox's row has room for 200 characters of it, and when to go on is the last of them.
+  const second = (first.until ?? 0) > now && (last.until ?? 0) > now ? `${VENDORS[last.vendor].name}'s at ${new Date(last.until as number).toISOString()}` : opensAt(last, now)
+  return `${opensAt(first, now)}, and ${second}. ${go} ${when}`
+}
 // What is wrong with the tier a rule names, or null.
 export function tierReason(r: SeatRule): string | null {
   if (r.tier === undefined) return null
@@ -409,13 +427,14 @@ export const treeOf = (top: string, script: string, look?: boolean): Tree => dir
 // A vendor with no room at launch, as one line in one shape for both (#101): with --wait and its reset
 // within the longest wait, the note that the run starts and its first call waits (`waits`); else the
 // reason it is refused, naming the knob, the longest wait when it was past it, and --wait when the
-// window resets. `fallback`: what is said of the vendor's fallback, for a refusal.
-function noRoom(who: string, room: Room, waitMs: number | undefined, now: number, fallback: string): { waits: boolean; line: string } {
+// window resets. `fallback`: what is said of the vendor's fallback, for a refusal. `either`: when to start, where
+// another's seats came to this one and that has no room either.
+function noRoom(who: string, room: Room, waitMs: number | undefined, now: number, fallback: string, either?: string): { waits: boolean; line: string } {
   const until = room.until
   const at = until === undefined ? '' : new Date(until).toISOString()
   if (waitMs !== undefined && until !== undefined && until - now <= waitMs) return { waits: true, line: `${room.plain ?? room.why}: --wait, so the run starts and its first ${who} call waits for the reset at ${at}` }
   const past = waitMs !== undefined && until !== undefined ? `, and the reset at ${at} is past the longest wait (${Math.round(waitMs / 60_000)} min; --hold-max-min sets it)` : ''
-  const hint = waitMs === undefined && until !== undefined ? `. It resets at ${at}: add --wait to start now and let the first ${who} call wait for it` : ''
+  const hint = either ? `. ${either}${waitMs === undefined ? ', or add --wait: it starts now and its first call waits, where one of them opens within the longest wait (--hold-max-min)' : ''}` : waitMs === undefined && until !== undefined ? `. It resets at ${at}: add --wait to start now and let the first ${who} call wait for it` : ''
   return { waits: false, line: `${room.plain ?? room.why}${past}, and ${fallback}${room.fix ? ` ${room.fix}` : ''}${hint}` }
 }
 
@@ -470,7 +489,8 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
     const stays = changedOn(seatMap, vendor) && (live || to !== undefined)
     const other = cameFrom(o.seatMap, seatMap, vendor)
     const said = noRoom(name, room, o.waitMs, now, other ? `${VENDORS[other].name}'s seats came to it, since ${VENDORS[other].name} has no room either (${rooms[other]?.plain ?? rooms[other]?.why})`
-      : stays ? `the call this run changes is on ${name}, which never goes to a fallback` : live ? `the seat map names no fallback for ${name}'s seats` : `${name}'s seats have no fallback`)
+      : stays ? `the call this run changes is on ${name}, which never goes to a fallback` : live ? `the seat map names no fallback for ${name}'s seats` : `${name}'s seats have no fallback`,
+      other && goOnAfter(o.seatMap, { vendor: other, until: rooms[other]?.until ?? null }, { vendor, until: room.until ?? null }, 'Start it again', now))
     // The developer chose to wait for it: its seats stay, a fallback named or not.
     if (said.waits) notes.push(said.line)
     else if (to && !stays) {
@@ -480,6 +500,11 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       reasons.push(said.line)
       roomRefused.push({ vendor, until: room.until ?? null })
     }
+  }
+  // Beside what keeps a vendor that got another's seats from being called: when the window of that other one opens.
+  const beside = (seat: string): string => {
+    const other = isVendor(seat) ? cameFrom(o.seatMap, seatMap, seat) : undefined
+    return other ? `. ${VENDORS[other].name}'s seats came to it, since ${VENDORS[other].name} has no room: ${opensAt({ vendor: other, until: rooms[other]?.until ?? null }, now)}` : ''
   }
   // One whose account is asked live comes first: where its seats go settles who else has one.
   for (const vendor of vendorsIn(seatMap).filter(isLive)) settle(vendor)
@@ -502,7 +527,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   for (const seat of seats) {
     if (!o.seatNames.includes(seat)) continue
     const { why, state } = await canRun(seat, o.cwd, g)
-    if (why) reasons.push(why)
+    if (why) reasons.push(`${why}${beside(seat)}`)
     else if (state && rowOf(seat)?.models.ping) claudeIn = state
   }
 
@@ -614,7 +639,7 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   // A vendor that had no seat until Claude's went to it is checked as the others were.
   for (const vendor of vendorsIn(seatMap).filter((v) => !rooms[v])) {
     const { why } = o.seatNames.includes(vendor) ? await canRun(vendor, o.cwd, g) : { why: null }
-    if (why) reasons.push(why)
+    if (why) reasons.push(`${why}${beside(vendor)}`)
     settle(vendor)
   }
   // One that may get seats later in the run is looked at now, and what is wrong is said: it is asked again when
