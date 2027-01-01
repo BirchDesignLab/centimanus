@@ -17,7 +17,7 @@ export type Box = Typed & {
   run: string | null
   done: string | null
 }
-const EMPTY: Box = { text: '', on: '', cap: '', push: false, decisions: {}, busy: null, seen: null, error: null, run: null, done: null }
+const EMPTY: Box = { text: '', on: '', cap: '', push: null, decisions: {}, busy: null, seen: null, error: null, run: null, done: null }
 
 const boxes = new Map<string, Box>()
 const watching = new Set<() => void>()

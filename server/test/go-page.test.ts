@@ -64,7 +64,7 @@ async function browser(t: TestContext, o: { paired?: boolean; answer?: (p: Post)
     renderToStaticMarkup(react.createElement((await module('/src/Sheet.tsx')).Sheet, { detail: buildDetail(s, { now: at, desktop: () => null, desktopKnown: true, engineTouch: () => NOW - 5 * MIN }, []), now: at, revision: 1, onAct: () => {}, onBack: () => {}, wireSection: null }))
   return { storage, posts, store, detail, sheet, room, module }
 }
-const ASKS: RowEngine = { script: 's', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', followed: false, notRunning: false, task: null, seats: [], attempts: 1, cap: 3 }
+const ASKS: RowEngine = { script: 's', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', followed: false, notRunning: false, task: null, seats: [], attempts: 1, cap: 3, then: null }
 const CLEAR: With = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'a.md' })] }
 const WHAT = { what: { step: { project: 'example', program: 'site', id: 'a' } } }
 
@@ -382,4 +382,103 @@ test('a red step shows each failed check as a link and both commands; an answer 
   assert.match(before, /You merge it on GitHub\./)
   assert.doesNotMatch(before, /Checks that failed/)
   assert.match(await b.detail(stood({ head: null, checks: { is: 'running' }, conflicts: 'no' })), /Its checks still run\./)
+})
+
+// ---------- mended, reviewed, and gone on from with what was to come after ----------
+
+const HEAD = 'a'.repeat(40)
+const WAVE = { id: 'a', kind: 'wave', tasks: '1', branch: 'b-a', cap: 9, builds: 'codex' }
+const over = (more: Partial<Run> = {}): Run => run(RUN, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...more })
+const UNREVIEWED: With = { steps: [WAVE], plan: 'C:/plans/p.md', runs: { a: [over()] }, tips: { 'b-a': HEAD } }
+const RED = failing(['unit'], { head: HEAD })
+const box = (act: string): string => JSON.stringify([act, 'example', 'site', 'a'])
+
+test('a red pull request is mended from its step and from what waits: who does it, a look, and the brief closed and as text', async (t) => {
+  const look = { ...LOOK, cap: 1, then: 'push', brief: 'Mend it.\n<script>alert(1)</script>\nFrom the log.' }
+  const b = await browser(t, { answer: () => ({ ok: true, look, ticket: 'the-ticket' }) })
+  const red = stood(RED)
+  for (const pick of ['step:a', `item:${itemKey(red.waiting.items[0] ?? assert.fail())}`]) {
+    const d = await b.detail(red, pick)
+    assert.match(d, /aria-label="Mend it">.*Codex, which built it, mends it.*pushed to pull request #7.*>Look first</s, pick)
+    assert.match(d, /conduct -- fix site a/, 'and the command is still there')
+    assert.doesNotMatch(d, /Who mends it/)
+  }
+  assert.match(await b.detail(stood(RED, { steps: [step('a')] })), /Who mends it/)
+  assert.match(await b.detail(stood({ ...RED, conflicts: 'yes' })), /Claude settles its conflicts/)
+  await b.store.lookAt(box('mend'), { what: { step: WHAT.what.step, mend: true } })
+  const d = await b.detail(red)
+  assert.match(d, /its branch is pushed/)
+  assert.match(d, /<details><summary>The whole brief, with the logs that are in it<\/summary><pre>Mend it\.\n&lt;script&gt;/)
+  assert.match(d, />Mend it, at most 1 paid call</)
+  await Promise.all([b.store.goOn(box('mend'), () => {}), b.store.goOn(box('mend'), () => {})])
+  assert.deepEqual(b.posts.map((p) => p.url), ['/api/go/look', '/api/go/start'], 'a double click is one start')
+})
+
+test("a complete wave's branch is reviewed from its step; one that is approved shows what is free", async (t) => {
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, cap: 8, then: 'pr' }, ticket: 'the-ticket' }) })
+  const d = await b.detail(UNREVIEWED)
+  assert.match(d, /aria-label="Review the branch">.*no review at a{12}.*cap of its own.*>Look first</s)
+  assert.match(d, /npm run engine -- review --repo C:\/work\/example-b-a --plan C:\/plans\/p\.md --cap 8 --then pr/)
+  await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
+  assert.match(await b.detail(UNREVIEWED), />Review the branch, at most 8 paid calls</)
+  const approved = await b.detail({ ...UNREVIEWED, runs: { a: [over({ runId: 'en_review', isReview: true, commits: { head: HEAD, all: [HEAD] } }), over()] } })
+  assert.match(approved, /not reviewed from here: engine runs: review en_review approved/)
+  assert.match(approved, /engine -- outgoing --repo C:\/work\/example-b-a<.*git -C C:\/work\/example push --no-follow-tags.*gh pr create --base main --head b-a</s)
+  assert.doesNotMatch(approved, /Look first|engine -- review/)
+})
+
+test('neither is offered from an older reading, for a step somebody holds, or beside a run that stopped; the reason is there', async (t) => {
+  const b = await browser(t)
+  const old = { at: NOW, read: NOW, why: 'x', away: false }
+  for (const d of [await b.detail(stood(RED), 'step:a', old), await b.detail(UNREVIEWED, 'step:a', old)]) assert.doesNotMatch(d, /aria-label="(Mend it|Review the branch)"|engine -- review/)
+  for (const d of [await b.detail(stood(RED, { held: { a: 'ann' } })), await b.detail({ ...UNREVIEWED, held: { a: 'ann' } })]) {
+    assert.doesNotMatch(d, /aria-label="(Mend it|Review the branch)"|engine -- review/)
+    assert.match(d, /(Not mended|not reviewed) from here: assignments: ann says they hold it/)
+  }
+  const capped = await b.detail(stood(RED, { runs: { a: [over({ how: known('capped') })] } }), 'step:a', null, new Map([[RUN, { ...ASKS, script: 'brief.js', how: 'capped' }]]))
+  assert.match(capped, /Not mended from here: engine runs: its newest run, en_\w+, ended without finishing \(capped\): that is settled first/)
+  assert.doesNotMatch(capped, /aria-label="Mend it"/)
+})
+
+test('unpaired, each of the three is its words and the command to copy, and the field to pair once', async (t) => {
+  const b = await browser(t, { paired: false })
+  const all: [string, RegExp][] = [
+    [await b.detail(stood(RED)), /conduct -- fix site a/],
+    [await b.detail(UNREVIEWED), /engine -- review --repo/],
+    [await b.detail({ steps: [WAVE], runs: { a: [over({ how: known('capped'), what: known(null) })] } }, 'step:a', null, new Map([[RUN, { ...ASKS, script: 'sdd-wave.js', how: 'capped', then: 'pr' }]])), /engine -- /],
+  ]
+  for (const [d, command] of all) {
+    assert.match(d, command)
+    assert.equal(d.split('aria-label="Pairing key"').length - 1, 1, d)
+    assert.doesNotMatch(d, /Look first|type="checkbox"/)
+  }
+})
+
+test('going on says what comes after: ticked where that run was to open a pull request, not where it is not known, and by hand after a brief', async (t) => {
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr' }, ticket: 'the-ticket' }) })
+  const on = (script: string, then: RowEngine['then']): Promise<string> => {
+    const s = ranTo(RUN, script, { how: 'capped' })
+    return b.sheet({ ...s, engine: { ...(s.engine ?? assert.fail()), then } }, NOW)
+  }
+  const ticked = /type="checkbox"[^>]*checked=""/
+  const wave = await on('sdd-wave.js', 'pr')
+  assert.match(wave, ticked)
+  assert.match(wave, /have the branch reviewed, and once approved push it and open a pull request/)
+  const unsure = await on('sdd-wave.js', 'not said')
+  assert.doesNotMatch(unsure, ticked)
+  assert.match(unsure, /type="checkbox".*which of the two was not kept\. Nothing is pushed unless you tick this/s)
+  const none = await on('branch-review.js', null)
+  assert.doesNotMatch(none, ticked)
+  assert.match(none, /When it approves, push the branch.*Nothing is pushed unless you tick this/s)
+  const brief = await on('brief.js', 'not said')
+  assert.doesNotMatch(brief, /type="checkbox"/)
+  assert.match(brief, /Going on from here pushes nothing\..*push its branch by hand.*git push origin HEAD/s)
+  // The tick goes along, and the look says what comes after before there is a button.
+  const id = JSON.stringify(['run', RUN])
+  await b.store.lookAt(id, { what: { run: RUN, cap: 3, push: true } })
+  assert.match(await on('sdd-wave.js', 'pr'), /a pull request is opened.*>Go on, at most 3 paid calls</s)
+  b.store.type(id, { push: false })
+  const off = await on('sdd-wave.js', 'pr')
+  assert.doesNotMatch(off, ticked)
+  assert.doesNotMatch(off, /at most 3 paid calls</, 'a change of the tick takes the look away')
 })

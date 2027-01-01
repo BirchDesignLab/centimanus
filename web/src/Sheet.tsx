@@ -51,7 +51,7 @@ export function Sheet({ detail, now, revision, onAct, onBack, wireSection }: Pro
       <StopSaid run={row.id} stop={stop} terminal row={row.engine} />
       {offers(stop, found) && (
         <Own to="To do it here">
-          <GoOnRun run={row.id} stop={stop} left={leftOf(row.engine)} onChanged={() => {}} />
+          <GoOnRun run={row.id} stop={stop} left={leftOf(row.engine)} row={row.engine} onChanged={() => {}} />
         </Own>
       )}
     </>

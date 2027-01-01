@@ -196,6 +196,10 @@ The list has a group "Builds": a row for each program the records keep (name, pr
   - A review wants to be made again and its args are good for it: **Review again**.
   - Anything else (a round of fixes, a review with findings, a parked task) says why it is not settled here, what it left, and the command. What it left and could not be read is asked for again when the run's row or the build is next read.
   - A step, what waits and the run's own sheet say and offer the same (`server/test/go-page.test.ts`, one table of ends).
+  - **What comes after** is said above the button. For a wave or a review a box asks whether the branch is pushed and a pull request opened once it is complete, for a wave after a review of its own. It is ticked only where that run was started to do that. Where it is only known that it was to push or to open one, it is not ticked, and the page says so. For any other run nothing is pushed, and the command that does it by hand is there.
+- **Mend it**, on a step whose pull request failed its checks or has conflicts: the same two clicks. The look makes the brief, which is there whole in a fold with the logs as text. Who built it mends it, or Claude where there are conflicts; where neither is known the page asks.
+- **Review the branch**, on a step whose wave is complete and whose branch has a commit that no review had. The look shows its own cap and that an approved branch is pushed and its pull request opened. One that is approved already has the free commands for that.
+- Why one of the two is not offered is said under the step. Without a paired browser each is its words and the command to copy.
 - **A run that died** has **See what it left** and, only under that, **Give its folder back**. A step whose newest run died can also be started again, but not when that run was a review, or when an earlier run is complete or may be: the page says which.
 - **Stop** a live run, **Done** on a step that is yours, **Rule** on what waits for a ruling. After each the build is read again.
 - Not paired, the pairing field stands in place of these. A start that gave no run says what is known of it, and never that nothing was paid.

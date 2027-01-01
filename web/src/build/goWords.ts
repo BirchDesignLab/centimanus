@@ -30,7 +30,7 @@ export function fillFrom({ missing, then }: WorkLaunch): Fill {
 export type Stop = { kind: 'cap' | 'on' | 'answer' | 'decide' | 'review' | 'gone'; says: string; show: boolean } | { kind: 'none'; says: string; show: boolean; command: string | null }
 
 const REVIEW = 'branch-review.js'
-const AGAIN = ' A review is made again in a terminal.'
+const AGAIN = ' A review is made again in a terminal, or from its step where that offers it.'
 
 /** The stop of a step whose newest run died, by the atlas's word. Over a review or finished work it is not started again. */
 export function diedStop({ isReview, before }: { isReview?: true; before?: { runId: string; complete: boolean } }): Stop {
@@ -55,7 +55,7 @@ export function stopOf(run: string, e: RowEngine | null | undefined): Stop | nul
   if (e.how !== 'returned') return is('on', 'It ended before it was finished. It goes on where it was.')
   if (e.next === 'new-wave') return is('on', e.what === 'parked' ? WAVE.parked : e.stopPoint === null ? WAVE.child : WAVE.head, true)
   if (e.next === 'fresh-review') return is('review', 'It wants a fresh review, which is made from the beginning.', true)
-  if (e.next === 'adjudicate') return none('The review left findings to rule on. Once they are settled, it is made again with args that name the new head, in a terminal.', inFile, true)
+  if (e.next === 'adjudicate') return none('The review left findings to rule on. Once they are settled, it is made again with args that name the new head, in a terminal, or from its step once the branch has a new commit.', inFile, true)
   if (e.next === 'rule') return none('It left its task parked, to be ruled on. That is not settled from here.', `wait ${run}`, true)
   if (e.next === 'answer') {
     if (e.script === REVIEW) return none('A review takes its answer in a file, so it is given in a terminal.', inFile)
@@ -77,6 +77,34 @@ export const leftOf = (e: RowEngine | null | undefined): number | null => (e && 
 export const leftWords = (left: number | null): string =>
   left === null ? "Left empty, the cap is what is left of that run's." : left === 0 ? 'That run used its whole cap, so this needs a new one.' : `Left empty, the cap is what is left of that run's: ${paidCalls(left)}.`
 
+/**
+ * What may come after a run that is gone on from, once it is complete. `asks`: it can be a pull request, so the page
+ * asks (`TAKES_THEN`, server/src/go.ts, to which a test holds it). `ticked`: how that begins, from what the run was
+ * started with. `by`: what pushes the branch by hand, in its folder, where the page cannot.
+ */
+export function laterOf(e: Pick<RowEngine, 'script' | 'then'> | null | undefined): { asks: boolean; ticked: boolean; label: string; says: string; by: string | null } {
+  const review = e?.script === REVIEW
+  const was = e?.then === 'not said' ? 'That run was to push its branch or to open a pull request, and which of the two was not kept.' : ''
+  if (!review && e?.script !== 'sdd-wave.js') return { asks: false, ticked: false, label: '', says: `${was && `${was} `}Going on from here pushes nothing. Once it is complete, push its branch by hand, in its folder. The engine does not look through that one first (npm run engine -- outgoing does):`, by: 'git push origin HEAD' }
+  const label = review ? 'When it approves, push the branch and open a pull request' : 'When it is complete, have the branch reviewed, and once approved push it and open a pull request'
+  return { asks: true, ticked: e?.then === 'pr', label, says: e?.then === 'pr' ? 'That run was started to open a pull request. Without the tick nothing is pushed.' : `${was && `${was} `}Nothing is pushed unless you tick this.`, by: null }
+}
+
+// ---------- mended and reviewed ----------
+
+export type Rest = { mend: Extract<NonNullable<WorkStep['mend']>, { answer: 'clear' }> | null; review: Extract<NonNullable<WorkStep['review']>, { answer: 'clear' }> | null; why: string[]; commands: string[] }
+/** What of the two may be done for a step that began, and why one may not. Nothing from a reading that is old. */
+export function restOf(s: WorkStep, old: boolean): Rest {
+  if (old) return { mend: null, review: null, why: [], commands: [] }
+  const no = (what: string, all: { source: string; text: string }[]): string => `${what}: ${all.map((r) => `${r.source}: ${r.text}`).join('; ')}.`
+  return {
+    mend: s.mend?.answer === 'clear' ? s.mend : null,
+    review: s.review?.answer === 'clear' ? s.review : null,
+    why: [...(s.mend?.answer === 'withheld' ? [no('Not mended from here', s.mend.reasons)] : []), ...(s.review?.answer === 'withheld' ? [no('Its branch is not reviewed from here', s.review.reasons)] : [])],
+    commands: s.review?.answer === 'withheld' ? s.review.commands : [],
+  }
+}
+
 // ---------- what is asked ----------
 
 /** A cap as it was typed: a whole number of 1 or more, null when nothing was, or 'not one'. */
@@ -87,8 +115,8 @@ export function capOf(typed: string): number | null | 'not one' {
   return /^\d{1,9}$/.test(t) && n >= 1 ? n : 'not one'
 }
 
-// What is filled in for a step, as the page keeps it.
-export type Typed = { text: string; on: '' | 'claude' | 'codex'; cap: string; push: boolean; decisions: Record<string, { decision: GoDecision['decision'] | ''; reason: string }> }
+// What is filled in for a step, as the page keeps it. `push`: null while it was not touched.
+export type Typed = { text: string; on: '' | 'claude' | 'codex'; cap: string; push: boolean | null; decisions: Record<string, { decision: GoDecision['decision'] | ''; reason: string }> }
 
 type Asked = { what: GoWhat } | { not: string }
 const NOT_A_CAP = 'The cap is a whole number of 1 or more.'
@@ -101,6 +129,14 @@ export function stepAsked(step: { project: string; program: string; id: string }
   if (fill.cap && cap === 'not one') return { not: NOT_A_CAP }
   return { what: { step, ...(fill.on && t.on !== '' ? { on: t.on } : {}), ...(fill.cap && typeof cap === 'number' ? { cap } : {}), ...(fill.push && t.push ? { push: true } : {}), ...(after === null ? {} : { after }) } }
 }
+
+/** Going on with a pull request after it, where that is ticked. */
+export const thenAsked = (asked: Asked, push: boolean): Asked => ('what' in asked && push && 'run' in asked.what ? { what: { ...asked.what, push: true } } : asked)
+
+type StepName = { project: string; program: string; id: string }
+/** `asks`: who mends it is not known, so the page has asked. */
+export const mendAsked = (step: StepName, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, mend: true } } : t.on === '' ? { not: 'Say who mends it first.' } : { what: { step, mend: true, on: t.on } })
+export const reviewAsked = (step: StepName): Asked => ({ what: { step, review: true } })
 
 export function answerAsked(run: string, t: Typed): Asked {
   const cap = capOf(t.cap)
