@@ -147,15 +147,18 @@ export function pairSteps(o: StepsOptions): Own {
   const limits = (cwd: string, c: StepContext, command: string, from = env) => ({ cwd, from, timeoutMs: args.checkMin * 60_000, signal: c.signal, onStart: (pid: number) => c.started(pid, command, cwd) })
 
   // The checks are laid into the folder, run there and taken out again, whatever comes of it.
+  const runChecks = (cwd: string, checks: Check[], c: StepContext, from = env, held?: () => string | null): Promise<Judged> => {
+    const scratch = path.join(o.runDir, 'reports')
+    fs.mkdirSync(scratch, { recursive: true })
+    return judge({ ...limits(cwd, c, args.check, from), command: args.check, checks, scratch, ...(held ? { held } : {}) })
+  }
   const judged = async (cwd: string, s: Sealed, checks: Check[], c: StepContext, from = env): Promise<Judged> => {
     if (cwd === step && !ours) take()
     let [got, laid]: [Judged | null, boolean] = [null, false]
     try {
       layOut({ ...s, tree: cwd, again: false })
       laid = true
-      const scratch = path.join(o.runDir, 'reports')
-      fs.mkdirSync(scratch, { recursive: true })
-      got = await judge({ ...limits(cwd, c, args.check, from), command: args.check, checks, scratch, held: () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd) })
+      got = await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd))
       return got
     } finally {
       try {
@@ -214,6 +217,8 @@ export function pairSteps(o: StepsOptions): Own {
       if (headOf(build) !== base) throw new Error(`${build} was made and is not at ${base.slice(0, 12)}`)
       const all = [...asked(step, 'worktree', 'list', '--porcelain').matchAll(/^worktree (.*)$/gm)].map((m) => m[1] as string)
       const got = bring({ main: all[0] as string, at: build, worktrees: all, env })
+      for (const [what, names] of [['copied', got.copied], ['linked', got.linked], ['there already', [...got.left, ...got.leftLinks]]] as const) if (names.length) say(`into the second folder ${build}: ${what} ${names.join(', ')}`)
+      for (const n of got.notes) say(`into the second folder ${build}: ${n}`)
       // What of the step's folder the builder is led to, by git or by a link.
       return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], linked: got.linked, notes: got.notes })
     },
@@ -360,7 +365,8 @@ export function pairSteps(o: StepsOptions): Own {
       return end({ ...cameTo({ demand: fault.demand, built: r.built, told: r.told, base: input.base, line, onlyLoads }), fell: r.told.filter((t) => t.word === 'failed').map((t) => t.id) }, r.unknown, r.unended)
     },
 
-    'commit the checks'(input: { seal: Sealed; head: string }) {
+    // The project's hooks are not passed by. Where one rewrote the checks they are run once more as they were committed.
+    async 'commit the checks'(input: { seal: Sealed; checks: Check[]; head: string }, c) {
       if (headOf(step) !== input.head) throw new Error(`the step's branch is not at ${input.head.slice(0, 12)} any more`)
       const names = input.seal.files.map((f) => f.path)
       const messageFile = path.join(own('commit'), MESSAGE_FILE)
@@ -373,12 +379,24 @@ export function pairSteps(o: StepsOptions): Own {
         const staged = asked(step, 'diff', '--cached', '--name-only', '--no-renames', '-z').split('\0').filter(Boolean)
         if ([...staged].sort().join('\0') !== [...names].sort().join('\0')) throw new Error(`git would commit other files than the checks: ${staged.join(', ')}`)
         asked(step, 'commit', '--quiet', '-F', messageFile)
-        const wrong = placeProblem(input.seal.files, step)
-        if (wrong) throw new Error(`the checks are committed, and not as they were sealed: ${wrong}`)
       } finally {
         giveBack('left')
       }
-      return known({ head: asked(step, 'rev-parse', 'HEAD') })
+      const head = asked(step, 'rev-parse', 'HEAD')
+      const all = asked(step, 'diff', '--name-only', '--no-renames', '-z', input.head, head).split('\0').filter(Boolean)
+      if ([...all].sort().join('\0') !== [...names].sort().join('\0')) throw new Error(`the commit ${head.slice(0, 12)} has other files than the checks (${listed(all)}): a commit hook of the project did that. Take that commit back and turn the hook off, and this can be gone on from`)
+      const rewritten = input.seal.files.filter((f) => placeProblem([f], step) !== null).map((f) => f.path)
+      if (!rewritten.length) return known({ head, rewritten, off: [] })
+      take()
+      const b = args.build === 'none' ? null : await runBuild(step, c)
+      const j = (b?.unknown ?? b?.built ?? null) === null ? await runChecks(step, input.checks, c) : null
+      const unended = j?.unended ?? b?.unended ?? null
+      if (unended === null) giveBack('left')
+      const unknown = b?.unknown ?? (j && unknownOf(j)) ?? null
+      if (unknown === null) return known({ head, rewritten, off: b?.built ? [`${b.built}${b.printed}`] : j?.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word}: ${(t.said ?? '').split('\n', 1)[0]}`) })
+      // Only the sealed checks are in it, so it is taken back, and this step can be done again.
+      if (unended === null) asked(step, 'reset', '--quiet', '--keep', input.head)
+      return end({ rewritten }, `what they come to as a commit hook left them is not known: ${unknown}`, unended)
     },
 
     look(input: { seal: Sealed; base: string; head: string; but: string[]; told: string[] }) {

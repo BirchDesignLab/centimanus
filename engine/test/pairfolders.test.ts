@@ -26,13 +26,18 @@ const made = (): Play => writes(checksText().replace('../src/slug.mjs', '../dist
 
 test('--build runs before the checks in each folder, and a whole pair runs each command as often as the look says at most', async () => {
   const wrong = (q: { label: string }): string => GOOD.replace("join('-')", "join('+')") + `// ${q.label}\n`
-  const r = await pair({ w: makes(), build: MAKES, plays: {
+  const w = makes()
+  // One that formats what is committed, as many projects have.
+  put(w.dir, '.git/hooks/pre-commit', '#!/bin/sh\nfor f in $(git diff --cached --name-only | grep pair); do printf "\\n// formatted\\n" >> "$f"; git add "$f"; done\n')
+  const r = await pair({ w, build: MAKES, plays: {
     // Each round that there is without an answer: one repair, and two of fixing.
     checks: (q, nth) => (q.label === 'checks' ? writes("throw new Error('does not load')\n") : made())(q, nth),
     implementer: (q, nth) => builds(wrong(q))(q, nth), 'fixer-r1': (q, nth) => builds(wrong(q))(q, nth), 'fixer-r2': builds(),
   } })
   assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
   assert.deepEqual(labels(r), ['reading-check', 'reading-build', 'compare', 'checks', 'checks-2', 'implementer', 'fixer-r1', 'fixer-r2', 'faults'])
+  assert.match(String(r.result.account), /A commit hook of the project rewrote test\/slug\.pair\.test\.mjs as the checks were committed\. Run once more as they are in the commit, every one of them passes\. The sealed ones are in \S+sealed-2\./)
+  assert.match(fs.readFileSync(path.join(w.dir, TEST), 'utf8'), /\/\/ formatted/)
   assert.deepEqual({ check: ran(r, CHECKED), build: ran(r, MAKES) }, runsOf(2, MAKES))
   assert.ok(pairSays(r.args, false, r.w.dir).some((l) => l.startsWith(`At most ${runsOf(12, MAKES).check} runs of the first and ${runsOf(12, MAKES).build} of the second without you`)))
   keptClean(r)

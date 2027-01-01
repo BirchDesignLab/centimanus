@@ -3,7 +3,7 @@
 // it. It gives no score. It never says more of the builder than that no access was seen.
 
 import type { Told } from './judge.ts'
-import { challenger } from './pair.ts'
+import { challenger, saysNothing } from './pair.ts'
 import type { Came, Covered, Fault, PairArgs } from './pair.ts'
 import { pairWord } from './reader.ts'
 import type { Seal } from './seal.ts'
@@ -17,12 +17,14 @@ export type Looked = Pick<Seen, 'word' | 'control'> & { calls: number; named: Ar
 export type Ended = {
   cover: Covered
   place: { folder: string; branch: string; base: string }
-  seal: Seal
+  seal: Seal & { copy: string }
   checks: Array<{ id: string; file: string }>
   base: Told[]
   rounds: Round[]
   built: string // the commit that the build ended at
   head: string // and the one with the checks over it
+  // What a commit hook made of the checks: the files it rewrote, and what does not pass since.
+  commit: { rewritten: string[]; off: string[] }
   planted: Planted[]
   seen: Looked | { failed: string }
 }
@@ -44,11 +46,12 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
   const parked = [
     ...missed.map((f) => `no check caught ${f.id}: ${one(f.breaks)}`),
     ...open.filter((d) => !missed.some((f) => f.demand === d.id)).map((d) => `no fault in ${d.id} was shown to be caught`),
+    ...(o.commit.off.length ? [`the checks as a commit hook left them do not all pass: ${o.commit.off.join('; ')}`] : []),
     ...(clear ? [] : [seen.word === 'not known' ? 'whether the builder came across the checks is not known' : seen.word === 'seen' ? 'the builder came across the checks' : 'the builder may have come across the checks']),
   ]
   const status = parked.length ? 'parked' : 'complete'
   const problem = parked.length
-    ? `${demands.length - open.length} of ${many(demands.length, 'demand')} ${demands.length - open.length === 1 ? 'has' : 'have'} a fault that was caught, and ${many(missed.length, 'fault')} ${missed.length === 1 ? 'was' : 'were'} not caught. ${clear ? 'No access to the checks was seen' : `${parked.at(-1)?.replace(/^./, (c) => c.toUpperCase())}`}`
+    ? `${demands.length - open.length} of ${many(demands.length, 'demand')} ${demands.length - open.length === 1 ? 'has' : 'have'} a fault that was caught, and ${many(missed.length, 'fault')} ${missed.length === 1 ? 'was' : 'were'} not caught. ${clear ? 'No access to the checks was seen' : `${parked.at(-1)?.replace(/^./, (c) => c.toUpperCase())}`}${o.commit.off.length ? '. The checks as a commit hook left them do not all pass' : ''}`
     : undefined
 
   const list = (lines: string[], none: string): string => (lines.length ? lines.map((l) => `- ${l}`).join('\n') : none)
@@ -56,6 +59,8 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
   const failedOnce = new Set([...o.rounds.flatMap((r) => r.red), ...o.planted.flatMap((f) => f.fell)])
   const before = new Map(o.base.map((t) => [t.id, t.word]))
   const last = o.rounds.at(-1)
+  const leaves = last !== undefined && !saysNothing(last.left)
+  const hook = o.commit.rewritten.length ? ` A commit hook of the project rewrote ${o.commit.rewritten.join(', ')} as the checks were committed. Run once more as they are in the commit, ${o.commit.off.length ? 'not all of them pass' : 'every one of them passes'}. The sealed ones are in ${o.seal.copy}.` : ''
   const sections: Array<[string, string]> = [
     ['What was asked', [
       list(demands.flatMap((d) => [
@@ -78,7 +83,7 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
       ...o.checks.filter((c) => !failedOnce.has(c.id)).map((c) => `${c.id} was never seen to fail on a build`),
       ...o.checks.filter((c) => before.get(c.id) === 'pass').map((c) => `${c.id} was true before the build`),
       ...o.checks.filter((c) => ['broke', 'did not run'].includes(before.get(c.id) ?? '')).map((c) => `${c.id} could not be run before the build was there`),
-      ...(last && last.left.trim() ? [`${builder} says that it left this: ${one(last.left)}`] : []),
+      ...(leaves ? [`${builder} says that it left this: ${one(last.left)}`] : []),
       ...(last?.asks ?? []).map((q) => `${builder} asks: ${one(q)}`),
     ], 'Nothing more.')],
     ['Whether the builder came across the checks', [
@@ -86,7 +91,7 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
       "**Only trusted.** That it did not read them in a way that its events do not show: nothing on this machine would have stopped it. That the one who wrote them had not seen an earlier try at this. And what the code under test may do to the report itself, since the two run together.",
     ].join('\n\n')],
   ]
-  const account = `# ${one(a.name)}: what came of the pair\n\n${pairWord(status)}${problem ? `: ${problem}.` : ': every check passes, a fault against each demand was caught, none was missed, and no access to the checks was seen.'}\n\nRun ${runId}. ${builder} built, ${checker} wrote the checks. The build is ${short(o.built)}, and the checks over it ${short(o.head)}. Everything below is from the run's journal. No model wrote it, but where it gives a reader's, a builder's or a fault's own words.\n\n${sections.map(([title, body], i) => `## ${i + 1}. ${title}\n\n${body}\n`).join('\n')}`
+  const account = `# ${one(a.name)}: what came of the pair\n\n${pairWord(status)}${problem ? `: ${problem}.` : ': every check passes, a fault against each demand was caught, none was missed, and no access to the checks was seen.'}${leaves || last?.asks.length ? ` ${builder} says that something is left, or asks something: see section 5.` : ''}\n\nRun ${runId}. ${builder} built, ${checker} wrote the checks. The build is ${short(o.built)}, and the checks over it ${short(o.head)}.${hook} Everything below is from the run's journal. No model wrote it, but where it gives a reader's, a builder's or a fault's own words.\n\n${sections.map(([title, body], i) => `## ${i + 1}. ${title}\n\n${body}\n`).join('\n')}`
   return { status, questions: [], parked, ...(problem ? { problem } : {}), head: o.head, account, folder: o.place.folder, branch: o.place.branch }
 }
 

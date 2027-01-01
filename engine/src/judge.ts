@@ -42,18 +42,21 @@ export function commandProblem(command: string, kind: 'check' | 'build', onWindo
 
 // ---------- its environment ----------
 // A name looks like a key or a token when one of these is in it, or when one of its words is one of those below.
-const SECRET = /TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|COOKIE|BEARER/
+const SECRET = /TOKEN|SECRET|PASSW|PASSPHRASE|CREDENTIAL|COOKIE|BEARER|CONNECTION_?STRING|[^A-Z0-9]PWD$/
 const SECRET_WORD = /^(?:.*KEYS?|PASS|PAT|PW|AUTH|JWT)$/
 export function looksSecret(name: string): boolean {
   const up = name.toUpperCase()
   return SECRET.test(up) || up.split(/[^A-Z0-9]+/).some((w) => SECRET_WORD.test(w))
 }
 
+// An address with a password in it, under whatever name: `postgres://me:word@host`.
+const holdsPassword = (value: string | undefined): boolean => /:\/\/[^\s/:@]*:[^\s/@]+@/.test(value ?? '')
+
 // A seat's environment without what looks like a key or a token. `taken`: the names of all that was taken
 // out, what a seat does not get either included. The value of a name that looks like one is never read.
 export function commandEnv(from: NodeJS.ProcessEnv = process.env): { env: NodeJS.ProcessEnv; taken: string[] } {
   const names = Object.keys(from)
-  const env = seatEnv([], Object.fromEntries(names.filter((k) => !looksSecret(k)).map((k) => [k, from[k]])))
+  const env = seatEnv([], Object.fromEntries(names.filter((k) => !looksSecret(k) && !holdsPassword(from[k])).map((k) => [k, from[k]])))
   return { env, taken: names.filter((k) => !Object.hasOwn(env, k)).sort() }
 }
 

@@ -213,10 +213,10 @@ if (args.build !== 'none') {
 
 // ---------- the end ----------
 phase('End')
-const whole = await step('commit the checks', { seal, head })
-if (whole.failed) return stop('faults', { problem: `the checks could not be committed: ${whole.failed}` })
+const whole = await step('commit the checks', { seal, checks, head })
+if (whole.failed ?? whole.unknown) return stop('faults', { problem: `the checks could not be committed: ${whole.failed ?? whole.unknown}` })
 const seen = await step('look', { seal, base: place.base, head, but: place.but, told })
 const built = head
 head = whole.head
-const end = await step('account', { cover, place, seal, checks, base: base.told, rounds, built, head, planted, seen })
+const end = await step('account', { cover, place, seal, checks, base: base.told, rounds, built, head, commit: whole, planted, seen })
 return end.failed ? stop('faults', { problem: `the account could not be written: ${end.failed}` }) : end

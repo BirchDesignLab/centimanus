@@ -296,15 +296,17 @@ test('a command that cannot be run is refused with its reason', () => {
 })
 
 test('what looks like a key or a token is taken out by its name, and its value is never read', () => {
-  const secret = ['GITHUB_TOKEN', 'GH_TOKEN', 'npm_config_//registry.npmjs.org/:_authToken', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'STRIPE_KEY', 'DB_PASSWORD', 'PGPASSFILE_PASS', 'GITLAB_PAT', 'SSH_AUTH_SOCK', 'SESSION_COOKIE', 'GOOGLE_APPLICATION_CREDENTIALS', 'MY_JWT', 'SSHKEYS']
+  const secret = ['GITHUB_TOKEN', 'GH_TOKEN', 'npm_config_//registry.npmjs.org/:_authToken', 'AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY', 'STRIPE_KEY', 'DB_PASSWORD', 'PGPASSFILE_PASS', 'GITLAB_PAT', 'SSH_AUTH_SOCK', 'SESSION_COOKIE', 'GOOGLE_APPLICATION_CREDENTIALS', 'MY_JWT', 'SSHKEYS', 'MYSQL_PWD', 'AZURE_STORAGE_CONNECTION_STRING', 'DbConnectionString']
   const plain = ['PATH', 'Path', 'PWD', 'OLDPWD', 'HOME', 'USERPROFILE', 'KEYBOARD_LAYOUT', 'PATHEXT', 'COMPUTERNAME', 'AUTHOR', 'PASSED', 'CENTIMANUS_DATA', 'PATTERN']
   for (const k of secret) assert.equal(looksSecret(k), true, k)
   for (const k of plain) assert.equal(looksSecret(k), false, k)
-  const all: NodeJS.ProcessEnv = { PATH: '/bin', CLAUDE_CODE_ENTRYPOINT: 'cli' }
+  const addresses = { DATABASE_URL: 'postgres://me:word@db.local/shop', CACHE: 'see redis://:word@host' }
+  const kept = { REGISTRY: 'https://registry.local:4873/@scope/a', MAIL: 'mailto:me@example.invalid', SITE: 'https://me@example.invalid/' }
+  const all: NodeJS.ProcessEnv = { PATH: '/bin', CLAUDE_CODE_ENTRYPOINT: 'cli', ...addresses, ...kept }
   for (const k of secret) Object.defineProperty(all, k, { enumerable: true, get: () => { throw new Error(`read ${k}`) } })
   const got = commandEnv(all)
-  assert.deepEqual(got.env, { PATH: '/bin' })
-  assert.deepEqual(got.taken, ['CLAUDE_CODE_ENTRYPOINT', ...secret].sort())
+  assert.deepEqual(got.env, { PATH: '/bin', ...kept })
+  assert.deepEqual(got.taken, ['CLAUDE_CODE_ENTRYPOINT', ...Object.keys(addresses), ...secret].sort())
 })
 
 test('the command itself gets none of them, and its exit code comes back', async () => {

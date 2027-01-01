@@ -37,9 +37,10 @@ export const FEWEST = 6
 export const MOST_DEMANDS = 12
 const MOST_MIN = 30
 // How often each command runs at most in a pair of so many demands that nobody has to answer: the checks twice on what
-// is there first, both on the build and its two rounds of fixing, before the faults, with each, and after them.
+// is there first, both on the build and its two rounds of fixing, before the faults, with each, and after them, and
+// once more where a commit hook rewrote the checks.
 export function runsOf(demands: number, build: string): { check: number; build: number } {
-  const both = 3 + (build === 'none' ? 0 : demands + 2)
+  const both = 3 + 1 + (build === 'none' ? 0 : demands + 2)
   return { check: 2 + both, build: build === 'none' ? 0 : both }
 }
 
@@ -168,7 +169,8 @@ export function pairSays(a: PairArgs, goesOn: boolean, repo: string): string[] {
   return [
     `The engine runs ${none ? 'this command' : 'these two commands'} itself, on your machine, with your rights and no sandbox, on code that the two seats wrote: --check: ${a.check}${none ? '' : ` ; --build: ${a.build}`}`,
     goesOn ? `Each run is ended after ${a.checkMin} minutes` : `At most ${runs.check} runs of the first${none ? '' : ` and ${runs.build} of the second`} without you, each ended after ${a.checkMin} minutes. Going on from a stop does again what was not known there, and an answer is one more round: both add to that`,
-    `They get your environment without what looks like a key or a token and without the two vendors' own names${taken.length ? `: ${taken.join(', ')}` : ', of which there is none now'}`,
+    `They get your environment without what looks like a key or a token and without the two vendors' own names${taken.length ? `: ${taken.join(', ')}` : ', of which there is none now'}. A secret under another name, or in a file, is not known for one: what else is in there they get`,
+    ...(process.platform === 'win32' && `${a.check}${a.build}`.includes("'") ? ['There is a single quote in a command. On Windows they do not hold words together, and the program is given them as they are: use double quotes'] : []),
     `${VENDORS[a.builds].name} builds, in a second folder ${goesOn ? 'that is there' : 'that is made'} beside the repository: ${a.folder}, on branch ${a.made}. ${VENDORS[challenger(a.builds)].name} writes the checks. The folder and its branch are not removed`,
     ...(lacks.length ? [`${lacks.join(' and ')} ${lacks.length > 1 ? 'are' : 'is'} in ${repo} and ${goesOn ? 'not' : 'will not be'} in the second folder, so what needs ${lacks.length > 1 ? 'them' : 'it'} fails there. ${goesOn ? 'Link or install that there first' : 'Name that in worktree.symlinkDirectories in .claude/settings.json of the main checkout and it is linked, or install it there by hand when the pair stops for it'}`] : []),
     ...(goesOn ? [] : [`Usually ${usual} paid calls, at most ${most} without you. Each answer of yours at a stop can add one, inside the cap`]),
@@ -179,6 +181,8 @@ export function pairSays(a: PairArgs, goesOn: boolean, repo: string): string[] {
 }
 
 // ---------- two readings, laid together ----------
+// The words of a model that has nothing to say.
+export const saysNothing = (s: string): boolean => /^(?:none|nothing|no|n\/?a|[-\u2013\u2014]+)?[.!]?$/i.test(s.trim())
 export type Reading = { lines: Array<{ says: string; example: string }>; asks: string[] }
 export type Sorted = { demands: Array<{ says: string; from: string[] }>; differ: Array<{ question: string; from: string[] }> }
 export type Line = { id: string; says: string; example: string }
