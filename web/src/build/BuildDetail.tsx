@@ -77,7 +77,7 @@ function useRest(view: WorkView, s: WorkStep | undefined, stale: Stale | null, o
   return {
     acts: (mends || reviews) && (
       <>
-        {mends && <MendStep at={at} step={step} mend={mend} onChanged={onChanged} />}
+        {mends && <MendStep at={at} step={step} mend={mend} dest={destOf(view, s)} onChanged={onChanged} />}
         {reviews && <ReviewStep at={at} step={step} review={review} dest={destOf(view, s)} onChanged={onChanged} />}
       </>
     ),

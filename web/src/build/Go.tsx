@@ -11,7 +11,7 @@ import { goClear, goStop, isPaired, onPairing, sayDone, sayRule } from '../api.t
 import { PairingForm } from '../Wire.tsx'
 import { doAct, goOn, lookAt, readLeft, type, useBox, useLefts, useRefusedKey } from './goStore.ts'
 import type { Box } from './goStore.ts'
-import { answerAsked, busyWords, decisionsAsked, elsewhere, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, reviewAsked, stepAsked, thenAsked, vendorName } from './goWords.ts'
+import { answerAsked, busyWords, decisionsAsked, elsewhere, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, pushed, reviewAsked, stepAsked, thenAsked, vendorName } from './goWords.ts'
 import type { Dest, Fill, Rest, Stop } from './goWords.ts'
 import './build.css'
 
@@ -58,7 +58,7 @@ function Confirm({ id, box, act, dest, onStarted }: { id: string; box: Box; act:
     <div className="go__confirm">
       <h3>{look.title}</h3>
       <dl className="build__facts">
-        {lookRows(look).map(([name, lines]) => (
+        {lookRows(look, dest?.pull).map(([name, lines]) => (
           <div key={name}>
             <dt>{name}</dt>
             <dd>
@@ -166,7 +166,7 @@ export function StartStep({ at, step, fill, after = null, dest, onChanged }: { a
 }
 
 /** The step's red pull request mended. `mend`: null once it is no longer to be done, and only what came of it is said. */
-export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; mend: Rest['mend']; onChanged: () => void }) {
+export function MendStep({ at, step, mend, dest, onChanged }: { at: At; step: string; mend: Rest['mend']; dest: Dest; onChanged: () => void }) {
   const id = stepKey(at, step, 'mend')
   const box = useBox(id)
   return (
@@ -182,7 +182,7 @@ export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; 
             </div>
           )}
           <LookFirst id={id} box={box} again={box.seen !== null} step asked={() => mendAsked({ ...at, id: step }, mend.on === null, box)} />
-          <Confirm id={id} box={box} act="Mend it" dest={null} onStarted={onChanged} />
+          <Confirm id={id} box={box} act="Mend it" dest={dest} onStarted={onChanged} />
         </>
       )}
       {!mend && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
@@ -200,7 +200,7 @@ export function ReviewStep({ at, step, review, dest, onChanged }: { at: At; step
     <section className="go" aria-label="Review the branch">
       {review && (
         <>
-          <p className="build__text">Its wave is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is pushed and a pull request is opened.</p>
+          <p className="build__text">Its wave is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is {pushed('pr', dest.pull)}.</p>
           {asks && (
             <>
               <p className="build__text">Who built this branch cannot be told from its runs.{review.builds && ` By the program, ${vendorName(review.builds)} builds this step.`} The one that does not review makes the fixes.</p>

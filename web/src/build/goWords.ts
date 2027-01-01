@@ -86,7 +86,7 @@ export function laterOf(e: Pick<RowEngine, 'script' | 'then'> | null | undefined
   const review = e?.script === REVIEW
   const was = e?.then === 'not said' ? 'That run was to push its branch or to open a pull request, and which of the two was not kept.' : ''
   if (!review && e?.script !== 'sdd-wave.js') return { asks: false, ticked: false, label: '', says: `${was && `${was} `}Going on from here pushes nothing. Once it is complete, push its branch by hand, in its folder. The engine does not look through that one first (npm run engine -- outgoing does):`, by: 'git push origin HEAD' }
-  const label = review ? 'When it approves, push the branch and open a pull request' : 'When it is complete, have the branch reviewed, and once approved push it and open a pull request'
+  const label = review ? 'When it approves, push the branch, and open a pull request if it has none' : 'When it is complete, have the branch reviewed, and once approved push it, and open a pull request if it has none'
   return { asks: true, ticked: e?.then === 'pr', label, says: e?.then === 'pr' ? 'That run was started to open a pull request. Without the tick nothing is pushed.' : `${was && `${was} `}Nothing is pushed unless you tick this.`, by: null }
 }
 
@@ -193,10 +193,11 @@ export function elsewhere(then: string | null, dest: Dest | null): string | null
 /** The button that starts it: the act and the most it may pay for. */
 export const goWords = (look: GoLook, act: string): string => `${act}, at most ${paidCalls(look.cap)}`
 
-const THEN: Record<string, string> = { pr: 'When it is complete, its branch is pushed and a pull request is opened', push: 'When it is complete, its branch is pushed' }
+// Where the branch goes: to the pull request that is open, or to a new one. Undefined: whether one is open is not known.
+export const pushed = (then: string, pull: number | null | undefined): string => (pull ? `pushed to pull request #${pull}` : then !== 'pr' ? 'pushed' : `pushed and a pull request is opened${pull === undefined ? ' if it has none' : ''}`)
 
-/** What would be started, a name and its lines. */
-export function lookRows(look: GoLook): [string, string[]][] {
+/** What would be started, a name and its lines. `pull`: the step's pull request that is open, or null; left out where it is not known. */
+export function lookRows(look: GoLook, pull?: number | null): [string, string[]][] {
   const rows: [string, string[]][] = [
     ['Folder', [look.repo, ...(look.folder ? [look.folder.made ? `Made now${look.folder.from ? `, from ${look.folder.from}` : ''}. It stays if you do not start.` : 'It was there already.'] : [])]],
     ['Branch', [`${look.branch ?? 'none'} at ${look.head?.slice(0, 12) ?? 'no commit'}`]],
@@ -204,7 +205,7 @@ export function lookRows(look: GoLook): [string, string[]][] {
     ['At most', [paidCalls(look.cap)]],
   ]
   if (look.follows) rows.push(['Goes on from', [`${look.follows.run}. Of its calls at most ${look.follows.answered} ${look.follows.answered === 1 ? 'is' : 'are'} answered from it and not made again`]])
-  rows.push(['Then', [look.then === null ? 'Nothing is pushed' : (THEN[look.then] ?? look.then)]])
+  rows.push(['Then', [look.then === null ? 'Nothing is pushed' : look.then === 'pr' || look.then === 'push' ? `When it is complete, its branch is ${pushed(look.then, pull)}` : look.then]])
   if (look.wait) rows.push(['Waits', ['It starts also when a window has no room, and waits for it']])
   if (look.notes.length > 0) rows.push(['Notes', look.notes])
   if (look.notChecked.length > 0) rows.push(['Not checked yet', look.notChecked])

@@ -407,7 +407,7 @@ test('a red pull request is mended from its step and from what waits: who does i
   assert.match(await b.detail(stood({ ...RED, conflicts: 'yes' })), /Claude settles its conflicts/)
   await b.store.lookAt(box('mend'), { what: { step: WHAT.what.step, mend: true } })
   const d = await b.detail(red)
-  assert.match(d, /its branch is pushed/)
+  assert.match(d, /its branch is pushed to pull request #7</)
   assert.match(d, /<details><summary>The whole brief, with the logs that are in it<\/summary><pre>Mend it\.\n&lt;script&gt;/)
   assert.match(d, />Mend it, at most 1 paid call</)
   await Promise.all([b.store.goOn(box('mend'), () => {}), b.store.goOn(box('mend'), () => {})])
@@ -425,6 +425,16 @@ test("a complete wave's branch is reviewed from its step; one that is approved s
   assert.match(approved, /not reviewed from here: engine runs: review en_review approved/)
   assert.match(approved, /engine -- outgoing --repo C:\/work\/example-b-a<.*git -C C:\/work\/example push --no-follow-tags.*gh pr create --base main --head b-a</s)
   assert.doesNotMatch(approved, /Look first|engine -- review/)
+})
+
+test('where a pull request is open, what is pushed goes to that one, by its number, and none is said to be opened', async (t) => {
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr' }, ticket: 'the-ticket' }) })
+  const red: With = { ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: RED } }
+  await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
+  const d = await b.detail(red)
+  assert.match(d, /Once it approves, the branch is pushed to pull request #7\..*<dt>Then<\/dt><dd><p class="build__text">When it is complete, its branch is pushed to pull request #7</s)
+  assert.doesNotMatch(d, /pull request is opened/)
+  assert.match(await b.detail(UNREVIEWED), /Once it approves, the branch is pushed and a pull request is opened\./)
 })
 
 test('who reviews is asked on the page once the engine cannot tell who built, with who built it by the program; it is never chosen for the person', async (t) => {
@@ -501,7 +511,7 @@ test('going on says what comes after: ticked where that run was to open a pull r
   const ticked = /type="checkbox"[^>]*checked=""/
   const wave = await on('sdd-wave.js', 'pr')
   assert.match(wave, ticked)
-  assert.match(wave, /have the branch reviewed, and once approved push it and open a pull request/)
+  assert.match(wave, /have the branch reviewed, and once approved push it, and open a pull request if it has none</)
   const unsure = await on('sdd-wave.js', 'not said')
   assert.doesNotMatch(unsure, ticked)
   assert.match(unsure, /type="checkbox".*which of the two was not kept\. Nothing is pushed unless you tick this/s)
@@ -514,7 +524,7 @@ test('going on says what comes after: ticked where that run was to open a pull r
   // The tick goes along, and the look says what comes after before there is a button.
   const id = JSON.stringify(['run', RUN])
   await b.store.lookAt(id, { what: { run: RUN, cap: 3, push: true } })
-  assert.match(await on('sdd-wave.js', 'pr'), /a pull request is opened.*>Go on, at most 3 paid calls</s)
+  assert.match(await on('sdd-wave.js', 'pr'), /a pull request is opened if it has none<.*>Go on, at most 3 paid calls</s)
   b.store.type(id, { push: false })
   const off = await on('sdd-wave.js', 'pr')
   assert.doesNotMatch(off, ticked)
