@@ -118,9 +118,10 @@ async function controls(port: number): Promise<void> {
   const tide = { project: 'tide-log', program: 'first-release' }
   const now = await view('tide-log', 'first-release')
   assert.deepEqual(now.steps.map((s) => [s.step, s.mend?.answer ?? null, s.review?.answer ?? null]), [['charts', 'clear', null], ['sync', null, 'clear'], ['export', null, null]])
-  const row = ((await (await fetch(`http://127.0.0.1:${port}/api/inbox`)).json()) as { rows: { id: string; engine: { then: string | null } | null }[] }).rows.find((r) => r.id === 'en_demothen1')
+  assert.match(now.steps[2]?.eligibility.reason ?? '', /en_demothen00000001 ended without finishing \(capped\)/)
+  const row = ((await (await fetch(`http://127.0.0.1:${port}/api/inbox`)).json()) as { rows: { id: string; engine: { then: string | null } | null }[] }).rows.find((r) => r.id === 'en_demothen00000001')
   assert.equal(row?.engine?.then, 'pr')
-  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true }, 8, 'pr'], [{ run: 'en_demothen1', cap: 4, push: true }, 4, 'pr']] as const) {
+  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true }, 8, 'pr'], [{ run: 'en_demothen00000001', cap: 4, push: true }, 4, 'pr']] as const) {
     const look = await post('/api/go/look', { what })
     assert.ok(look.ticket, JSON.stringify(look))
     assert.deepEqual([look.look?.cap, look.look?.then, 'mend' in what === (look.look?.brief ?? '').includes('the evening tide')], [cap, then, true])

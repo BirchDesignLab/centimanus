@@ -52,7 +52,7 @@ const STOPPED = [
   { ...ASKING, script: 'sdd-wave.js', ago: 52, end: { how: 'returned', next: 'answer', outcome: { what: 'stopped', stopPoint: 'implementer', task: 4, questions: 1, problem: ASKING.question } } },
   { ...DIED, script: 'brief.js', ago: 34, end: null },
   { id: 'en_democap1', script: 'sdd-wave.js', ago: 61, end: { how: 'capped' } },
-  { id: 'en_demothen1', folder: 'C:/work/tide-log-export', script: 'sdd-wave.js', ago: 62, end: { how: 'capped' }, launch: { goesOn: true, review: 'npm run engine -- review --repo C:/work/tide-log-export --plan docs/plans/first-release.md --cap 8 --then pr' } },
+  { id: 'en_demothen00000001', folder: 'C:/work/tide-log-export', script: 'sdd-wave.js', ago: 62, end: { how: 'capped' }, launch: { goesOn: true, review: 'npm run engine -- review --repo C:/work/tide-log-export --plan docs/plans/first-release.md --cap 8 --then pr' } },
   { id: 'en_demoended1', script: 'sdd-task.js', ago: 63, end: { how: 'threw', error: 'the script could not read the brief' } },
   { id: 'en_demoparked1', script: 'sdd-wave.js', ago: 65, end: { how: 'returned', next: 'new-wave', outcome: { what: 'parked', task: 2, parked: 1 } }, result: { status: 'parked', stop: { task: 2, status: 'parked', parked: PARKED } } },
   { id: 'en_demoruler1', script: 'sdd-task.js', ago: 67, end: { how: 'returned', next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler-review', escalated: 2, parked: 1 } }, result: stopped('ruler-review', { escalated: FOUND, parked: PARKED }) },

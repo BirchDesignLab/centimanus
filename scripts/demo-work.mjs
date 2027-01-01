@@ -189,7 +189,7 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
       project: 'tide-log',
       written: start - DAY,
       program: TIDE,
-      prs: [{ ...pr('tide-log', 21, 'charts', 'OPEN'), headRefOid: HEAD }],
+      prs: [{ ...pr('tide-log', 21, 'charts', 'OPEN'), url: 'https://github.com/example/tide-log/pull/21', headRefOid: HEAD }],
       tip: HEAD,
       runs: { charts: [run('en_democharts1', {})], sync: [run('en_demosync1', {})] },
       statements: [],

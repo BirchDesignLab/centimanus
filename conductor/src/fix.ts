@@ -248,7 +248,7 @@ export function fix(argv: string[], io: Io): number {
     const tip = tipOf(folder, step.branch ?? '')
     if (standing.head === null) against.push(`gh did not say which commit pull request #${pr.number} stands at, so whether the folder is at it is not known`)
     else if (against.length === 0 && !tip.known) against.push(tip.why)
-    else if (against.length === 0 && tip.known && tip.value !== standing.head) against.push(`${folder} is at ${tip.value.slice(0, 12)}, and pull request #${pr.number} at ${standing.head.slice(0, 12)}. If the folder is behind: ${pull}`, `If it is ahead (a push that failed), push that first: ${push}`)
+    else if (against.length === 0 && tip.known && tip.value !== standing.head) against.push(`${folder} is at ${tip.value.slice(0, 12)}, and pull request #${pr.number} at ${standing.head.slice(0, 12)}. If the folder is behind: ${pull}`, `If it is ahead (a push that failed), push that first, unless the engine held it back for what is in it: ${push}`)
     print({
       ok: true, project, program: program.name, step: step.id, record, version: kept.id, split: kept.split ?? null,
       file, digest, brief: body, args: engineArgs(mend, program).args,

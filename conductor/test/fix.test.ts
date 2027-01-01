@@ -467,7 +467,7 @@ test('fix --json: what stands against a start: no folder, another branch, anothe
   stands(w, HEAD)
   assert.equal(against(), '')
   stands(w, 'f'.repeat(40))
-  assert.match(against(), new RegExp(`is at ffffffffffff, and pull request #12 at ${HEAD.slice(0, 12)}\\. If the folder is behind: git -C ${w.folder} pull --ff-only origin site-a\nIf it is ahead \\(a push that failed\\), push that first: git -C ${w.folder} push origin site-a$`))
+  assert.match(against(), new RegExp(`is at ffffffffffff, and pull request #12 at ${HEAD.slice(0, 12)}\\. If the folder is behind: git -C ${w.folder} pull --ff-only origin site-a\nIf it is ahead \\(a push that failed\\), push that first, unless the engine held it back for what is in it: git -C ${w.folder} push origin site-a$`))
   fs.rmSync(path.join(w.folder, '.git', 'refs', 'heads', 'site-a'))
   assert.match(against(), /the commit of branch site-a is not known/)
   stands(w, HEAD)
