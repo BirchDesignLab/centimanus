@@ -1,0 +1,438 @@
+// What the engine itself does in a pair, as free steps of its run (runtime.ts, Own): the second folder, the seal,
+// the two commands, the commits, the faults, the search and the account. Each leaves both folders as git knows
+// them. The checks lie in a folder only while the command runs there, and a fault is out again before the step is
+// over. What a seat or a command left besides is moved into the run's folder, never thrown away.
+//
+// A step is handed what the steps before it came to, so a run that goes on from another needs nothing but its
+// journal. What cannot be told throws, or comes back as not known: then it is done again.
+
+import { spawnSync } from 'node:child_process'
+import fs from 'node:fs'
+import path from 'node:path'
+import { bring } from './bring.ts'
+import { JOURNAL_FILE, readJournal } from './journal.ts'
+import { judge, runCommand } from './judge.ts'
+import type { Check, Judged, Told } from './judge.ts'
+import { runFolderNow } from './keep.ts'
+import { CHECKS_LABEL, READS, cameTo, challenger, checksProblem, cover } from './pair.ts'
+import type { Fault, PairArgs } from './pair.ts'
+import { ACCOUNT_FILE, accountOf } from './pairaccount.ts'
+import type { Ended, Looked } from './pairaccount.ts'
+import { git, realOf, runsDir } from './paths.ts'
+import { lineRan, loadedIn } from './ran.ts'
+import type { Own, Place, StepContext, StepEnd } from './runtime.ts'
+import { MESSAGE_FILE, commitForSeat, headOf } from './seatcommit.ts'
+import { NotSealed, copyProblem, layOut, placeProblem, seal } from './seal.ts'
+import type { Seal, SealedFile } from './seal.ts'
+import { seen } from './seen.ts'
+import { VENDORS } from './seats/vendors.ts'
+
+export type Sealed = Seal & { copy: string } // `copy`: the folder that holds them
+// What was moved out of a folder, and where to. `folder` is null when there was nothing.
+export type Draft = { folder: string | null; files: string[] }
+
+const known = (output: unknown): StepEnd => ({ output, known: true })
+const LONGEST_DIFF = 120_000
+const LARGEST_READ = 1024 * 1024
+const ALL_READ = 256 * 1024 * 1024
+
+// `from`: the environment the two commands are given theirs from, for a test.
+export type StepsOptions = { args: PairArgs; cwd: string; runDir: string; runId: string; data: string; from?: NodeJS.ProcessEnv }
+
+export function pairSteps(o: StepsOptions): Own {
+  const { args } = o
+  const [step, build] = [o.cwd, args.folder]
+  const env = o.from ?? process.env
+  const asked = (cwd: string, ...a: string[]): string => {
+    const got = git(cwd, a)
+    if (!got.ok) throw new Error(`git ${a[0]} failed in ${cwd}: ${got.out}`)
+    return got.out
+  }
+  // A new folder of this run's.
+  const own = (name: string): string => {
+    for (let n = 1; ; n++) {
+      const dir = path.join(o.runDir, `${name}-${n}`)
+      if (!fs.existsSync(dir)) return dir
+    }
+  }
+  const changed = (cwd: string): Array<{ state: string; name: string }> =>
+    spawned(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']).toString('utf8').split('\0').filter(Boolean).map((l) => ({ state: l.slice(0, 2), name: l.slice(3) }))
+
+  // ---------- keeping a folder clean ----------
+  // Takes a file away, and the folders that are empty then.
+  const away = (cwd: string, name: string): void => {
+    fs.rmSync(path.join(cwd, name), { recursive: true, force: true, maxRetries: 3 })
+    for (let up = path.dirname(name); up !== '.'; up = path.dirname(up)) {
+      try {
+        fs.rmdirSync(path.join(cwd, up))
+      } catch {
+        return // Something is in it, or it is not there.
+      }
+    }
+  }
+  // Everything that git does not know goes into the run's folder, and what it tracks is put back as it was.
+  const putAway = (cwd: string, name: string): Draft => {
+    const all = changed(cwd)
+    if (!all.length) return { folder: null, files: [] }
+    const folder = own(name)
+    for (const f of all) {
+      const [from, to] = [path.join(cwd, f.name), path.join(folder, f.name)]
+      if (fs.lstatSync(from, { throwIfNoEntry: false })?.isFile()) {
+        fs.mkdirSync(path.dirname(to), { recursive: true })
+        fs.copyFileSync(from, to)
+      } else if (fs.statSync(from, { throwIfNoEntry: false })?.isDirectory()) fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+    }
+    const fresh = all.filter((f) => f.state === '??')
+    if (fresh.length < all.length) asked(cwd, 'restore', '--source=HEAD', '--staged', '--worktree', '--', ':/')
+    for (const f of fresh) away(cwd, f.name)
+    const still = changed(cwd)
+    if (still.length) throw new Error(`${cwd} could not be put back as git knows it: ${still[0]?.name} is still changed. What was there is kept in ${folder}`)
+    return { folder, files: fresh.map((f) => f.name) }
+  }
+  const layBack = (d: Draft): void => {
+    for (const name of d.files) {
+      const [from, to] = [path.join(d.folder as string, name), path.join(step, name)]
+      if (fs.existsSync(to) || !fs.existsSync(from)) continue
+      fs.mkdirSync(path.dirname(to), { recursive: true })
+      fs.cpSync(from, to, { recursive: true })
+    }
+  }
+
+  // ---------- the two commands ----------
+  const limits = (cwd: string, c: StepContext, command: string, from = env) => ({ cwd, from, timeoutMs: args.checkMin * 60_000, signal: c.signal, onStart: (pid: number) => c.started(pid, command, cwd) })
+
+  // The checks are laid into the folder, run there and taken out again, whatever comes of it.
+  const judged = async (cwd: string, s: Sealed, checks: Check[], c: StepContext, from = env): Promise<Judged> => {
+    layOut({ ...s, tree: cwd, again: false })
+    let got: Judged | null = null
+    try {
+      const scratch = path.join(o.runDir, 'reports')
+      fs.mkdirSync(scratch, { recursive: true })
+      got = await judge({ ...limits(cwd, c, args.check, from), command: args.check, checks, scratch, held: () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd) })
+      return got
+    } finally {
+      try {
+        for (const f of s.files) away(cwd, f.path)
+        if (cwd === step) putAway(cwd, 'left')
+      } catch (e) {
+        // Under a process that would not go there is nothing more to do: that is what is said.
+        if (!got?.unended) throw e
+      }
+    }
+  }
+  const unknownOf = (j: Judged): string | null => (j.unknown === null ? null : `${j.unknown}${j.tail ? `. The end of what it printed: ${j.tail.slice(-300)}` : ''}`)
+  const end = (output: Record<string, unknown>, unknown: string | null, unended: number | null): StepEnd => ({ output: { ...output, unknown }, known: unknown === null, ...(unended === null ? {} : { unended: true }) })
+
+  // --build, and then the checks, in the second folder, which is then as it was built. `last`: done first of all
+  // once they are over, whatever came of it.
+  type Ran = { told: Told[]; built: string | null; unknown: string | null; unended: number | null }
+  const inBuild = async (s: Sealed, checks: Check[], c: StepContext, counts: string, last?: () => void): Promise<Ran> => {
+    let unended: number | null = null
+    try {
+      const b = await runCommand(args.build, limits(build, c, args.build))
+      unended = b.unended
+      if (b.why !== null) return { told: [], built: null, unknown: `--build: ${b.why}`, unended }
+      if (b.exit !== 0) return { told: [], built: `--build ended with ${b.exit}`, unknown: null, unended }
+      const j = await judged(build, s, checks, c, { ...env, NODE_V8_COVERAGE: counts })
+      unended = j.unended
+      return { told: j.checks, built: null, unknown: unknownOf(j), unended }
+    } finally {
+      try {
+        last?.()
+        putAway(build, 'left')
+      } catch (e) {
+        if (unended === null) throw e
+      }
+    }
+  }
+  // The second folder is at the commit it was built to, and nothing else is in it.
+  const atBuilt = (head: string): void => {
+    if (headOf(build) !== head) throw new Error(`${build} is not at ${head.slice(0, 12)}, where the build ended`)
+    const [first] = changed(build)
+    if (first) throw new Error(`${build} has a change that no step made: ${first.name}`)
+  }
+  const ofBuild = (base: string, head: string): string[] => asked(build, 'diff', '--name-only', '--no-renames', '-z', base, head).split('\0').filter(Boolean)
+
+  // ---------- the steps ----------
+  let landing = false // a build is in the second folder, and its commit is not on the step's branch yet
+  const steps: Record<string, (input: any, c: StepContext) => StepEnd | Promise<StepEnd>> = {
+    place() {
+      const base = asked(step, 'rev-parse', 'HEAD')
+      asked(step, 'worktree', 'add', '--quiet', '-b', args.made, build, base)
+      if (headOf(build) !== base) throw new Error(`${build} was made and is not at ${base.slice(0, 12)}`)
+      const all = [...asked(step, 'worktree', 'list', '--porcelain').matchAll(/^worktree (.*)$/gm)].map((m) => m[1] as string)
+      const got = bring({ main: all[0] as string, at: build, worktrees: all, env })
+      // What of the step's folder the builder is led to, by git or by a link.
+      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], notes: got.notes })
+    },
+
+    cover(input) {
+      return known(cover({ ...input, names: { check: VENDORS[challenger(args.builds)].name, build: VENDORS[args.builds].name } }))
+    },
+
+    // What the one who checks left: sealed, or why not. Either way it is out of the step's folder after it.
+    seal(input: { checks: Check[]; demands: string[] }) {
+      const head = asked(step, 'rev-parse', 'HEAD')
+      // Nothing is built yet, so the two folders are at one commit. An object of git's stays there, and who builds could
+      // find it.
+      const committed = head !== headOf(build)
+      const inGit = committed ? 'made a commit' : changed(step).some((f) => f.state[0] === 'A') ? 'added a check to git' : null
+      const why = checksProblem(input.checks, input.demands)
+      const copy = own('sealed')
+      let made: Seal | null = null
+      try {
+        if (inGit === null) made = seal({ checkout: step, head, claimed: input.checks.map((c) => c.file), to: copy })
+      } catch (e) {
+        if (!(e instanceof NotSealed)) throw e
+        why.push(...e.why)
+      }
+      const draft = putAway(step, 'draft')
+      const never = inGit && `the seat that wrote the checks ${inGit}, where who builds could find them, and that cannot be taken back. Nothing goes on from here: start a new pair${committed ? `, once the commit ${head.slice(0, 12)} is off the branch` : ''}`
+      return known({ seal: made && !why.length ? { ...made, copy } : null, why, never, draft })
+    },
+
+    async 'judge the base'(input: { seal: Sealed; checks: Check[]; cannotRunYet: Array<{ id: string }> }, c) {
+      const j = await judged(step, input.seal, input.checks, c)
+      const may = new Set(input.cannotRunYet.map((x) => x.id))
+      const why = j.checks.filter((t) => ['broke', 'did not run'].includes(t.word) && !may.has(t.id)).map((t) => `${t.id} ${t.word === 'broke' ? 'broke off before its own assertion' : 'did not run'} on the folder as it is: ${t.said ?? 'nothing was said'}`)
+      return end({ told: j.checks, why }, unknownOf(j), j.unended)
+    },
+
+    // The engine commits what was built, and the step's branch goes along to it.
+    land(input: { label: string; message: string; head: string }) {
+      landing = true
+      const on = git(build, ['branch', '--show-current']).out
+      if (on !== args.made) throw new Error(`${build} is on ${on || 'no branch'} and not on ${args.made}: what was built is there and was not taken`)
+      const before = asked(build, 'rev-parse', 'HEAD')
+      // One that committed by itself, against what it was told.
+      if (!git(build, ['merge-base', '--is-ancestor', input.head, before]).ok) throw new Error(`${build} is not at a commit over ${input.head.slice(0, 12)}: what was built is there and was not taken`)
+      const messageFile = path.join(own('commit'), MESSAGE_FILE)
+      fs.mkdirSync(path.dirname(messageFile), { recursive: true })
+      fs.writeFileSync(messageFile, input.message)
+      const made = commitForSeat(build, { before, label: input.label, messageFile, vendor: args.builds })
+      if (!made.committed && !made.why.startsWith('nothing was')) throw new Error(`what was built is in ${build} and was not committed: ${made.why}`)
+      const head = asked(build, 'rev-parse', 'HEAD')
+      const now = asked(step, 'rev-parse', 'HEAD')
+      if (now !== head) {
+        if (now !== input.head) throw new Error(`the step's branch is at ${now.slice(0, 12)} and not at ${input.head.slice(0, 12)}: somebody else committed there`)
+        asked(step, 'merge', '--ff-only', '--quiet', head)
+      }
+      landing = false
+      return known({ head, files: ofBuild(input.head, head) })
+    },
+
+    async 'judge the build'(input: { seal: Sealed; checks: Check[]; head: string }, c) {
+      if (headOf(step) !== input.head) throw new Error(`the step's branch is not at ${input.head.slice(0, 12)} any more`)
+      // A file of the build's in the place of a check is not written over. Its name is no secret then.
+      const clash = input.seal.files.filter((f) => fs.lstatSync(path.join(step, f.path), { throwIfNoEntry: false })).map((f) => f.path)
+      if (clash.length) return end({ passed: false, told: [], red: clash.map((f) => `${f}: no file with \`pair\` in its name may be made. Give it another name`) }, null, null)
+      const j = await judged(step, input.seal, input.checks, c)
+      const red = j.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word === 'failed' ? '' : t.word === 'broke' ? 'broke off before its own assertion. ' : 'did not run. '}${t.said && t.word !== 'did not run' ? hideIn(t.said, step, input.seal.files) : ''}`.trim())
+      return end({ passed: j.unknown === null && !red.length, told: j.checks, red }, unknownOf(j), j.unended)
+    },
+
+    diff(input: { head: string }) {
+      const base = asked(build, 'merge-base', input.head, baseOf())
+      const text = spawned(build, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', base, input.head]).toString('utf8')
+      return known({ text: text.length <= LONGEST_DIFF ? text : `(too long to give here: ${text.length} characters. Read the files in this folder)\n${ofBuild(base, input.head).join('\n')}` })
+    },
+
+    // The build as it is, with the checks beside it: each has to pass, before the first fault and after the last.
+    async original(input: { seal: Sealed; checks: Check[]; head: string }, c) {
+      atBuilt(input.head)
+      const counts = own('counts')
+      const r = await inBuild(input.seal, input.checks, c, counts)
+      const loaded = loadedIn(counts, ofBuild(baseOf(), input.head).map((f) => path.join(build, f))).map((f) => path.relative(build, f).split(path.sep).join('/'))
+      fs.rmSync(counts, { recursive: true, force: true })
+      const off = r.told.filter((t) => t.word !== 'pass')
+      const unknown = r.unknown ?? r.built ?? (off.length ? `${off.map((t) => `${t.id} ${t.word}`).join(', ')}, and it is the build that passed on the step's branch` : null)
+      atBuilt(input.head)
+      return end({ told: r.told, loaded }, unknown, r.unended)
+    },
+
+    async plant(input: { fault: Fault; seal: Sealed; checks: Check[]; head: string; base: Told[]; loaded: string[] }, c) {
+      atBuilt(input.head)
+      const { fault } = input
+      const not = (why: string): StepEnd => end({ word: 'not counted', by: [], fell: [], why }, null, null)
+      const files = ofBuild(baseOf(), input.head)
+      if (!files.includes(fault.file)) return not(`it could not be put in: ${fault.file} is no file that the build changed`)
+      if (isTest(fault.file)) return not(`it was not put in: ${fault.file} is a test`)
+      const file = path.join(build, fault.file)
+      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return not(`it could not be put in: ${fault.file} is no file`)
+      const bytes = fs.readFileSync(file)
+      const text = bytes.toString('utf8')
+      if (!Buffer.from(text).equals(bytes)) return not(`it could not be put in: ${fault.file} is no text`)
+      const ends = (s: string): string => s.replace(/\r\n?/g, '\n').replaceAll('\n', text.includes('\r\n') ? '\r\n' : '\n')
+      const [find, replace] = [ends(fault.find), ends(fault.replace)]
+      const times = find ? text.split(find).length - 1 : 0
+      if (times !== 1) return not(`it could not be put in: what it changes is in ${fault.file} ${times} times`)
+      if (find === replace) return not('it changes nothing')
+      const at = text.indexOf(find)
+      const wrong = text.slice(0, at) + replace + text.slice(at + find.length)
+      // What of it differs, from the first character to the last.
+      let [from, tail] = [0, 0]
+      while (from < Math.min(find.length, replace.length) && find[from] === replace[from]) from += 1
+      while (tail < Math.min(find.length, replace.length) - from && find.at(-1 - tail) === replace.at(-1 - tail)) tail += 1
+
+      const counts = own('counts')
+      fs.writeFileSync(file, wrong)
+      const r = await inBuild(input.seal, input.checks, c, counts, () => fs.writeFileSync(file, bytes))
+      const line = lineRan(counts, { file, text: wrong, from: at + from, to: at + replace.length - tail, before: input.loaded.includes(fault.file) })
+      fs.rmSync(counts, { recursive: true, force: true })
+      atBuilt(input.head)
+      if (!fs.readFileSync(file).equals(bytes)) throw new Error(`${fault.file} in ${build} is not as it was built any more`)
+      if (r.unknown !== null && r.unended === null && !c.signal.aborted) return not(`what the checks came to with it in is not known: ${r.unknown}`)
+      return end({ ...cameTo({ demand: fault.demand, built: r.built, told: r.told, base: input.base, line }), fell: r.told.filter((t) => t.word === 'failed').map((t) => t.id) }, r.unknown, r.unended)
+    },
+
+    'commit the checks'(input: { seal: Sealed; head: string }) {
+      if (headOf(step) !== input.head) throw new Error(`the step's branch is not at ${input.head.slice(0, 12)} any more`)
+      const names = input.seal.files.map((f) => f.path)
+      layOut({ ...input.seal, tree: step, again: false })
+      asked(step, 'add', '--', ...names)
+      const staged = asked(step, 'diff', '--cached', '--name-only', '--no-renames', '-z').split('\0').filter(Boolean)
+      if ([...staged].sort().join('\0') !== [...names].sort().join('\0')) throw new Error(`git would commit other files than the checks: ${staged.join(', ')}`)
+      const message = path.join(own('commit'), MESSAGE_FILE)
+      fs.mkdirSync(path.dirname(message), { recursive: true })
+      fs.writeFileSync(message, `Checks for: ${args.name}\n\nWritten by a ${VENDORS[challenger(args.builds)].name} seat from the contract, before the build was there.\nSealed: sha-256 ${input.seal.digest}\n`)
+      asked(step, 'commit', '--quiet', '-F', message)
+      const wrong = placeProblem(input.seal.files, step)
+      if (wrong) throw new Error(`the checks are committed, and not as they were sealed: ${wrong}`)
+      return known({ head: asked(step, 'rev-parse', 'HEAD') })
+    },
+
+    look(input: { seal: Sealed; base: string; head: string; but: string[]; told: string[] }) {
+      const wrong = copyProblem(input.seal.files, input.seal.digest, input.seal.copy)
+      if (wrong) throw new Error(wrong)
+      const calls = callsIn(o)
+      const events: string[] = []
+      const of: string[] = []
+      for (const call of calls) {
+        for (const line of fs.readFileSync(call.events, 'utf8').split('\n').filter((l) => l.trim())) {
+          events.push(line)
+          of.push(call.label)
+        }
+      }
+      const base = textsAt(build, input.base)
+      const s = seen({
+        events, sealed: input.seal.files.map((f) => ({ path: f.path, text: fs.readFileSync(path.join(input.seal.copy, f.path), 'utf8') })), base, told: [args.contract, ...input.told],
+        free: [...base, ...ofBuild(input.base, input.head).map((f) => path.join(build, f)).filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8'))],
+        place: { folder: realOf(step), but: input.but }, runId: o.runId,
+      })
+      const looked: Looked = { word: s.word, control: s.control, calls: calls.length, named: s.named.map((n) => ({ text: n.text, at: of[n.event] as string })), lines: s.lines.map(({ event, ...l }) => ({ ...l, at: of[event] as string })) }
+      return known(looked)
+    },
+
+    // Written by the run that ends with it, into its own folder.
+    account(input: Ended) {
+      const got = accountOf(input, args, o.runId)
+      fs.writeFileSync(path.join(o.runDir, ACCOUNT_FILE), got.account)
+      return { output: got, known: true, anew: true }
+    },
+  }
+  // Where the step's branch and the second one part is where both began.
+  let base: string | null = null
+  const baseOf = (): string => (base ??= beganAt(o))
+
+  return {
+    step: async (name, input, c) => {
+      const act = steps[name.startsWith('plant ') ? 'plant' : name]
+      if (!act) throw new Error(`a pair has no step "${name}"`)
+      return act(input, c)
+    },
+    place(name, opts): Place {
+      if (opts === undefined) return { cwd: ['land', 'diff', 'original', 'look'].includes(name) || name.startsWith('plant ') ? build : step, writable: true }
+      const checks = CHECKS_LABEL.test(name)
+      if (checks && opts.lay) layBack(opts.lay as Draft)
+      const here = checks || name === 'reading-check' || name === 'compare'
+      return { cwd: here ? step : build, writable: !READS.includes(name), ...(here ? {} : { aside: true }), ...(checks || name === 'reading-check' ? { noSession: true } : {}) }
+    },
+    end() {
+      const out: string[] = []
+      const say = (what: string, d: Draft): void => void (d.folder && out.push(`${what} had changes that are in no commit. They are in ${d.folder} now, and it is as git knows it`))
+      say("the step's folder", putAway(step, 'left'))
+      if (!fs.existsSync(build)) return out
+      if (landing) return [...out, `what was built is in ${build}, in no commit of the step's branch, and is left there for the run that goes on`]
+      say(`the second folder ${build}`, putAway(build, 'left'))
+      const head = headOf(build)
+      return [...out, `the second folder is ${build}, on branch ${args.made}, at ${head?.slice(0, 12) ?? 'a commit that cannot be read'}, with nothing uncommitted in it`]
+    },
+  }
+}
+
+function spawned(cwd: string, args: string[], input?: string): Buffer {
+  const got = spawnSync('git', args, { cwd, maxBuffer: ALL_READ, windowsHide: true, ...(input === undefined ? {} : { input }) })
+  if (got.error || got.status !== 0) throw new Error(`git ${args[0]} failed in ${cwd}: ${got.error?.message ?? got.stderr.toString('utf8').trim()}`)
+  return got.stdout
+}
+
+const isTest = (file: string): boolean => /(?:^|\/)(?:tests?|specs?|__tests__)\/|(?:^|[._/-])(?:test|spec)s?[._-]|[._-](?:test|spec)\.[^/]+$/i.test(file)
+
+// A check's message as the builder is told it: where the checks are and what their files are called is not in it.
+// An error of the program's own can name both.
+function hideIn(said: string, folder: string, files: SealedFile[]): string {
+  let out = said
+  for (const dir of new Set([folder, realOf(folder)])) {
+    const parts = dir.split(/[\\/]+/).map((p) => p.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))
+    out = out.replace(new RegExp(`(?:file:/*)?${parts.join('[\\\\/]+')}[\\\\/]*`, 'gi'), '')
+  }
+  for (const f of files) for (const name of [f.path, f.path.replaceAll('/', '\\'), path.posix.basename(f.path)]) out = out.replaceAll(name, 'the check')
+  return out
+}
+
+// The texts of a commit's files, those that are not large and are text.
+function textsAt(cwd: string, commit: string): string[] {
+  const shas = spawned(cwd, ['ls-tree', '-r', '-l', '-z', commit]).toString('utf8').split('\0').flatMap((l) => {
+    const m = /^\d+ blob ([0-9a-f]+) +(\d+)\t/.exec(l)
+    return m && Number(m[2]) <= LARGEST_READ ? [m[1] as string] : []
+  })
+  if (!shas.length) return []
+  const all = spawned(cwd, ['cat-file', '--batch'], `${[...new Set(shas)].join('\n')}\n`)
+  const out: string[] = []
+  for (let at = 0; at < all.length;) {
+    const line = all.indexOf(10, at)
+    const size = Number(all.subarray(at, line).toString('utf8').split(' ')[2])
+    const body = all.subarray(line + 1, line + 1 + size)
+    if (!body.includes(0)) out.push(body.toString('utf8'))
+    at = line + 1 + size + 1
+  }
+  return out
+}
+
+// This run's journal, and those of the runs it goes on from, the newest first, each with the folder it is in now.
+function chain(o: Pick<StepsOptions, 'runDir' | 'runId' | 'data'>): Array<{ lines: ReturnType<typeof readJournal>; runDir: string; now: string }> {
+  const out: Array<{ lines: ReturnType<typeof readJournal>; runDir: string; now: string }> = []
+  for (let [id, runDir] = [o.runId, o.runDir]; ;) {
+    const now = runFolderNow(o.data, id, runDir)
+    const lines = readJournal(fs.readFileSync(path.join(now, JOURNAL_FILE), 'utf8'))
+    out.push({ lines, runDir, now })
+    const before = lines.find((l) => l.type === 'run_start')?.follows
+    if (typeof before !== 'string' || out.length > 100) return out
+    id = before
+    runDir = (JSON.parse(fs.readFileSync(path.join(runsDir(o.data), `${before}.json`), 'utf8')) as { runDir: string }).runDir
+  }
+}
+
+const beganAt = (o: StepsOptions): string => {
+  for (const { lines } of chain(o)) {
+    const at = lines.find((l) => (l.type === 'step_end' || l.type === 'step_replayed') && l.name === 'place' && l.known !== false)?.output as { base?: string } | undefined
+    if (at?.base) return at.base
+  }
+  throw new Error('where the build began is not in the journal')
+}
+
+// Each call of who builds that was started once the checks were sealed, with its raw events. One whose events are
+// gone stops the search: what it opened is then not known.
+function callsIn(o: StepsOptions): Array<{ label: string; events: string }> {
+  const out = new Map<string, { label: string; events: string }>()
+  for (const { lines, runDir, now } of chain(o)) {
+    const ran = new Set(lines.filter((l) => l.type === 'agent_start').map((l) => l.key))
+    for (const l of lines) {
+      if (l.type !== 'agent_reserved' || l.cwd !== o.args.folder || l.label === 'reading-build' || !ran.has(l.key)) continue
+      const events = path.join(now, path.relative(runDir, String(l.outDir)), 'events.jsonl')
+      if (!fs.existsSync(events)) throw new Error(`the raw output of the call "${String(l.label)}" is gone: ${events}`)
+      out.set(events, { label: String(l.label), events })
+    }
+  }
+  return [...out.values()]
+}

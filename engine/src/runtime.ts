@@ -71,7 +71,9 @@ export type Branch = { n: number; label: string; key: string; commit: string; ho
 // and the journal keeps as it keeps calls, and a folder of its own for each call. Only the top script gets it.
 export type Own = {
   step: (name: string, input: unknown, c: StepContext) => Promise<StepEnd>
-  place: (name: string) => Place // of a call, by its label, or of a step
+  // Of a call, by its label and what the script gave with it, asked right before it is made and never for one that is
+  // answered from the run before; or of a step, with no `opts`.
+  place: (name: string, opts?: AgentOpts) => Place
   // Asked once however the run ends, when nothing it started can still be at work, and before the checkout is
   // given back. What it says is noted.
   end: () => string[]
@@ -1104,7 +1106,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       for (; typeof may !== 'boolean'; may = mayStart(true)) await may
       if (!may) return hang()
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
-      const at = own?.place(label)
+      const at = own?.place(label, opts)
       const cwd = at?.cwd ?? o.cwd
       if (at?.aside) aside = fs.mkdtempSync(path.join(os.tmpdir(), 'centimanus-call-'))
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)

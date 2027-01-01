@@ -1,0 +1,251 @@
+// A pair (#13): both vendors read one contract, one writes checks while nothing is built, the other builds in a
+// folder of its own, and the engine runs the checks on it and puts faults in to see whether they are caught. Here
+// is what a pair is launched with and the rules that are arithmetic. What is done to a folder is in pairsteps.ts,
+// the account of it in pairaccount.ts, and the order and the prompts in workflows/pair.js.
+
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
+import { nameOf } from './brief.ts'
+import type { BriefIO } from './brief.ts'
+import { commandEnv, commandProblem } from './judge.ts'
+import type { Told } from './judge.ts'
+import { git, realOf } from './paths.ts'
+import type { LineRan } from './ran.ts'
+import type { SeatMap, SeatRule } from './runtime.ts'
+import { noGate, takeGate, wholeGate } from './show.ts'
+import type { Gate } from './show.ts'
+import type { ModelTier } from './seats/tiers.ts'
+import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
+import type { Vendor } from './seats/vendors.ts'
+import { FLAGS_ALONE } from './wave.ts'
+
+export const PAIR = 'pair' // the name in the script's own meta
+export const PAIR_SCRIPT = path.join(import.meta.dirname, '..', 'workflows', 'pair.js')
+export function isPairScript(script: string): boolean {
+  const norm = (p: string): string => (process.platform === 'win32' ? realOf(p).toLowerCase() : realOf(p))
+  return norm(script) === norm(PAIR_SCRIPT)
+}
+
+// ---------- the command line ----------
+export const PAIR_USAGE = 'usage: npm run engine -- pair <contract.md | -> --repo <dir> --check <command> --build <command | none> --cap <n> [--builds claude|codex] [--check-min <n>] [--name <text>] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
+
+// The paid calls of one that goes well, and the most without an answer of the person's: two readings and the
+// comparing, the checks and one repair, the build and two rounds of fixing, the faults.
+export const callsOf = (build: string): { usual: number; most: number } => (build === 'none' ? { usual: 5, most: 8 } : { usual: 6, most: 9 })
+export const FEWEST = 6
+export const MOST_DEMANDS = 12
+const MOST_MIN = 30
+// The checks are run twice at most on what is there first, three times on the build, and then once for each fault
+// and once before and after them.
+const FAULT_RUNS = MOST_DEMANDS + 2
+const CHECK_RUNS = 2 + 3 + FAULT_RUNS
+
+export type PairOptions = { text: string; repo: string; check: string; build: string; cap: number; builds: Vendor; checkMin: number; name: string; gate: Gate; rest: string[] }
+
+const NOT_TAKEN: Record<string, string> = {
+  '--then': 'a pair pushes nothing. Once it is done, "review --then pr" has its branch reviewed and opened',
+  '--seats': 'who does what is fixed: one builds and the other checks. --builds says which',
+  '--fallback': 'it would put one vendor on both sides, and then nobody checks apart from who builds',
+  '--args': 'they are made from the flags',
+  '--cwd': 'the folder is --repo',
+  '--add-dir': 'no seat of a pair is told of another folder',
+  '--run-dir': "the run's folder is the usual one",
+}
+
+export function parsePair(argv: string[], io: BriefIO): PairOptions {
+  const o: { file?: string; repo?: string; check?: string; build?: string; cap?: string; builds?: string; checkMin?: string; name?: string } = {}
+  const named: Record<string, keyof typeof o> = { '--repo': 'repo', '--check': 'check', '--build': 'build', '--cap': 'cap', '--builds': 'builds', '--check-min': 'checkMin', '--name': 'name' }
+  const rest: string[] = []
+  const gate = noGate()
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i] as string
+    const next = (): string => {
+      const v = argv[++i]
+      if (v === undefined) throw new Error(`${a} needs a value`)
+      return v
+    }
+    const key = Object.hasOwn(named, a) ? named[a] : undefined
+    if (key) o[key] = next()
+    else if (takeGate(gate, a, next)) continue
+    else if (Object.hasOwn(NOT_TAKEN, a)) throw new Error(`${a} is not taken by a pair: ${NOT_TAKEN[a]}`)
+    else if (a.startsWith('--')) {
+      rest.push(a)
+      if (!FLAGS_ALONE.has(a) && i + 1 < argv.length) rest.push(argv[++i] as string)
+    } else if (a === '-' || !a.startsWith('-')) {
+      if (o.file !== undefined) throw new Error(`unexpected argument ${a}: the contract is one file, or - for stdin`)
+      o.file = a
+    } else throw new Error(`unexpected argument ${a}`)
+  }
+  if (o.file === undefined) throw new Error(PAIR_USAGE)
+  if (o.repo === undefined) throw new Error("--repo is needed: the checkout of the step's branch")
+  if (o.check === undefined) throw new Error('--check is needed: the command that runs test files and writes a JUnit report, with {files} where the files go, for example "node --test --test-reporter=junit {files}"')
+  if (o.build === undefined) throw new Error('--build is needed: the command that ends with 0 when what was built builds and loads. "none" where there is none, and then no fault can be counted as caught and the pair is never complete')
+  for (const kind of ['check', 'build'] as const) {
+    const problem = kind === 'build' && o.build === 'none' ? null : commandProblem(o[kind] as string, kind)
+    if (problem) throw new Error(`--${kind} cannot be run: ${problem}`)
+  }
+  const whole = (v: string | undefined, dflt: number): number => (v === undefined ? dflt : v.trim() === '' ? Number.NaN : Number(v))
+  if (o.cap === undefined) throw new Error('--cap is needed: the most paid attempts this run may make')
+  const cap = whole(o.cap, 0)
+  if (!Number.isInteger(cap) || cap < FEWEST) throw new Error(`--cap must be a whole number of ${FEWEST} or more, not "${o.cap}": a pair that goes well makes ${callsOf(o.build).usual} paid calls, and up to ${callsOf(o.build).most} without an answer of yours`)
+  const checkMin = whole(o.checkMin, 5)
+  if (!Number.isInteger(checkMin) || checkMin < 1 || checkMin > MOST_MIN) throw new Error(`--check-min must be a whole number of minutes from 1 to ${MOST_MIN}, not "${o.checkMin}"`)
+  const builds = o.builds ?? DEFAULT_VENDOR
+  if (!isVendor(builds)) throw new Error(`--builds must be ${VENDOR_NAMES.join(' or ')}, not "${builds}": the other one writes the checks`)
+  if (o.name !== undefined && !o.name.trim()) throw new Error('--name is empty')
+  const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
+  if (!text.trim()) throw new Error(`the contract is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)
+  return { text, repo: path.resolve(o.repo), check: o.check, build: o.build, cap, builds, checkMin, name: o.name?.trim() ?? nameOf(text), gate: wholeGate(gate), rest }
+}
+
+// ---------- what its run is given ----------
+// `folder`, `made`: the second folder and the branch in it. `repo`: the top of the step's checkout.
+export type Answer = { at: string; text: string }
+export type PairArgs = { contract: string; name: string; check: string; build: string; checkMin: number; builds: Vendor; folder: string; made: string; answers?: Answer[] }
+export const challenger = (builds: Vendor): Vendor => VENDOR_NAMES.find((v) => v !== builds) as Vendor
+
+const there = (p: string): boolean => fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined
+
+// The second folder's place, beside the repository: the same for a look and for its start, since it is made from
+// what the two are of. One whose folder or branch is there is passed over.
+export function placeBeside(o: { repo: string; contract: string }): { folder: string; made: string } {
+  const top = git(o.repo, ['rev-parse', '--show-toplevel'])
+  if (!top.ok) throw new Error(`--repo is not a git checkout: ${o.repo}`)
+  if (realOf(top.out) !== realOf(o.repo)) throw new Error(`--repo is not the top of its checkout: that is ${path.resolve(top.out)}`)
+  const head = git(o.repo, ['rev-parse', 'HEAD'])
+  if (!head.ok) throw new Error(`${o.repo} has no commit`)
+  if (!git(o.repo, ['branch', '--show-current']).out) throw new Error(`no branch is checked out in ${o.repo}, and a pair commits on one`)
+  const main = realOf(/^worktree (.*)$/m.exec(git(o.repo, ['worktree', 'list', '--porcelain']).out)?.[1] ?? o.repo)
+  const beside = path.dirname(main)
+  if (git(beside, ['rev-parse', '--git-dir']).ok) throw new Error(`a pair makes a second folder beside the repository, and ${beside} is itself inside one`)
+  for (let n = 0; ; n++) {
+    const id = createHash('sha256').update([realOf(o.repo), head.out, o.contract, String(n)].join('\u0000')).digest('hex').slice(0, 8)
+    const [folder, made] = [path.join(beside, `${path.basename(main)}-build-${id}`), `centimanus/build-${id}`]
+    if (!there(folder) && !git(o.repo, ['show-ref', '--verify', '--quiet', `refs/heads/${made}`]).ok) return { folder, made }
+  }
+}
+
+export const pairArgs = (o: Pick<PairOptions, 'text' | 'name' | 'repo' | 'check' | 'build' | 'checkMin' | 'builds'>): PairArgs => ({ contract: o.text, name: o.name, check: o.check, build: o.build, checkMin: o.checkMin, builds: o.builds, ...placeBeside({ repo: o.repo, contract: o.text }) })
+
+// Who does what. The two rows are the same jobs whichever vendor has them.
+export const READS = ['reading-check', 'reading-build', 'compare', 'faults']
+export const CHECKS_LABEL = /^checks/
+export function pairSeatMap(builds: Vendor): SeatMap {
+  const on = (v: Vendor, tier: ModelTier, effort: string): SeatRule => ({ seat: v, model: VENDORS[v].tiers[tier].model, effort })
+  const other = challenger(builds)
+  return {
+    default: on(builds, 'build', 'high'),
+    rules: {
+      'reading-check': on(other, 'build', 'medium'), 'reading-build': on(builds, 'build', 'medium'), compare: on(builds, 'top', 'medium'),
+      'checks*': on(other, 'top', 'high'), implementer: on(builds, 'build', 'high'), 'fixer*': on(builds, 'build', 'high'), faults: on(builds, 'build', 'high'),
+    },
+  }
+}
+
+// What a look and a start say of it, beside the seats. The names taken out are of this moment: they are not in the
+// digest, since a start may have others.
+export function pairSays(a: PairArgs, goesOn: boolean): string[] {
+  const { usual, most } = callsOf(a.build)
+  const none = a.build === 'none'
+  const taken = commandEnv().taken
+  return [
+    `The engine runs ${none ? 'this command' : 'these two commands'} itself, on your machine, with your rights and no sandbox, on code that the two seats wrote: --check: ${a.check}${none ? '' : ` ; --build: ${a.build}`}`,
+    goesOn ? `Each run is ended after ${a.checkMin} minutes` : `At most ${none ? CHECK_RUNS - FAULT_RUNS : CHECK_RUNS} runs of the first${none ? '' : ` and ${FAULT_RUNS} of the second`}, each ended after ${a.checkMin} minutes. Each answer of yours at a stop can add one of the first`,
+    `They get your environment without what looks like a key or a token${taken.length ? `: ${taken.join(', ')}` : ', of which there is none now'}`,
+    `${VENDORS[a.builds].name} builds, in a second folder ${goesOn ? 'that is there' : 'that is made'} beside the repository: ${a.folder}, on branch ${a.made}. ${VENDORS[challenger(a.builds)].name} writes the checks. The folder and its branch are not removed`,
+    ...(goesOn ? [] : [`Usually ${usual} paid calls, at most ${most} without you. Each answer of yours at a stop can add one, inside the cap`]),
+    'Nothing on this machine keeps who builds from reading the checks. They are written while nothing is built, none is ever in its folder while it works, and what its calls opened is looked through. The end says whether an access was seen, and no more than that',
+    ...(none ? ['With --build none nothing shows that a fault builds, so none is asked for and the pair ends parked'] : []),
+    'Of the runners only "node --test" was tried whole. pytest and vitest were not',
+  ]
+}
+
+// ---------- two readings, laid together ----------
+export type Reading = { lines: Array<{ says: string; example: string }>; asks: string[] }
+export type Sorted = { demands: Array<{ says: string; from: string[] }>; differ: Array<{ question: string; from: string[] }> }
+export type Line = { id: string; says: string; example: string }
+export type Demand = { id: string; says: string; check: Line[]; build: Line[] }
+// `left`: the demands that the person's answer left out.
+export type Covered = { demands: Demand[]; questions: string[]; left: Demand[]; problem: string | null }
+
+const words = (s: string): string => s.toLowerCase().replace(/\s+/g, '')
+const sameExamples = (a: Line[], b: Line[]): boolean => {
+  const [x, y] = [a, b].map((lines) => [...new Set(lines.map((l) => words(l.example)))].sort()) as [string[], string[]]
+  return !x.includes('') && x.length === y.length && x.every((e, i) => e === y[i])
+}
+
+// The demands that an answer leaves out: a line of its own, `leave out D3, D5`.
+export const leftOut = (answer: string): string[] => answer.split(/\r\n?|\n/).flatMap((l) => (/^\s*leave out((?:[\s,]|and|D\d+)+?)[\s.]*$/i.exec(l)?.[1] ?? '').toUpperCase().match(/D\d+/g) ?? [])
+
+/** Arithmetic, and no opinion: each line of both readings is in a demand, and whatever only one of them has, or
+ *  has otherwise, is a question. The comparing seat cannot leave a difference out. The engine gives the ids.
+ *  `names`: who read which. */
+export function cover(o: { check: Reading; build: Reading; sorted: Sorted; answers: string[]; names: { check: string; build: string } }): Covered {
+  const numbered = (letter: string, r: Reading): Line[] => r.lines.map((l, i) => ({ id: `${letter}${i + 1}`, says: l.says, example: l.example }))
+  const [check, build] = [numbered('C', o.check), numbered('B', o.build)]
+  const used = new Set<string>()
+  const all: Demand[] = []
+  const questions: string[] = []
+  const add = (says: string, from: string[]): Demand => {
+    for (const id of from) used.add(id)
+    const d = { id: `D${all.length + 1}`, says, check: check.filter((l) => from.includes(l.id)), build: build.filter((l) => from.includes(l.id)) }
+    all.push(d)
+    return d
+  }
+  const example = (lines: Line[]): string => lines.map((l) => l.example.trim() || 'none').join(' / ')
+  const only = (d: Demand): string => `${d.id}: only ${d.check.length ? o.names.check : o.names.build} took the contract to ask for this: ${d.says} (example: ${example([...d.check, ...d.build])}). Is it asked for?`
+  for (const s of o.sorted.demands) {
+    const d = add(s.says, s.from)
+    if (!d.check.length && !d.build.length) questions.push(`${d.id}: neither reading has this, and it came up as they were compared: ${d.says}. Is it asked for?`)
+    else if (!d.check.length || !d.build.length) questions.push(only(d))
+    else if (!sameExamples(d.check, d.build)) questions.push(`${d.id}: ${d.says}. The two give other examples of it. ${o.names.check}: ${example(d.check)}. ${o.names.build}: ${example(d.build)}. Does each hold?`)
+  }
+  for (const s of o.sorted.differ) questions.push(`${add(s.question, s.from).id}: ${s.question}`)
+  for (const l of [...check, ...build]) if (!used.has(l.id)) questions.push(only(add(l.says, [l.id])))
+  for (const [name, r] of [[o.names.check, o.check], [o.names.build, o.build]] as const) for (const q of r.asks) questions.push(`${name} asks: ${q}`)
+  const out = new Set(o.answers.flatMap(leftOut))
+  const demands = all.filter((d) => !out.has(d.id))
+  const open = o.answers.length === 0 && questions.length > 0
+  const how = 'One answer goes to all of it. A line "leave out D3" in it takes that one out'
+  const problem = !demands.length ? 'nothing is asked for, by what is left of both readings'
+    : demands.length > MOST_DEMANDS ? `that is ${demands.length} demands, and ${MOST_DEMANDS} are the most for one pair: it is more than one step. Make the contract smaller, or leave some out. ${how}`
+    : open ? how : null
+  return { demands, questions: open ? questions : [], left: all.filter((d) => out.has(d.id)), problem }
+}
+
+// What is not right in the list of the checks itself.
+export function checksProblem(checks: Array<{ id: string; file: string }>, demands: string[]): string[] {
+  const ids = checks.map((c) => c.id)
+  return [
+    ...ids.filter((id) => !/^D\d+\.\d+$/.test(id)).map((id) => `${JSON.stringify(id)} is no id of a check, as D1.1 is`),
+    ...[...new Set(ids.filter((id, i) => ids.indexOf(id) !== i))].map((id) => `${id} is in the list twice`),
+    ...ids.filter((id) => /^D\d+\.\d+$/.test(id) && !demands.includes(id.split('.')[0] as string)).map((id) => `${id} is for a demand that is not there`),
+    ...demands.filter((d) => !ids.some((id) => id.startsWith(`${d}.`))).map((d) => `${d} has no check`),
+  ]
+}
+
+// ---------- what a fault came to ----------
+export type Fault = { id: string; demand: string; file: string; find: string; replace: string; breaks: string }
+export type Came = { word: 'caught' | 'caught elsewhere' | 'not caught' | 'not counted'; by: string[]; why: string }
+
+/** What one fault came to, with the original passing before it. It counts only where it built, a check failed at
+ *  its own assertion, and the line it changed is known to have run. Where that cannot be told, another check of
+ *  that one's file must still pass that was red before anything was built: what it needs is loaded then. A file
+ *  that only broke fails checks too, and shows nothing. `line`: as ran.ts tells it. */
+export function cameTo(o: { demand: string; built: string | null; told: Told[]; base: Told[]; line: LineRan }): Came {
+  const no = (why: string): Came => ({ word: 'not counted', by: [], why })
+  if (o.built !== null) return no(`it did not build: ${o.built}`)
+  if (o.told.every((t) => t.word === 'pass')) return { word: 'not caught', by: [], why: 'every check passed with it in' }
+  const failed = o.told.filter((t) => t.word === 'failed')
+  if (!failed.length) return no('no check failed at its own assertion: what did not pass broke off')
+  if (o.line === 'did not run') return no('the line it changed did not run')
+  const red = new Set(o.base.filter((t) => t.word !== 'pass').map((t) => t.id))
+  const green = (t: Told): string | undefined => (t.file === null ? undefined : o.told.find((x) => x.word === 'pass' && x.file === t.file && red.has(x.id))?.id)
+  const counts = failed.filter((t) => o.line === 'ran' || green(t) !== undefined)
+  if (!counts.length) return no('whether the line it changed ran cannot be told, and no other check of the same file shows that what it needs was loaded')
+  const own = counts.filter((t) => t.id.startsWith(`${o.demand}.`))
+  const by = own.length ? own : counts
+  const how = o.line === 'ran' ? 'and the line it changed ran' : `and ${green(by[0] as Told)}, of the same file, still passed`
+  return { word: own.length ? 'caught' : 'caught elsewhere', by: by.map((t) => t.id), why: `${by.map((t) => t.id).join(', ')} failed at ${by.length > 1 ? 'their' : 'its'} own assertion, ${how}` }
+}
