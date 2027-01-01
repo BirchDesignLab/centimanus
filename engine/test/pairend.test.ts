@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { linkId } from '../src/bring.ts'
 import { GOOD, TEST, builds, headIn, keptClean, labels, pair, put, world } from './pair-rig.ts'
 import type { Ran, World } from './pair-rig.ts'
 import { sh } from './helpers.ts'
@@ -77,13 +78,17 @@ test('a hook that refuses the checks, or after which they cannot be judged, leav
 
 test('what was brought into the second folder, and what was left out, is in the log by name', async () => {
   const w = world()
-  put(w.dir, '.gitignore', 'sandbox/\n.env\n')
+  put(w.dir, '.gitignore', 'sandbox/\n.env\npacks\n')
   put(w.dir, '.worktreeinclude', '.env\n')
-  put(w.dir, '.claude/settings.json', '{"worktree":{"symlinkDirectories":["nowhere"]}}')
+  put(w.dir, '.claude/settings.json', '{"worktree":{"symlinkDirectories":["nowhere","packs"]}}')
   sh(w.dir, 'add', '.')
   sh(w.dir, 'commit', '-q', '-m', 'what goes along')
   put(w.dir, '.env', 'DB=1')
+  put(w.dir, 'packs/one.txt', 'one')
   const r = await pair({ w: { ...w, head: headIn(w.dir) }, plays: { 'reading-check': () => ({ fail: 'enough' }) } })
   assert.match(r.logs, /^into the second folder \S+: copied \.env$/m)
   assert.match(r.logs, /^into the second folder \S+: nowhere is not linked: it is not in the main checkout$/m)
+  // A link that was made is kept as that very one, for the line that removes the folder. Windows may refuse every link.
+  const { links } = r.of('step_end', 'place')[0]?.output as { links: Record<string, string> }
+  assert.deepEqual(links, /: linked packs$/m.test(r.logs) ? { packs: linkId(path.join(r.args.folder, 'packs')) } : {})
 })

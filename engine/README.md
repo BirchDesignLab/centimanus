@@ -134,7 +134,7 @@ It ends:
 
 A run goes on only when both folders are on the branch and at the commit that the run before left, with nothing uncommitted, and the sealed checks are the same bytes. A build that waits for its commit may lie in the second folder, and only as the run wrote it down at its end. The args and seats are held to the first run's launch, and a run whose journal, or one before it, has a gap is not gone on from. Leave the step's folder alone while a pair runs: with a change of yours in it the pair stops before the checks are laid there, names the files, and goes on once they are gone. What you change there just while the checks are written or run is moved into the run's folder, and the log says where. While a pair runs no other run can take either of its folders.
 
-The second folder and its branch are never removed by the engine: the end prints the commands. It does not where a link in that folder leads out of it, since git can empty what is behind one: it names the links, and they come off first.
+The second folder and its branch are never removed by the engine: the end prints the commands. It does not where a link in that folder leads out of it, since git can empty what is behind one: it names the links, and they come off first. One that the engine made itself is let through only while it is that very link.
 
 ### continue (paid)
 

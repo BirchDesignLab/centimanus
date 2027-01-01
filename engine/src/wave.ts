@@ -14,7 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { ACCOUNT_FILE, BRIEF_LEFT, PAIR, REVIEW } from './reader.ts'
 import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
-import { linksIn, targetOf } from './bring.ts'
+import { linkId, linksIn, targetOf } from './bring.ts'
 import { envVar } from './env.ts'
 import { realOf, within } from './paths.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
@@ -314,11 +314,12 @@ function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: str
 
 // How the second folder is removed. Git empties what is behind a junction as it removes a folder, so the line is only
 // given where no link leads out of it, but for those that the engine made itself (bring.ts): git takes those for files.
+// Each is known as the very link that was made, since one that somebody put in its place may be a junction.
 function folderLeft(p: Prior, folder: string, made: string): string[] {
-  const placed = [...p.results.values()].map(obj).find((v) => v.folder === folder && Array.isArray(v.linked))
+  const own = obj([...p.results.values()].map(obj).find((v) => v.folder === folder && v.links)?.links)
   let out: string[]
   try {
-    out = linksIn(folder).filter((l) => !strings(placed?.linked).includes(l)).map((l) => [l, targetOf(path.join(folder, l))] as const).filter(([, to]) => !within(realOf(folder), realOf(to))).map(([l, to]) => `${l} leads to ${to}`)
+    out = linksIn(folder).filter((l) => own[l] !== linkId(path.join(folder, l))).map((l) => [l, targetOf(path.join(folder, l))] as const).filter(([, to]) => !within(realOf(folder), realOf(to))).map(([l, to]) => `${l} leads to ${to}`)
   } catch (e) {
     return [`the second folder ${folder} could not be looked through for links that lead out of it (${(e as Error).message}): look yourself before you remove it, since git can empty what is behind one`]
   }

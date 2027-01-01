@@ -55,6 +55,11 @@ export function linkOn(root: string, rel: string, known = new Map<string, boolea
 }
 /** What a link leads to, one step on. */
 export const targetOf = (link: string): string => path.resolve(path.dirname(link), fs.readlinkSync(link).replace(/^\\\\\?\\(?=[a-z]:)/i, ''))
+/** Which link this is, of all there ever were at its place: its own file id and when it was made. Null for no link. */
+export function linkId(link: string): string | null {
+  const stat = fs.lstatSync(link, { bigint: true, throwIfNoEntry: false })
+  return stat?.isSymbolicLink() ? `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` : null
+}
 /** Every link in a folder but for git's own, as paths from its top. None is gone through. */
 export function linksIn(root: string, rel = ''): string[] {
   return fs.readdirSync(path.join(root, rel), { withFileTypes: true }).filter((e) => e.name !== '.git').flatMap((e) => {

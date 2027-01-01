@@ -15,7 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { bring, linkOn, linksIn, targetOf } from './bring.ts'
+import { bring, linkId, linkOn, linksIn, targetOf } from './bring.ts'
 import { JOURNAL_FILE, readJournal, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
 import { judge, runCommand } from './judge.ts'
@@ -240,7 +240,7 @@ export function pairSteps(o: StepsOptions): Own {
       for (const [what, names] of [['copied', got.copied], ['linked', got.linked], ['there already', [...got.left, ...got.leftLinks]]] as const) if (names.length) say(`into the second folder ${build}: ${what} ${names.join(', ')}`)
       for (const n of got.notes) say(`into the second folder ${build}: ${n}`)
       // What of the step's folder the builder is led to, by git or by a link.
-      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], linked: got.linked, notes: got.notes, args: argsDigest(args) })
+      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], links: Object.fromEntries(got.linked.map((l) => [l, linkId(path.join(build, l))])), notes: got.notes, args: argsDigest(args) })
     },
 
     cover(input) {
