@@ -17,7 +17,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, opensAt, preflight, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, onceIgnored, opensAt, preflight, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
 import type { Checked, Claim, Closed, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -223,7 +223,8 @@ export function sentOf(rule: SeatRule, ask: Ask): { model?: string; effort?: str
 
 // The models a launch would really send, for its digest (show.ts): each call the kit says it makes, for
 // each rule that names a tier what fills it now, since a map that names one keeps no model, and for one that
-// leaves the model to the script what a tier asked there would get. And the ping that may come first.
+// leaves the model to the script what a tier asked there would get. And the ping that may come first. And what an
+// older engine would not have gone by, so that no look of one holds a start that does.
 export const modelsOf = (map: SeatMap, dispatched: Dispatched | null): unknown => ({
   calls: (dispatched ?? []).flatMap((p) => p.roles.flatMap((d) => d.labels.map((label) => [label, sentOf(ruleFor(map, label), d)]))),
   tiers: everyRule(map).flatMap(([name, r]) => {
@@ -232,6 +233,7 @@ export const modelsOf = (map: SeatMap, dispatched: Dispatched | null): unknown =
     return [[name, r.tier === 'role' ? row?.tiers : row?.tiers[r.tier]]]
   }),
   pings: [...new Set(everyRule(map).map(([, r]) => rowOf(r.seat)?.models.ping ?? null))],
+  ...(Object.keys(onceIgnored(map)).length ? { fallbacks: onceIgnored(map) } : {}),
 })
 
 // What is wrong with a launch itself, when no guard checks the rest.

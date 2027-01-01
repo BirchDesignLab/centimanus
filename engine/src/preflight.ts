@@ -203,6 +203,24 @@ export const everyRule = (map: SeatMap): Array<[string, SeatRule]> => [...rulesO
   const to = fallbackOf(map, v)
   return to ? [[`${v}.fallback`, to], ...Object.entries(to.rules ?? {}).map(([k, r]): [string, SeatRule] => [`${v}.fallback.${k}`, r])] : []
 })]
+// What of a map's fallbacks an engine before #102 kept and never went by: Claude's, and the rules inside Codex's.
+// A yes from before is to none of it, so it is in the digest by name (runtime.ts, modelsOf), and is left out of a
+// map that such an engine kept (main.ts, asAgreed).
+export const onceIgnored = ({ claude, codex }: SeatMap): Record<string, unknown> => ({
+  ...(claude?.fallback ? { 'claude.fallback': claude.fallback } : {}), ...(codex?.fallback?.rules ? { 'codex.fallback.rules': codex.fallback.rules } : {}),
+})
+export function withoutIgnored(map: SeatMap): SeatMap {
+  const out = { ...map }
+  if (map.claude?.fallback) {
+    const { fallback: _not, ...claude } = map.claude
+    out.claude = claude
+  }
+  if (map.codex?.fallback?.rules) {
+    const { rules: _nor, ...fallback } = map.codex.fallback
+    out.codex = { ...map.codex, fallback }
+  }
+  return out
+}
 export function tierReasons(map: SeatMap): string[] {
   return everyRule(map).flatMap(([name, r]) => {
     const why = tierReason(r)

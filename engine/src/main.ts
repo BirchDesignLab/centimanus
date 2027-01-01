@@ -261,7 +261,7 @@ import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
-import { fallbackOf, pathsOf, roomForCall, treeOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, onceIgnored, pathsOf, roomForCall, treeOf, vendorsIn, withoutIgnored } from './preflight.ts'
 import { lookNow } from './post.ts'
 import { HOLD_MAX_MS, look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
@@ -818,21 +818,23 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
 }
 
 // A run with the seats that were agreed to, for one that follows it. An engine before #102 kept a fallback of
-// Claude's that a seat map named and never went by it: it is left out, unless --fallback is given again. A run
-// that goes by it says so in its launch (`claudeFalls`).
+// Claude's that a seat map named, and the rules inside one of Codex's, and never went by them: they are left out,
+// unless --fallback is given again. A run that goes by them says so in its launch (`fallbacks`).
 // `again`: --fallback was given. The map is kept as it is, so the flag is taken where it has a fallback for every
 // vendor with a seat, and refused where it has none to go by.
 function asAgreed(p: Prior, again: boolean): { p: Prior; taken: string | null; says: string[] } {
   const map = p.seatMap
   if (!map) return { p, taken: null, says: [] }
+  const none = vendorsIn({ ...map, calls: {} }).filter((v) => !fallbackOf(map, v)).map((v) => `${VENDORS[v].name}'s`)
   if (again) {
-    const none = vendorsIn({ ...map, calls: {} }).filter((v) => !fallbackOf(map, v)).map((v) => `${VENDORS[v].name}'s`)
     if (none.length) throw new Error(`run ${p.runId}'s seat map names no fallback for ${none.join(' or ')} seats, and a run that goes on keeps the map it was made with, so --fallback is not taken here: start a new wave or brief with it`)
     return { p, taken: '--fallback', says: [] }
   }
-  if (!map.claude?.fallback || p.launch?.claudeFalls === true) return { p, taken: null, says: [] }
-  const { fallback: _not, ...claude } = map.claude
-  return { p: { ...p, seatMap: { ...map, claude } }, taken: null, says: [`run ${p.runId} names a fallback for Claude's seats and was made when none was gone by: it is left out. To go by it, give --fallback to continue`] }
+  const old = Object.keys(p.launch?.fallbacks === 'all' ? {} : onceIgnored(map))
+  if (!old.length) return { p, taken: null, says: [] }
+  const what = [map.claude?.fallback && "a fallback for Claude's seats", map.codex?.fallback?.rules && "rules inside the fallback for Codex's seats"].filter(Boolean).join(', and ')
+  const [was, is, it] = old.length > 1 || !map.claude?.fallback ? ['none of that was', 'that is', 'that'] : ['none was', 'it is', 'it']
+  return { p: { ...p, seatMap: withoutIgnored(map) }, taken: null, says: [`run ${p.runId} names ${what} and was made when ${was} gone by: ${is} left out. To go by ${it}, give ${none.length ? `continue a seat map with --seats that names a fallback for ${none.join(' and ')} seats too` : '--fallback to continue'}`] }
 }
 
 // What the run that goes on from another is launched with. `given`: run's own options, named again.
@@ -873,7 +875,7 @@ async function onFrom(runId: string, answers: string[], given: string[], retry?:
   }
   delete o.args
 
-  const says = [`continues run ${runId}, which ${endedAs(p)}`, ...plan.says, ...left]
+  const says = [`continues run ${runId}, which ${endedAs(p)}`, ...plan.says, ...(rest.includes('--seats') ? [] : left)]
   if (plan.replay) says.push(`${p.results.size} call(s) of that run can be answered from it, up to the first call that differs`)
   if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
   if (!rest.includes('--cap')) says.push(`cap: ${remains} paid attempt(s), what is left of that run's ${p.cap}`)
@@ -1178,7 +1180,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
-    launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(seatMap.claude?.fallback ? { claudeFalls: true } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
+    launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(Object.keys(onceIgnored(seatMap)).length ? { fallbacks: 'all' } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
     guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() && !own.noPing ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
   }

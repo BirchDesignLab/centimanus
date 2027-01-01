@@ -123,7 +123,7 @@ A branch review that returned goes on by what it came to:
 
 What is said of the artifact is what the result reports. The engine opens no file, so it cannot say that an artifact is there. The commit checked out is read by the engine itself.
 
-A fallback the run before was started with holds here too. One for Claude in the seat map of a run made before [#102](https://github.com/BirchDesignLab/centimanus/issues/102) was never gone by, so it is left out, and that is said; `--fallback` given to `continue` takes it up. Given to a run that already goes by its fallbacks the flag changes nothing. Where the map has none for a vendor with a seat it is refused, since a run that goes on keeps the map it was made with: a new wave or brief takes the flag.
+A fallback the run before was started with holds here too. In a run made before [#102](https://github.com/BirchDesignLab/centimanus/issues/102), one for Claude in its seat map, and the rules inside one for Codex, were never gone by, so they are left out, and that is said; `--fallback` given to `continue` takes them up. Given to a run that already goes by its fallbacks the flag changes nothing. Where the map has none for a vendor with a seat it is refused, since a run that goes on keeps the map it was made with: a new wave or brief takes the flag.
 
 ### Look first, then start that very launch: --show, --expect, --run-id-file
 
@@ -364,7 +364,7 @@ A seat map names a fallback under the vendor it is for, as one rule or with rule
 { "claude": { "fallback": { "seat": "codex", "tier": "role", "rules": { "implementer*": { "seat": "codex", "tier": "build" } } } } }
 ```
 
-`--fallback` writes one for each vendor that has a seat. A hand-written `claude.fallback` is gone by from now on: an older engine took it and ignored it, so look through a seat file that has one before you use it again.
+`--fallback` writes one for each vendor that has a seat. A hand-written `claude.fallback`, and `rules` inside a `codex.fallback`, are gone by from now on: an older engine took them and ignored them, so look through a seat file that has one before you use it again. A look that an older engine made at such a map starts nothing now: look again.
 
 **Fake seat** (`engine/src/seats/fake.ts`) starts nothing. A test tells it what each call comes to: an answer after a time, a failure, refused commands, a file written, a call that never returns, or a process the engine cannot end. Tests use it in place of a vendor.
 

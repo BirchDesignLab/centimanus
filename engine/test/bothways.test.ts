@@ -385,7 +385,7 @@ test("a run of before that kept a fallback of Claude's is gone on from without i
   assert.deepEqual(paid(w).map((c) => c[0]), ['/bin/codex', '/bin/codex'], 'the answered call is not made again')
   // That one has said yes, so one after it goes by it with no word more.
   const next = String(/^run (en_\w+)$/m.exec(w.out.join('\n'))?.[1])
-  assert.equal((readPrior(w.r.data, next) as Prior).launch?.claudeFalls, true)
+  assert.equal((readPrior(w.r.data, next) as Prior).launch?.fallbacks, 'all')
 })
 
 test('a branch of such a run does not go by it either', async () => {
