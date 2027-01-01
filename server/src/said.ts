@@ -4,9 +4,11 @@ import type { Ran } from './child.ts'
 
 export type Json = Record<string, unknown>
 
-// As plain text: line breaks stay, every other control character goes. Of a long text `plain` keeps the end.
+// As plain text: line breaks stay, every other control character goes, and in `tabbed` tabs stay as well. Of a long text
+// `plain` keeps the end.
 // eslint-disable-next-line no-control-regex
-export const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim()
+export const tabbed = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim()
+export const clean = (text: string): string => tabbed(text).replace(/\t/g, '').trim()
 export const plain = (text: string): string => clean(text).slice(-2000)
 
 // Why a question to the engine gave no answer, in its own words when it had any.

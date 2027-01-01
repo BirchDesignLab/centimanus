@@ -135,6 +135,14 @@ test('who mends it is taken from the page only where the atlas does not say, and
   assert.ok(b.seen.conducted.at(-1)?.includes('--on=claude'), 'with conflicts it is Claude, whoever built it')
 })
 
+test('the brief on the page is the one in its file, with its tabs', async (t) => {
+  const b = bench(t, RED)
+  b.world.brief = 'Mend it.\n\n```text\na.test.ts\n\tat one\tline 2\n```\n'
+  const l = await b.look(MEND)
+  assert.ok(l.ok)
+  assert.equal(l.look.brief, fs.readFileSync(b.file, 'utf8').trim())
+})
+
 test('not where it is not red, held, out or beside one that stopped: nothing is run and no brief is made', async (t) => {
   const b = bench(t, RED)
   const cases: [With, RegExp][] = [

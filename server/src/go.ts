@@ -52,7 +52,7 @@ import type { Engine, Ran, Started } from './child.ts'
 import { ENGINE_RUN_ID } from './engine.ts'
 import type { EngineRun, Go, GoActAnswer, GoDecision, GoLook, GoLookAnswer, GoRefused, GoRun, GoStartAnswer, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer, WorkReason } from './types.ts'
 import { followedBy } from './view.ts'
-import { clean, parsed, plain, wordsOf } from './said.ts'
+import { clean, parsed, plain, tabbed, wordsOf } from './said.ts'
 import type { Json } from './said.ts'
 import { briefFor, isSame, redOf } from './mend.ts'
 import type { Brief, Clear } from './mend.ts'
@@ -476,7 +476,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     if (shown.code !== 0) return { ...refused(wordsOf(shown, 'the look')), ...('review' in what && WHO_BUILT.test(shown.stderr) ? { asks: 'on' } : {}) }
     const got = readLook(shown.stdout)
     if (!got) return refused("the engine's look could not be read")
-    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder, ...(brief ? { brief: clean(brief.text) } : {}) }
+    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder, ...(brief ? { brief: tabbed(brief.text) } : {}) }
     if (look.problems.length > 0) return { ok: true, look, ticket: null }
     if (of && (look.head !== of.head || look.branch !== of.branch)) return refused(`the folder is at ${look.head?.slice(0, 12) ?? 'no commit'} on ${look.branch ?? 'no branch'}, and this is of ${of.head.slice(0, 12)} on ${of.branch}: look once more`)
     // A wave has the time in the name it is given when the step names none: under another it is another launch.
