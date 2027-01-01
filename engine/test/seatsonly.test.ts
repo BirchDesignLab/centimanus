@@ -70,6 +70,17 @@ for (const [name, options] of [
   })
 }
 
+// A look and a start both leave the args they built, with the branch and the commit they were built at.
+test('a wave that was looked at in this checkout before: the seats are still said, and its args stay as they were', async () => {
+  const s = setup()
+  const look = await said<Look>(s, ...s.argv)
+  elsewhere(s)
+  const before = everything(s.dir, s.data)
+  const got = await said<SeatsOnly>(s, ...s.argv, '--seats-only')
+  assert.deepEqual([got.cap, got.seats, got.problems], [look.cap, look.seats, []])
+  assert.deepEqual(everything(s.dir, s.data), before, 'nothing is written')
+})
+
 test('a brief on each vendor: the same as its look', async () => {
   for (const on of ['claude', 'codex']) {
     const w = world()
