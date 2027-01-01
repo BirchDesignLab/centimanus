@@ -185,7 +185,7 @@ test('both maps a run may settle on are shown with each seat, its model and effo
   assert.doesNotMatch(text, /every other label/)
   assert.match(text, /no fallback is named: a run where Codex has no room, or figures too old, stops at precondition/)
   const fb = describeSeats(kitSeats('sdd-task', { fallback: true }) ?? {}, { cap: 12, lean: true, permissionMode: 'acceptEdits', from: 'kit default', dispatched }).join('\n')
-  assert.match(fb, /with the fallback, when Codex has no room or its figures are too old: same-vendor checks/)
+  assert.match(fb, /with the fallback, when Codex has no room or its figures are too old at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks/)
   assert.match(fb, /reviewer \(review\): claude opus\/high, permission mode acceptEdits/)
   assert.match(fb.split('with the fallback')[1] ?? '', /gate \(.*\): claude sonnet\/low/)
   assert.doesNotMatch(fb, /stops at precondition/)
@@ -303,7 +303,7 @@ test('a seat that may read the web is a reader: web tools, Read, Glob and Grep, 
   const req = (writable: boolean, web?: boolean): SeatRequest => ({ label: 'l', prompt: 'p', cwd: '.', writable, ...(web === undefined ? {} : { web }), extraDirs: [], outDir: '.', timeoutMs: 1 })
   const tools = (a: string[]): string | undefined => a[a.indexOf('--tools') + 1]
   assert.equal(tools(claudeArgs(req(true), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep')
-  assert.equal(tools(claudeArgs(req(false), {}, 's')), 'Bash,Read,Glob,Grep')
+  assert.equal(tools(claudeArgs(req(false), {}, 's')), 'Read,Glob,Grep')
   assert.equal(tools(claudeArgs(req(true, false), {}, 's')), 'Bash,Read,Edit,Write,Glob,Grep')
   assert.throws(() => claudeArgs(req(true, true), {}, 's'), /may not also write \(#113\)/)
   assert.equal(tools(claudeArgs(req(false, true), {}, 's')), 'Read,Glob,Grep,WebFetch,WebSearch')
@@ -311,7 +311,7 @@ test('a seat that may read the web is a reader: web tools, Read, Glob and Grep, 
   const web = describeSeats(map, { cap: 2, lean: true, from: 'brief', web: true }).join('\n')
   assert.match(web, /^ {2}reader \(reads the web, first\): claude sonnet\/medium, permission mode auto, tools Read,Glob,Grep,WebFetch,WebSearch, lean context$/m)
   assert.match(web, /^ {2}every other label: claude sonnet\/medium, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context$/m)
-  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true, readOnly: true }).join('\n'), /every other label: claude .*tools Bash,Read,Glob,Grep, /)
+  assert.match(describeSeats(map, { cap: 1, lean: true, from: 'brief', web: true, readOnly: true }).join('\n'), /every other label: claude .*tools Read,Glob,Grep, /)
   assert.doesNotMatch(describeSeats(map, { cap: 1, lean: true, from: 'brief' }).join('\n'), /WebFetch/)
   const codex = { default: { seat: 'codex' as const, model: 'gpt-x', effort: 'high' } }
   const cweb = describeSeats(codex, { cap: 2, lean: true, from: 'brief', web: true }).join('\n')
@@ -331,6 +331,9 @@ test('--default-context turns lean off for both vendors, and each seat line says
   assert.match(plain, /^ {2}review: codex gpt-x\/high, sandbox workspace-write, no web search, default context$/m)
   assert.match(plain, /^ {2}every other label: claude sonnet\/medium, .*, default context$/m)
   assert.doesNotMatch(plain, /lean context/)
+  const reads = (on: Parameters<typeof describeSeats>[0]): string => describeSeats(on, { cap: 1, lean: false, from: 'brief', readOnly: true }).join('\n')
+  assert.match(reads({ default: { seat: 'claude', model: 'sonnet', effort: 'high' } }), /^ {2}every label: claude .*, tools Read,Glob,Grep, default context, but no MCP servers$/m)
+  assert.match(reads({ default: { seat: 'codex', model: 'gpt-x', effort: 'high' } }), /, default context$/m)
   // The kit's roles, when known, say it too.
   const dispatched = kitDispatch('sdd-task', path.join(import.meta.dirname, 'fixtures', 'sdd-task.js'), { task: 1 })
   const kit = describeSeats(kitSeats('sdd-task', { builds: 'codex-only' }) ?? {}, { cap: 1, lean: false, from: 'kit default', dispatched }).join('\n')

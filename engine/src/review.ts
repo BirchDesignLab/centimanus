@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Prior } from './continue.ts'
-import { JOURNAL_FILE, hashOf, readJournal } from './journal.ts'
+import { JOURNAL_FILE, hashOf, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
 import { runFolderNow } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
@@ -20,6 +20,7 @@ import { REVIEW } from './reader.ts'
 import { ruleFor } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
 import { BUILD_LABEL, READER_LABEL, isBriefScript } from './seatcommit.ts'
+import type { Tree as TreeSeen } from './seatcommit.ts'
 import { isSignedIn, signInRefusal } from './seats/room.ts'
 import type { LimitsRead, SignIn } from './seats/room.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
@@ -216,13 +217,16 @@ export function reviewArgs(o: Place & { repo: string; plan: string; head: string
 }
 
 // ---------- the review of a wave, worked out as the wave is launched ----------
+type Reviewer = Who & { seatMap: SeatMap; line: string }
 export type Planned = {
   // Null when nobody reviews, or when it cannot be told who would. `line`: the command that makes it by itself.
   // `text`: the plan as it was read for this launch, and `copy`: where the wave's run keeps it for the review.
-  review: (Who & { cap: number; script: string; plan: string; text: Buffer; copy: string; seatMap: SeatMap; onto: string; line: string }) | null
+  // `instead`: who reviews where the builder's seats went to the reviewer's vendor, and that one built all of it.
+  // `again`: the command that reviews it later. Where the builder may be another by then, it asks the runs who built.
+  review: (Reviewer & { cap: number; script: string; plan: string; text: Buffer; copy: string; onto: string; instead: Reviewer | null; again: string }) | null
   reasons: string[] // what would stop it later, and so stops the launch now
   notes: string[]
-  lines: string[] // its seats, as a look and a start print them
+  lines: (fell: Vendor[]) => string[] // its seats, as a look and a start print them. `fell`: whose seats go to the fallback now
   facts: () => unknown // for the digest; the script is read anew each time
   changed: () => boolean // the kit's script is another one than as the wave was launched: it lies in the repo the wave works in
 }
@@ -234,7 +238,7 @@ export async function planReview(o: {
   signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
   shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }; seatsOnly?: boolean
 }): Promise<Planned> {
-  if (o.asked.by === 'none') return { review: null, reasons: [], notes: [], lines: ['no one reviews the whole branch before its pull request is opened (--review none)'], facts: () => 'none', changed: () => false }
+  if (o.asked.by === 'none') return { review: null, reasons: [], notes: [], lines: () => ['no one reviews the whole branch before its pull request is opened (--review none)'], facts: () => 'none', changed: () => false }
   const cap = o.asked.cap ?? REVIEW_CAP
   const problems: string[] = []
   const who = whoReviews(o.map, o.asked.by)
@@ -249,9 +253,15 @@ export async function planReview(o: {
   if (o.plan !== null && !text) problems.push(noPlan(o.plan))
   // With no branch to open it into there is no pull request either, so doing without the review is no way on there.
   const said = (): string[] => [...('problem' in place ? [`the review before the pull request: ${place.problem}`] : []), ...problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)]
-  if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: [], facts: () => null, changed: () => false }
+  if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: () => [], facts: () => null, changed: () => false }
 
-  const seatMap = reviewSeats(who.by, who.builder)
+  const reviewer = (w: Who): Reviewer => ({ ...w, seatMap: reviewSeats(w.by, w.builder), line: reviewLine({ repo: o.repo, plan: o.plan ?? '', on: w.by, then: 'pr' }) })
+  const first = reviewer(who)
+  const { seatMap } = first
+  // The builder's seats may go to the vendor that is to review what it did not build.
+  const [builds, reviews] = [VENDORS[who.builder].name, VENDORS[who.by].name]
+  const goes = who.by !== who.builder && fallbackOf(o.map, who.builder)?.seat === who.by
+  const instead = goes && !o.asked.by ? reviewer({ by: who.builder, builder: who.by, why: `${builds} reviews, since ${reviews} built all of it in its place` }) : null
   const notes: string[] = []
   // A vendor the wave has a seat for is checked with the wave, but for one whose seats may go to a fallback:
   // the wave then does without it, and its review does not.
@@ -267,25 +277,69 @@ export async function planReview(o: {
   const args = reviewArgs({ repo: o.repo, plan: o.plan ?? '', head: '', folder: '', like: o.args, ...('problem' in place ? { branch: '', onto: '', base: '' } : place) })
   const dispatched = problem ? null : (await declaredDispatch(REVIEW, script, args)) ?? kitDispatch(REVIEW, script, args)
   const onto = 'problem' in place ? null : place.onto
-  const lines = [
-    `then the review of the whole branch, before its pull request${onto ? ` into ${onto}` : ''}: ${who.why}${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`,
-    ...describeSeats(seatMap, { cap, from: 'file', dispatched, ...o.shown }).slice(1),
+  const seats = (map: SeatMap): string[] => describeSeats(map, { cap, from: 'file', dispatched, ...o.shown }).slice(1)
+  const head = `the review of the whole branch, before its pull request${onto ? ` into ${onto}` : ''}: `
+  const ends = `${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`
+  const lines = (fell: Vendor[]): string[] => goes && fell.includes(who.builder) ? [
+    `then ${head}${builds} has no room now, so ${reviews} ${instead ? `builds. Where it built every commit of the branch, ${builds} reviews and ${reviews} fixes; else ${reviews} reviews, and the review is not independent` : 'builds and reviews: the review is not independent'}${ends}`,
+    ...(instead ? [...seats(instead.seatMap), `as planned, where ${builds} builds: ${who.why}`] : []),
+    ...seats(seatMap),
+  ] : [
+    `${goes ? 'as planned,' : 'then'} ${head}${who.why}${ends}`,
+    ...seats(seatMap),
+    ...(goes ? [`if ${builds}'s seats went to ${reviews}, ${reviews} reviews a branch it built in, and that is said: the review is not independent${instead ? `. But where it built every commit of the branch, ${builds} reviews and ${reviews} fixes:` : ''}`] : []),
+    ...(instead ? seats(instead.seatMap) : []),
   ]
   const hash = (file: string): string | null => (fs.existsSync(file) ? hashOf(fs.readFileSync(file)) : null)
   const was = hash(script)
   // With the vendors' rows: a map may leave the model to them.
-  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, text && hashOf(text)], seats: { map: seatMap, dispatched, rows: vendorsIn(seatMap).map((v) => VENDORS[v]) }, cap, options: o.options })
-  return { review: o.plan === null || !text || onto === null ? null : { ...who, cap, script, plan: o.plan, text, copy: path.join(o.runDir, KEPT_PLAN), seatMap, onto, line: reviewLine({ repo: o.repo, plan: o.plan, on: who.by, then: 'pr' }) }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
+  const facts = (): unknown => ({ by: who.by, builder: who.builder, onto, script: hash(script), plan: [o.plan, text && hashOf(text)], seats: { map: seatMap, dispatched, rows: vendorsIn(seatMap).map((v) => VENDORS[v]) }, cap, options: o.options, ...(instead ? { instead: instead.seatMap } : {}) })
+  return { review: o.plan === null || !text || onto === null ? null : { ...first, cap, script, plan: o.plan, text, copy: path.join(o.runDir, KEPT_PLAN), onto, instead, again: instead ? reviewLine({ repo: o.repo, plan: o.plan, on: null, then: 'pr' }) : first.line }, reasons: said(), notes, lines, facts, changed: () => hash(script) !== was }
 }
 
 // ---------- who built, by what the runs left ----------
+// An attempt that built nothing: refused for usage, and the call's next one found the tree as it had, clean and
+// at the same commit.
+function builtNothing(lines: Line[], l: Line): boolean {
+  const of = (type: string, attempt: number): Line | undefined => lines.find((x) => x.type === type && x.key === l.key && x.attempt === attempt)
+  const n = Number(l.attempt)
+  const [was, now] = [l.tree, of('agent_reserved', n + 1)?.tree] as Array<TreeSeen | null | undefined>
+  return of('agent_end', n)?.wall === true && was?.changed === 0 && now?.changed === 0 && was.head === now.head
+}
+
 // Which vendors built the commits of base..head, with the runs that say so. `whole`: every one of those
-// commits is of a run whose builders are known.
+// commits is of a run whose builders are known. A run that goes on from another, and found a tree that was not
+// clean as its first call began, commits what the one before left: whoever built there built its commits too, as
+// far back as that goes. A journal with a line that cannot be read, or is not there, names those it has, and `whole`
+// is false: the line may be of another one.
 export function buildersOf(data: string, repo: string, base: string, head: string): { by: Map<string, string[]>; whole: boolean } {
   const list = (range: string): string[] => git(repo, ['rev-list', range]).out.split('\n').filter(Boolean)
   const open = new Set(list(`${base}..${head}`))
   const left = new Set(open)
   const by = new Map<string, string[]>()
+  let broken = false // a run that counts cannot be read, or not all of it
+  const linesOf = (runId: string): { lines: Line[]; torn: boolean } | null => {
+    try {
+      const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), `${runId}.json`), 'utf8')) as { runDir: string }
+      const { lines, damaged, missing } = readJournalChecked(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
+      return { lines, torn: damaged + missing > 0 }
+    } catch {
+      return null
+    }
+  }
+  // [vendor, run] of each that built what this run committed. `on`: the runs on the way to it.
+  const built = (runId: string, { lines, torn }: { lines: Line[]; torn: boolean }, on: string[] = []): Array<[string, string]> => {
+    if (torn) broken = true
+    const start = lines.find((l) => l.type === 'run_start')
+    const calls = lines.filter((l) => l.type === 'agent_reserved')
+    const brief = isBriefScript(String(start?.script))
+    const own = calls.filter((l) => (brief ? l.label !== READER_LABEL : BUILD_LABEL.test(String(l.label))) && !builtNothing(lines, l)).map((l): [string, string] => [String(l.seat), runId])
+    const before = start?.follows
+    if (typeof before !== 'string' || (calls[0]?.tree as TreeSeen | null | undefined)?.changed === 0 || on.includes(before)) return own
+    const left = linesOf(before)
+    if (!left) broken = true
+    return left ? [...own, ...built(before, left, [...on, runId])] : own
+  }
   let files: string[] = []
   try {
     files = fs.readdirSync(runsDir(data)).filter((f) => f.endsWith('.json'))
@@ -294,23 +348,17 @@ export function buildersOf(data: string, repo: string, base: string, head: strin
   }
   for (const f of files) {
     const runId = f.slice(0, -'.json'.length)
-    let lines: Line[]
-    try {
-      const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), f), 'utf8')) as { runDir: string }
-      lines = readJournal(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
-    } catch {
-      continue // it says nothing, so its commits are of nobody known
-    }
-    const added = lines.findLast((l) => l.type === 'files_added')
+    const read = linesOf(runId)
+    if (!read) continue // it says nothing, so its commits are of nobody known
+    const added = read.lines.findLast((l) => l.type === 'files_added')
     const [from, to] = [added?.from, added?.to]
     if (typeof from !== 'string' || typeof to !== 'string' || from === to || !open.has(to)) continue
-    const brief = isBriefScript(String(lines.find((l) => l.type === 'run_start')?.script))
-    const seats = new Set(lines.filter((l) => l.type === 'agent_reserved' && (brief ? l.label !== READER_LABEL : BUILD_LABEL.test(String(l.label)))).map((l) => String(l.seat)))
-    if (!seats.size) continue
-    for (const seat of seats) by.set(seat, [...(by.get(seat) ?? []), runId])
+    const who = built(runId, read)
+    if (!who.length) continue
+    for (const [seat, run] of who) by.set(seat, [...new Set([...(by.get(seat) ?? []), run])])
     for (const sha of list(`${from}..${to}`)) left.delete(sha)
   }
-  return { by, whole: open.size > 0 && left.size === 0 }
+  return { by, whole: open.size > 0 && left.size === 0 && !broken }
 }
 
 // What follows an approval, for the look at a review that is named with --then.

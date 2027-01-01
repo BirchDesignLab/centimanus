@@ -1,0 +1,134 @@
+{
+ "claude.fallback": {
+  "look": {
+   "digest": "18db643acdedfa841deae68e825c76a004ef84f3afb6a4734e7c91d94601816c.b0c21e3b0ed0da9fef2d5ba51fa5bd3974237423684c7423",
+   "parts": {
+    "script": "[\"<hash>\"]",
+    "args": "{\"base\":\"<hash>\",\"branch\":\"lane\",\"repoDir\":\"<repo>\",\"scratchRoot\":\"<repo>/sandbox/sdd/plan-w1/scratch\",\"tasks\":[{\"briefPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"reportPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-report.md\",\"runLabel\":\"plan-t1\",\"task\":1,\"title\":\"Add the widget\"}],\"wave\":\"w1\",\"workDir\":\"<repo>/sandbox/sdd/plan-w1\"}",
+    "files": "[[\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"<hash>\"]]",
+    "seats": "{\"dispatched\":[{\"roles\":[],\"unknown\":\"no task script is named: the args have no sddTaskPath and the wave carries no kit stamp\",\"who\":\"task 1 (task script not known)\"}],\"map\":{\"claude\":{\"fallback\":{\"effort\":\"high\",\"model\":\"gpt-x\",\"seat\":\"codex\"}},\"codex\":{\"fallback\":{\"effort\":\"high\",\"model\":\"opus\",\"seat\":\"claude\"}},\"default\":{\"effort\":\"high\",\"model\":\"opus\",\"seat\":\"claude\"},\"rules\":{\"review*\":{\"effort\":\"high\",\"model\":\"gpt-x\",\"seat\":\"codex\"}}},\"models\":{\"calls\":[],\"pings\":[\"haiku\",null],\"tiers\":[]}}",
+    "cap": "5",
+    "repo": "\"<repo>\"",
+    "branch": "\"lane\"",
+    "head": "\"<hash>\"",
+    "follows": "null",
+    "then": "null",
+    "options": "{\"addDirs\":[],\"atOnce\":4,\"builds\":\"claude\",\"fallback\":false,\"kit\":\"<fixtures>/kit\",\"lean\":true,\"name\":\"w1\",\"plan\":\"<repo>/sandbox/plan.md\",\"retries\":1,\"tasks\":\"1\",\"timeoutMin\":30,\"wait\":false}",
+    "review": "null"
+   }
+  },
+  "seats": {
+   "default": {
+    "seat": "claude",
+    "model": "opus",
+    "effort": "high"
+   },
+   "rules": {
+    "review*": {
+     "seat": "codex",
+     "model": "gpt-x",
+     "effort": "high"
+    }
+   },
+   "claude": {
+    "fallback": {
+     "seat": "codex",
+     "model": "gpt-x",
+     "effort": "high"
+    }
+   },
+   "codex": {
+    "fallback": {
+     "seat": "claude",
+     "model": "opus",
+     "effort": "high"
+    }
+   }
+  },
+  "launch": {
+   "addDirs": [],
+   "timeoutMin": 30,
+   "atOnce": 4,
+   "lean": true
+  },
+  "goesOn": {
+   "digest": "ff2cdc89167d3f3d504234cde711093d4a9de81cc0af6073c982cbbadb6b81c1.b0c21e3b0ed0da9fef2d5ba51fa5bd390759742371a17423",
+   "parts": {
+    "script": "[\"<hash>\"]",
+    "args": "{\"base\":\"<hash>\",\"branch\":\"lane\",\"repoDir\":\"<repo>\",\"scratchRoot\":\"<repo>/sandbox/sdd/plan-w1/scratch\",\"tasks\":[{\"briefPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"reportPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-report.md\",\"runLabel\":\"plan-t1\",\"task\":1,\"title\":\"Add the widget\"}],\"wave\":\"w1\",\"workDir\":\"<repo>/sandbox/sdd/plan-w1\"}",
+    "files": "[[\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"<hash>\"]]",
+    "seats": "{\"dispatched\":[{\"roles\":[],\"unknown\":\"no task script is named: the args have no sddTaskPath and the wave carries no kit stamp\",\"who\":\"task 1 (task script not known)\"}],\"map\":{\"claude\":{\"fallback\":{\"effort\":\"high\",\"model\":\"gpt-x\",\"seat\":\"codex\"}},\"codex\":{\"fallback\":{\"effort\":\"high\",\"model\":\"opus\",\"seat\":\"claude\"}},\"default\":{\"effort\":\"high\",\"model\":\"opus\",\"seat\":\"claude\"},\"rules\":{\"review*\":{\"effort\":\"high\",\"model\":\"gpt-x\",\"seat\":\"codex\"}}},\"models\":{\"calls\":[],\"pings\":[\"haiku\",null],\"tiers\":[]}}",
+    "cap": "5",
+    "repo": "\"<repo>\"",
+    "branch": "\"lane\"",
+    "head": "\"<hash>\"",
+    "follows": "{\"answered\":1,\"fresh\":false,\"run\":\"<run>\"}",
+    "then": "null",
+    "options": "{\"addDirs\":[],\"atOnce\":4,\"builds\":\"claude\",\"fallback\":false,\"lean\":true,\"timeoutMin\":30,\"wait\":false}",
+    "review": "null"
+   }
+  }
+ },
+ "rules inside codex.fallback": {
+  "look": {
+   "digest": "1167e864f19b9f49175ad92fdf66d245d7dc983debc00667f51c013bc992616f.b0c21f4683790790ef2d941f1fa55eb2742374237e9d7423",
+   "parts": {
+    "script": "[\"<hash>\"]",
+    "args": "{\"base\":\"<hash>\",\"branch\":\"lane\",\"repoDir\":\"<repo>\",\"scratchRoot\":\"<repo>/sandbox/sdd/plan-w1/scratch\",\"tasks\":[{\"briefPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"reportPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-report.md\",\"runLabel\":\"plan-t1\",\"task\":1,\"title\":\"Add the widget\"}],\"wave\":\"w1\",\"workDir\":\"<repo>/sandbox/sdd/plan-w1\"}",
+    "files": "[[\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"<hash>\"]]",
+    "seats": "{\"dispatched\":[{\"roles\":[],\"unknown\":\"no task script is named: the args have no sddTaskPath and the wave carries no kit stamp\",\"who\":\"task 1 (task script not known)\"}],\"map\":{\"codex\":{\"fallback\":{\"effort\":\"high\",\"model\":\"opus\",\"rules\":{\"implementer*\":{\"model\":\"haiku\",\"seat\":\"claude\"}},\"seat\":\"claude\"}},\"default\":{\"effort\":\"high\",\"model\":\"gpt-x\",\"seat\":\"codex\"}},\"models\":{\"calls\":[],\"pings\":[null,\"haiku\"],\"tiers\":[]}}",
+    "cap": "5",
+    "repo": "\"<repo>\"",
+    "branch": "\"lane\"",
+    "head": "\"<hash>\"",
+    "follows": "null",
+    "then": "null",
+    "options": "{\"addDirs\":[],\"atOnce\":4,\"builds\":\"claude\",\"fallback\":false,\"kit\":\"<fixtures>/kit\",\"lean\":true,\"name\":\"w1\",\"plan\":\"<repo>/sandbox/plan.md\",\"retries\":1,\"tasks\":\"1\",\"timeoutMin\":30,\"wait\":false}",
+    "review": "null"
+   }
+  },
+  "seats": {
+   "default": {
+    "seat": "codex",
+    "model": "gpt-x",
+    "effort": "high"
+   },
+   "codex": {
+    "fallback": {
+     "seat": "claude",
+     "model": "opus",
+     "effort": "high",
+     "rules": {
+      "implementer*": {
+       "seat": "claude",
+       "model": "haiku"
+      }
+     }
+    }
+   }
+  },
+  "launch": {
+   "addDirs": [],
+   "timeoutMin": 30,
+   "atOnce": 4,
+   "lean": true
+  },
+  "goesOn": {
+   "digest": "aff08d178dfc9cd6a663b29b58d735badf22b6ce5230b0a76996e6d2d3d54bcc.b0c21f4683790790ef2d941f1fa55eb2cf3b742371a17423",
+   "parts": {
+    "script": "[\"<hash>\"]",
+    "args": "{\"base\":\"<hash>\",\"branch\":\"lane\",\"repoDir\":\"<repo>\",\"scratchRoot\":\"<repo>/sandbox/sdd/plan-w1/scratch\",\"tasks\":[{\"briefPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"reportPath\":\"<repo>/sandbox/sdd/plan-w1/task-1-report.md\",\"runLabel\":\"plan-t1\",\"task\":1,\"title\":\"Add the widget\"}],\"wave\":\"w1\",\"workDir\":\"<repo>/sandbox/sdd/plan-w1\"}",
+    "files": "[[\"<repo>/sandbox/sdd/plan-w1/task-1-brief.md\",\"<hash>\"]]",
+    "seats": "{\"dispatched\":[{\"roles\":[],\"unknown\":\"no task script is named: the args have no sddTaskPath and the wave carries no kit stamp\",\"who\":\"task 1 (task script not known)\"}],\"map\":{\"codex\":{\"fallback\":{\"effort\":\"high\",\"model\":\"opus\",\"rules\":{\"implementer*\":{\"model\":\"haiku\",\"seat\":\"claude\"}},\"seat\":\"claude\"}},\"default\":{\"effort\":\"high\",\"model\":\"gpt-x\",\"seat\":\"codex\"}},\"models\":{\"calls\":[],\"pings\":[null,\"haiku\"],\"tiers\":[]}}",
+    "cap": "5",
+    "repo": "\"<repo>\"",
+    "branch": "\"lane\"",
+    "head": "\"<hash>\"",
+    "follows": "{\"answered\":1,\"fresh\":false,\"run\":\"<run>\"}",
+    "then": "null",
+    "options": "{\"addDirs\":[],\"atOnce\":4,\"builds\":\"claude\",\"fallback\":false,\"lean\":true,\"timeoutMin\":30,\"wait\":false}",
+    "review": "null"
+   }
+  }
+ }
+}

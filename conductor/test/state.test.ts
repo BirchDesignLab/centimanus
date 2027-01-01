@@ -150,6 +150,9 @@ test('stopped: a run capped, broken or interrupted ended without finishing', () 
     assert.equal(s.kind, 'stopped', how)
     assert.equal(s.kind === 'stopped' && s.how, how)
   }
+  // Why the engine ended it says when to go on.
+  const why = 'No room. Go on from this run after noon'
+  assert.equal(at(stateOf(small, facts({ runs: { A: [run('en_c', { how: known('interrupted'), what: known(null), why })] } })), 'A').reason, `run en_c ended without finishing (interrupted): ${why}`)
 })
 
 test('stopped: a run not ended whose owner is dead died', () => {

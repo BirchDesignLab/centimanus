@@ -163,7 +163,8 @@ export async function ensureKit(o: Pick<WaveOptions, 'kit' | 'repo'>, say: (line
 type Built = { warnings?: string[]; tasks?: Array<{ task: unknown; title?: unknown }>; wave?: { argsFile?: unknown; args?: unknown } }
 
 // The kit's own builder, asked for this wave's args. `dry`: it writes nothing, and is told of a branch and a
-// commit, so that git is not asked: neither has a say in who a wave asks.
+// commit, so that git is not asked: neither has a say in who a wave asks. `force` is for the args that a look or a
+// start left here: they name another commit, and the builder refuses to go over them, also where it writes nothing.
 async function askBuilder(o: WaveOptions, dry = false): Promise<Built> {
   if (!o.kit) throw new Error("the wave's args are built by the kit's own builder: name the kit's folder with --kit <dir> or CENTIMANUS_KIT")
   const builder = path.join(o.kit, 'scripts', 'sdd-args.mjs')
@@ -179,7 +180,7 @@ async function askBuilder(o: WaveOptions, dry = false): Promise<Built> {
     // An older kit's build() ignores it, so it is always safe to pass.
     ...(o.timeoutMin === undefined ? {} : { timeoutMin: o.timeoutMin }),
     ...(o.budget ? { budget: o.budget } : {}), ...(o.carries ? { carries: o.carries } : {}), ...(o.commit ? { commit: o.commit } : {}),
-    ...(dry ? { dryRun: true, branch: 'to-come', base: '0'.repeat(40) } : {}),
+    ...(dry ? { dryRun: true, force: true, branch: 'to-come', base: '0'.repeat(40) } : {}),
   }, ...(dry ? [() => ''] : []))
 }
 
@@ -212,6 +213,7 @@ export function whatNow(p: Prior): string[] {
   const failed = p.failed > 0 ? [`${p.failed} call(s) failed in it; going on makes only those again: ${go}`] : []
   if (p.how !== 'returned') {
     if (p.how === 'capped') return [`it ended at its cap of ${p.cap} paid attempt(s). To go on with more: ${go} --cap <n>`]
+    if (p.reason) return [`it ended ${p.how}: ${p.reason}`, `to go on from where it was: ${go}`]
     return [`it ended ${p.how}. To go on from where it was: ${go}`]
   }
   const out = p.outcome

@@ -58,6 +58,9 @@ export type Run = {
   ended: Known<boolean>
   // run_end's `how` when it ended; null while it has not.
   how: Known<string | null>
+  // run_end's `reason`: why the engine itself ended it, which says when to go on where that was a window. Left
+  // out where it gives none.
+  why?: string
   // What the run came to as the kit's reader worded it (outcome.what: complete, parked or stopped);
   // null when it has not ended or its script has no reader.
   what: Known<string | null>
@@ -338,7 +341,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   const toReview = obj(start.launch)?.review
   const head = shaOf(outcome?.head)
   const commits = root === 'branch-review' ? { commits: { head, all: [...new Set([givenTo(runDir), head, shaOf(outcome?.checkedOut), shaOf(left)].filter((c) => c !== null))] } } : {}
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...script, ...commits, ...(approval ? { approval } : {}), ...(review ? { review } : {}) }
+  return { runId, ended: known(true), how, ...(typeof end.reason === 'string' && end.reason ? { why: end.reason } : {}), what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...script, ...commits, ...(approval ? { approval } : {}), ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any

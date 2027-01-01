@@ -11,7 +11,7 @@ import { resultsOf } from './continue.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
 import { git } from './paths.ts'
-import { rulesOf, runFolder } from './preflight.ts'
+import { everyRule, runFolder } from './preflight.ts'
 import { run, sentOf } from './runtime.ts'
 import type { RunEnd, SeatMap, SeatRule, Walked } from './runtime.ts'
 import { MODEL_TIERS } from './seats/tiers.ts'
@@ -144,7 +144,7 @@ export type Walk = { at: Walked | null; answered: Array<{ key: string; trail: st
 
 // Runs the script, free, up to the first call the replay does not answer (runtime.ts, RunSpec.walk):
 // no guard, so nothing is pinged, registered or claimed; seats that throw if called; and a temporary
-// folder for the journal, removed when it is done. It needs a seat under every name of the map.
+// folder for the journal, removed when it is done. It needs a seat under every name of the map, its fallbacks' too.
 // The script is given its own copy of the args and of every answer: one that changes them would
 // otherwise change what the paid run after it is given.
 export async function walk(o: { runId: string; script: string; args: unknown; cwd: string; seatMap: SeatMap; replay: Map<string, unknown> }): Promise<Walk> {
@@ -153,7 +153,7 @@ export async function walk(o: { runId: string; script: string; args: unknown; cw
   let at: Walked | null = null
   try {
     const seats: Record<string, Seat> = {}
-    for (const name of [DEFAULT_VENDOR, ...rulesOf(o.seatMap).map(([, r]) => r.seat)]) {
+    for (const name of [DEFAULT_VENDOR, ...everyRule(o.seatMap).map(([, r]) => r.seat)]) {
       seats[name] = { name, run: () => { throw new Error('a walk calls no seat') } }
     }
     const end = await run({
