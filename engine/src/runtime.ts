@@ -83,7 +83,8 @@ export type StepEnd = { output: unknown; known: boolean; anew?: boolean; unended
 export type StepContext = { signal: AbortSignal; started: (pid: number, command: string, cwd: string) => void }
 // `aside`: what the seat is given to write its answer to, and its raw output, lie outside the run's folder while it
 // works, so that no path into that is told to it. They are in the run's folder once it is back.
-export type Place = { cwd: string; writable: boolean; aside?: boolean }
+// `noSession`: as a seat is asked it (seats/types.ts).
+export type Place = { cwd: string; writable: boolean; aside?: boolean; noSession?: boolean }
 
 export type RunSpec = {
   runId: string
@@ -1162,6 +1163,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             // Only a read-only brief, a web brief's reader, and a call whose place says so have no pen; every other call, the kit's included, is writable.
             writable: at ? at.writable : !readOnly,
             ...(web ? { web: true } : {}),
+            ...(at?.noSession ? { noSession: true } : {}),
             extraDirs: at ? [] : o.extraDirs,
             outDir: aside ?? outDir,
             timeoutMs: o.timeoutMs,

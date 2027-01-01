@@ -23,6 +23,10 @@ export type SeatRequest = {
   // Otherwise Codex's web search is disabled, whatever ~/.codex/config.toml says. A brief's `--web`
   // only, and never with `writable` (readerRefusal).
   web?: boolean
+  // The vendor's program is told to keep no file of its own of this call (`--no-session-persistence`, `codex exec
+  // --ephemeral`, by their help): nothing of it is then there for a later seat of the same person to find. That none
+  // is left is the program's word.
+  noSession?: boolean
   extraDirs: string[] // folders outside cwd the agent may write to
   outDir: string // where the raw output of this call is kept, written as it arrives
   timeoutMs: number

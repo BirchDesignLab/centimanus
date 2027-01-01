@@ -224,6 +224,29 @@ test('what each program is started with: every model and effort, a schema, folde
   }))
 })
 
+// Not in the kept words: only a pair's calls are asked for it (pair.ts), and for no other is anything sent otherwise.
+test('a call that is to leave no session file is started with that one word more, and Codex has then no file to read', async () => {
+  const WORD: Record<Who, string> = { claude: '--no-session-persistence', codex: '--ephemeral' }
+  await withHome(async () => {
+    for (const who of BOTH) {
+      const [with_, without] = [await started(who, { noSession: true }), await started(who, {})]
+      assert.ok(typeof with_ !== 'string' && typeof without !== 'string')
+      assert.deepEqual(with_.args.filter((a) => a !== WORD[who]), without.args)
+      assert.deepEqual([with_.args.includes(WORD[who]), without.args.includes(WORD[who])], [true, false])
+    }
+    return null
+  })
+  // A rollout of that very thread is there, and is not looked at.
+  const home = tmp('engine-codexhome-')
+  const at = new Date()
+  const day = path.join(home, 'sessions', String(at.getFullYear()), String(at.getMonth() + 1).padStart(2, '0'), String(at.getDate()).padStart(2, '0'))
+  fs.mkdirSync(day, { recursive: true })
+  fs.copyFileSync(fixture('codex/rollout-token-count.jsonl'), path.join(day, 'rollout-now-t1.jsonl'))
+  const proc: typeof runProcess = async () => ({ code: 0, stdout: '{"type":"thread.started","thread_id":"t1"}\n{"type":"turn.completed","usage":{"input_tokens":5}}\n', stderr: '', timedOut: false, started: true, ms: 1 })
+  const ask = (more: Partial<SeatRequest>) => codexSeat({ bin: 'codex', home, proc }).run({ label: 'a', prompt: 'p', cwd: home, writable: true, extraDirs: [], outDir: tmp('engine-out-'), timeoutMs: 1000, ...more })
+  assert.deepEqual([Boolean((await ask({})).context), (await ask({ noSession: true })).context], [true, undefined])
+})
+
 test('the one small call that brings figures up to date, and how each program is asked whether it is signed in', async () => {
   const answers: Record<string, Partial<ProcResult> | null> = {
     'claude says yes': { stdout: '{"loggedIn":true}' }, 'claude says no': { code: 1, stdout: '{"loggedIn":false}' }, 'exit 0 and no words': {}, 'codex says no': { code: 1, stderr: 'Not logged in\n' },
