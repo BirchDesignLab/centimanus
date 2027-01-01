@@ -10,11 +10,13 @@
 // journal. What cannot be told throws, or comes back as not known: then it is done again.
 
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { bring, linkOn, linksIn, targetOf } from './bring.ts'
-import { JOURNAL_FILE, readJournal } from './journal.ts'
+import { JOURNAL_FILE, readJournal, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
 import { judge, runCommand } from './judge.ts'
 import type { Check, Judged, Told } from './judge.ts'
@@ -40,6 +42,10 @@ export type Draft = { folder: string | null; files: string[] }
 
 const known = (output: unknown): StepEnd => ({ output, known: true })
 const PLANTED_FILE = 'planted.json' // the fault that is in the second folder now
+const LYING = 'what was left' // as the run keeps it of a build that is in no commit (Own, end)
+const sha256 = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex')
+// What a pair was launched with, but for what the person answered since.
+const argsDigest = ({ answers: _, ...args }: PairArgs): string => sha256(JSON.stringify(args))
 const LONGEST_DIFF = 120_000
 const LARGEST_READ = 1024 * 1024
 const ALL_READ = 256 * 1024 * 1024
@@ -225,7 +231,7 @@ export function pairSteps(o: StepsOptions): Own {
       for (const [what, names] of [['copied', got.copied], ['linked', got.linked], ['there already', [...got.left, ...got.leftLinks]]] as const) if (names.length) say(`into the second folder ${build}: ${what} ${names.join(', ')}`)
       for (const n of got.notes) say(`into the second folder ${build}: ${n}`)
       // What of the step's folder the builder is led to, by git or by a link.
-      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], linked: got.linked, notes: got.notes })
+      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], linked: got.linked, notes: got.notes, args: argsDigest(args) })
     },
 
     cover(input) {
@@ -272,6 +278,8 @@ export function pairSteps(o: StepsOptions): Own {
       const messageFile = path.join(own('commit'), MESSAGE_FILE)
       fs.mkdirSync(path.dirname(messageFile), { recursive: true })
       fs.writeFileSync(messageFile, input.message)
+      // What is there is committed, whatever somebody put into git's index.
+      asked(build, 'reset', '--quiet')
       const made = commitForSeat(build, { before, label: input.label, messageFile, vendor: args.builds })
       if (!made.committed && !made.why.startsWith('nothing was')) throw new Error(`what was built is in ${build} and was not committed: ${made.why}`)
       const head = asked(build, 'rev-parse', 'HEAD')
@@ -459,7 +467,7 @@ export function pairSteps(o: StepsOptions): Own {
       const here = checks || name === 'reading-check' || name === 'compare'
       return { cwd: here ? step : build, writable: !READS.includes(name), ...(here ? {} : { aside: true }), ...(checks || name === 'reading-check' ? { noSession: true } : {}) }
     },
-    end() {
+    end(keep) {
       const out: string[] = []
       say = (line) => void out.push(line)
       try {
@@ -471,8 +479,11 @@ export function pairSteps(o: StepsOptions): Own {
       }
       if (!fs.existsSync(build)) return out
       if (!held) return [...out, `${build} is there and is not held by this run, so it is left as it is`]
-      if (landingIn(readJournal(fs.readFileSync(path.join(o.runDir, JOURNAL_FILE), 'utf8')))) return [...out, `what was built is in ${build}, in no commit of the step's branch, and is left there for the run that goes on`]
       try {
+        if (landingIn(readJournal(fs.readFileSync(path.join(o.runDir, JOURNAL_FILE), 'utf8')))) {
+          keep(LYING, lyingIn(build))
+          return [...out, `what was built is in ${build}, in no commit of the step's branch, and is left there for the run that goes on`]
+        }
         putAway(build, 'left')
         say(`the second folder is ${build}, on branch ${args.made}, at ${headOf(build)?.slice(0, 12) ?? 'a commit that cannot be read'}, with nothing uncommitted in it`)
       } catch (e) {
@@ -483,8 +494,8 @@ export function pairSteps(o: StepsOptions): Own {
   }
 }
 
-function spawned(cwd: string, args: string[], input?: string): Buffer {
-  const got = spawnSync('git', args, { cwd, maxBuffer: ALL_READ, windowsHide: true, ...(input === undefined ? {} : { input }) })
+function spawned(cwd: string, args: string[], input?: string, env = process.env): Buffer {
+  const got = spawnSync('git', args, { cwd, env, maxBuffer: ALL_READ, windowsHide: true, ...(input === undefined ? {} : { input }) })
   if (got.error || got.status !== 0) throw new Error(`git ${args[0]} failed in ${cwd}: ${got.error?.message ?? got.stderr.toString('utf8').trim()}`)
   return got.stdout
 }
@@ -522,13 +533,39 @@ function textsAt(cwd: string, commit: string): string[] {
   return out
 }
 
+// What lies in a folder and is not as its commit has it, by name, kind and bytes. Git is asked with an index made of
+// the commit alone: what is staged, or said of a file in the folder's own index, makes no difference.
+type Lying = { branch: string; head: string | null; digest: string }
+function lyingIn(cwd: string): Lying {
+  const kind = (at: string): unknown => {
+    const stat = fs.lstatSync(at, { throwIfNoEntry: false })
+    if (!stat) return 'gone'
+    if (stat.isSymbolicLink()) return ['link', fs.readlinkSync(at)]
+    // A repository of its own: git names it alone.
+    if (stat.isDirectory()) return ['folder', fs.existsSync(path.join(at, '.git')) && headOf(at), fs.readdirSync(at).filter((n) => n !== '.git').sort().map((n) => [n, kind(path.join(at, n))])]
+    return stat.isFile() ? ['file', stat.mode & 0o100, sha256(fs.readFileSync(at))] : 'other'
+  }
+  const own = fs.mkdtempSync(path.join(os.tmpdir(), 'engine-index-'))
+  try {
+    const env = { ...process.env, GIT_INDEX_FILE: path.join(own, 'index') }
+    spawned(cwd, ['read-tree', 'HEAD'], undefined, env)
+    const names = spawned(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], undefined, env).toString('utf8').split('\0').filter(Boolean).map((l) => l.slice(3)).sort()
+    return { branch: git(cwd, ['branch', '--show-current']).out, head: headOf(cwd), digest: sha256(JSON.stringify(names.map((n) => [n, kind(path.join(cwd, n))]))) }
+  } finally {
+    fs.rmSync(own, { recursive: true, force: true })
+  }
+}
+
 // This run's journal, and those of the runs it goes on from, the newest first, each with the folder it is in now.
-function chain(o: Pick<StepsOptions, 'runDir' | 'runId' | 'data'>): Array<{ lines: Line[]; runDir: string; now: string }> {
-  const out: Array<{ lines: Line[]; runDir: string; now: string }> = []
+// `lacks`: what of it is not there, for one that has ended.
+type Linked = { lines: Line[]; runDir: string; now: string; id: string; lacks: string }
+function chain(o: Pick<StepsOptions, 'runDir' | 'runId' | 'data'>): Linked[] {
+  const out: Linked[] = []
   for (let [id, runDir] = [o.runId, o.runDir]; ;) {
     const now = runFolderNow(o.data, id, runDir)
-    const lines = readJournal(fs.readFileSync(path.join(now, JOURNAL_FILE), 'utf8'))
-    out.push({ lines, runDir, now })
+    const { lines, damaged, missing } = readJournalChecked(fs.readFileSync(path.join(now, JOURNAL_FILE), 'utf8'))
+    const lacks = [damaged && `${damaged} line(s) cannot be read`, missing && `${missing} line(s) are missing`, !lines.some((l) => l.type === 'run_end') && 'it has no end'].filter(Boolean).join(', ')
+    out.push({ lines, runDir, now, id, lacks })
     const before = lines.find((l) => l.type === 'run_start')?.follows
     if (typeof before !== 'string' || out.length > 100) return out
     id = before
@@ -564,7 +601,7 @@ function callsIn(o: StepsOptions): Array<{ label: string; events: string }> {
 const wasKnown = (l: Line): boolean => (l.type === 'step_end' && l.known === true) || l.type === 'step_replayed'
 const lastOf = (lines: Line[], name: string): unknown => lines.findLast((l) => l.name === name && wasKnown(l))?.output
 const lastSeal = (lines: Line[]): Sealed | null => (lines.findLast((l) => l.name === 'seal' && wasKnown(l) && (l.output as { seal: unknown }).seal !== null)?.output as { seal: Sealed } | undefined)?.seal ?? null
-const first = (sha: string | null | undefined): string => sha?.slice(0, 12) ?? 'no commit'
+const first12 = (sha: string | null | undefined): string => sha?.slice(0, 12) ?? 'no commit'
 
 // A build is in the second folder that the step's branch does not have yet: the call that made it is back and answered,
 // and no `land` after it is known to have taken it.
@@ -576,31 +613,50 @@ function landingIn(lines: Line[]): boolean {
 
 /** Why what a pair's run left is not used again: both folders are held to the branch, the commit and the clean tree
  *  that its journal says, and the sealed checks to their digest. A build that `land` has not taken is the one
- *  thing that may lie there. `lines`: the run's journal. */
-export function notAsLeft(o: { args: PairArgs; cwd: string; runId: string; lines: Line[] }): string[] {
-  const began = o.lines.find((l) => l.type === 'preflight_ok') as { head?: string; branch?: string } | undefined
-  const place = lastOf(o.lines, 'place') as { base: string } | undefined
-  const built = (lastOf(o.lines, 'land') as { head: string } | undefined)?.head ?? place?.base
-  const whole = (lastOf(o.lines, 'commit the checks') as { head: string } | undefined)?.head ?? built ?? began?.head
-  const landing = landingIn(o.lines)
+ *  thing that may lie there, and only as the run wrote it down at its end. What is launched is held to the first run of
+ *  all, and no journal on the way back to that may have a gap. `runId`, `runDir`: of the run it goes on from. */
+export function notAsLeft(o: { args: PairArgs; seatMap: unknown; cwd: string; runId: string; runDir: string; data: string }): string[] {
+  const not = (why: string[]): string[] => (why.length ? [`it is not as run ${o.runId} left it, so nothing of that is used again: ${why.join('; ')}. Put it back as it was, or start a new pair`] : [])
+  let all: Linked[]
+  try {
+    all = chain(o)
+  } catch (e) {
+    return not([`the journals of the runs before cannot be read: ${message(e)}`])
+  }
+  const gaps = all.filter((r) => r.lacks).map((r) => `the journal of run ${r.id} is not whole: ${r.lacks}`)
+  if (gaps.length) return not(gaps)
+  const [lines, first] = [(all[0] as Linked).lines, (all.at(-1) as Linked).lines]
   const why: string[] = []
-  const held = (cwd: string, branch: string | undefined, heads: Array<string | null | undefined>, dirty: boolean): void => {
+  const launched = lastOf(first, 'place') as { args?: string } | undefined
+  // The folder is made before anything is paid for.
+  if (!launched) return not([`run ${(all.at(-1) as Linked).id} ended before its second folder was made, so there is nothing to go on with`])
+  if (launched.args !== argsDigest(o.args)) why.push('the args that were kept are not the ones it was launched with')
+  if (JSON.stringify(first.find((l) => l.type === 'run_start')?.seatMap) !== JSON.stringify(o.seatMap)) why.push('the seats that were kept are not the ones it was launched with')
+  const began = lines.find((l) => l.type === 'preflight_ok') as { head?: string; branch?: string } | undefined
+  const place = lastOf(lines, 'place') as { base: string } | undefined
+  const built = (lastOf(lines, 'land') as { head: string } | undefined)?.head ?? place?.base
+  const whole = (lastOf(lines, 'commit the checks') as { head: string } | undefined)?.head ?? built ?? began?.head
+  const held = (cwd: string, branch: string | undefined, heads: Array<string | null | undefined>, dirty: boolean): boolean => {
     const now = headOf(cwd)
-    if (now === null) return void why.push(`${cwd} is no checkout any more`)
+    if (now === null) return why.push(`${cwd} is no checkout any more`) < 0
     const on = git(cwd, ['branch', '--show-current']).out
     if (on !== branch) why.push(`${cwd} is on ${on || 'no branch'} and was on ${branch}`)
-    if (!heads.includes(now)) why.push(`${cwd} is at ${first(now)} and was at ${first(heads[0])}`)
+    if (!heads.includes(now)) why.push(`${cwd} is at ${first12(now)} and was at ${first12(heads[0])}`)
     const all = git(cwd, ['status', '--porcelain', '--untracked-files=all'])
     if (!dirty && (!all.ok || all.out)) why.push(`${cwd} has changes that are in no commit: ${all.out.split('\n').slice(0, 5).map((l) => l.trim().replace(/^\S+\s+/, '')).join(', ')}`)
+    return true
   }
   const { folder, made } = o.args
-  held(o.cwd, began?.branch, [whole, ...(landing ? [headOf(folder)] : [])], false)
-  if (place) held(folder, made, landing ? [headOf(folder)] : [built], landing)
-  else if (fs.existsSync(folder) || git(o.cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${made}`]).ok) why.push(`${folder} or its branch ${made} is there, and the run before did not come so far as to say that it made them`)
-  const seal = lastSeal(o.lines)
+  const landing = landingIn(lines)
+  const left = landing ? (lastOf(lines, LYING) as Lying | undefined) : undefined
+  held(o.cwd, began?.branch, [whole, ...(left ? [left.head] : [])], false)
+  if (landing && !left) why.push(`what was built lies in ${folder} in no commit, and the run did not write down what that was`)
+  else if (place && held(folder, made, [left ? left.head : built], landing) && left && lyingIn(folder).digest !== left.digest) why.push(`what lies in ${folder} in no commit is not what was left there`)
+  else if (!place && (fs.existsSync(folder) || git(o.cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${made}`]).ok)) why.push(`${folder} or its branch ${made} is there, and the run before did not come so far as to say that it made them`)
+  const seal = lastSeal(lines)
   const wrong = seal && copyProblem(seal.files, seal.digest, seal.copy)
   if (wrong) why.push(`the sealed checks: ${wrong}`)
-  return why.length ? [`it is not as run ${o.runId} left it, so nothing of that is used again: ${why.join('; ')}. Put it back as it was, or start a new pair`] : []
+  return not(why)
 }
 
 /** The two folders that a pair's run holds, the step's first. None for any other run. */
@@ -629,7 +685,7 @@ export function leftOfPair(runDir: string, step: string): string[] {
     const fault = fs.existsSync(note) ? (JSON.parse(fs.readFileSync(note, 'utf8')) as { id: string; file: string }) : null
     return [
       ...(lie.length ? [`the pair's checks lie in ${step}, in no commit: ${lie.join(', ')}. The sealed ones are in ${seal?.copy}`] : []),
-      ...(fs.existsSync(folder) ? [`the pair's second folder is ${folder}, on branch ${made}, at ${first(headOf(folder))}, ${all.length ? `with changes in no commit: ${all.slice(0, 5).join(', ')}` : 'with nothing uncommitted in it'}`] : []),
+      ...(fs.existsSync(folder) ? [`the pair's second folder is ${folder}, on branch ${made}, at ${first12(headOf(folder))}, ${all.length ? `with changes in no commit: ${all.slice(0, 5).join(', ')}` : 'with nothing uncommitted in it'}`] : []),
       ...(fault && all.includes(fault.file) ? [`the change in ${fault.file} there is no work of the builder's: the engine had put the fault ${fault.id} into it on purpose. As it was built it is in the last commit there`] : []),
     ]
   } catch {

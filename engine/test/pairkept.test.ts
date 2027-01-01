@@ -6,8 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { notAsLeft } from '../src/pairsteps.ts'
-import { GOOD, TEST, builds, headIn, keptClean, labels, pair, put, world, writes } from './pair-rig.ts'
+import { GOOD, TEST, builds, headIn, keptClean, labels, notLeft, pair, put, world, writes } from './pair-rig.ts'
 import type { Play, Ran } from './pair-rig.ts'
 import { sh, tmp } from './helpers.ts'
 
@@ -117,12 +116,12 @@ test('a build that came back as the run was ended is left where it is, and the r
   assert.equal(r.of('step_start', 'land').length, 0)
   assert.equal(read(r.args.folder, 'src', 'slug.mjs'), GOOD)
   assert.match(r.logs, /what was built is in \S+, in no commit of the step's branch, and is left there for the run that goes on/)
-  assert.deepEqual(notAsLeft({ args: r.args, cwd: r.w.dir, runId: r.runId, lines: r.lines }), [])
+  assert.equal(notLeft(r), '')
   const next = await pair({ after: r })
   assert.deepEqual([next.result.status, labels(next)], ['complete', ['faults']], JSON.stringify(next.result))
   // Once it is taken nothing may lie there.
   put(next.args.folder, 'src/new.mjs', 'x')
-  assert.match(notAsLeft({ args: next.args, cwd: next.w.dir, runId: next.runId, lines: next.lines }).join(), /has changes that are in no commit: src\/new\.mjs/)
+  assert.match(notLeft(next), /has changes that are in no commit: src\/new\.mjs/)
 })
 
 test('a file that cannot be taken out of a folder is said, with where its copy is', async (t) => {
@@ -144,4 +143,57 @@ test('what who writes the checks left is in the log too, with where it is', asyn
   assert.equal(r.result.head, headIn(r.w.dir))
   assert.match(r.logs, new RegExp(`the step's folder had changes that are in no commit\\. They are in \\S+draft-1 now, and it is as git knows it: ${TEST.replaceAll('.', '\\.')}`))
   keptClean(r)
+})
+
+test('a build that waits for its commit is gone on with only as it was left, whatever git\'s index says, and only what lies there is committed', async () => {
+  const w = world()
+  put(w.dir, '.gitignore', 'sandbox/\nkeys.txt\n')
+  sh(w.dir, 'commit', '-q', '-a', '-m', 'ignore the keys')
+  put(w.dir, '.git/hooks/pre-commit', '#!/bin/sh\necho "no commits today"; exit 1\n')
+  const r = await pair({ w: { ...w, head: headIn(w.dir) }, plays: { implementer: (q, n) => {
+    put(q.cwd, 'README.md', 'more\n')
+    put(q.cwd, 'src/own.mjs', 'export const own = 1\n')
+    return builds()(q, n)
+  } } })
+  assert.match(String(r.result.problem), /was not committed/)
+  const at = r.args.folder
+  const head = headIn(at)
+  const undo = (): string => sh(at, 'reset', '-q', head)
+  assert.equal(notLeft(r), '')
+  const lies = new RegExp(`what lies in \\S+${path.basename(at)} in no commit is not what was left there`)
+  const rows: Array<[string, () => unknown, RegExp, () => unknown]> = [
+    ['bytes', () => put(at, 'src/own.mjs', 'export const own = 2\n'), lies, () => put(at, 'src/own.mjs', 'export const own = 1\n')],
+    ['one more', () => put(at, 'src/more.mjs', 'x'), lies, () => fs.rmSync(path.join(at, 'src', 'more.mjs'))],
+    ['one less', () => fs.renameSync(path.join(at, 'src', 'own.mjs'), path.join(w.data, 'own')), lies, () => fs.copyFileSync(path.join(w.data, 'own'), path.join(at, 'src', 'own.mjs'))],
+    ['a tracked one put back', () => sh(at, 'restore', '--source=HEAD', '--staged', '--worktree', 'README.md'), lies, () => put(at, 'README.md', 'more\n')],
+    ['a change that the index hides', () => {
+      sh(at, 'reset', '-q', head)
+      sh(at, 'update-index', '--assume-unchanged', 'README.md')
+      put(at, 'README.md', 'hidden\n')
+    }, lies, () => {
+      sh(at, 'update-index', '--no-assume-unchanged', 'README.md')
+      put(at, 'README.md', 'more\n')
+    }],
+    ['a commit', () => sh(at, '-c', 'core.hooksPath=none', 'commit', '-q', '--allow-empty', '-m', 'mine'), /slugs-build-\S+ is at [0-9a-f]{12} and was at/, undo],
+    ['another branch', () => sh(at, 'checkout', '-q', '-b', 'other'), /is on other and was on centimanus/, () => sh(at, 'checkout', '-q', r.args.made)],
+  ]
+  for (const [what, change, re, back] of rows) {
+    change()
+    assert.match(notLeft(r), re, what)
+    back()
+    assert.equal(notLeft(r), '', `${what}, put back`)
+  }
+  // What is staged makes no difference, and what somebody staged that is no work of the build is not committed with it.
+  undo()
+  put(at, 'keys.txt', 'a key')
+  sh(at, 'add', '-f', 'keys.txt')
+  assert.equal(notLeft(r), '')
+  fs.rmSync(path.join(w.dir, '.git', 'hooks', 'pre-commit'))
+  const next = await pair({ after: r })
+  assert.deepEqual([next.result.status, labels(next)], ['complete', ['faults']], JSON.stringify(next.result))
+  assert.deepEqual(sh(at, 'diff', '--name-only', head, 'HEAD').split('\n'), ['README.md', 'src/own.mjs', 'src/slug.mjs'])
+  // One of which nothing was written down is not taken for known.
+  const journal = path.join(r.runDir, 'journal.jsonl')
+  fs.writeFileSync(journal, read(journal).replace('"name":"what was left"', '"name":"something"'))
+  assert.match(notLeft(r), /the run did not write down what that was/)
 })

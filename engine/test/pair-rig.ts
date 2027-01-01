@@ -12,7 +12,7 @@ import type { Line } from '../src/journal.ts'
 import { seams } from '../src/main.ts'
 import { PAIR_SCRIPT, pairArgs, pairSeatMap } from '../src/pair.ts'
 import type { Answer, PairArgs } from '../src/pair.ts'
-import { pairSteps } from '../src/pairsteps.ts'
+import { notAsLeft, pairSteps } from '../src/pairsteps.ts'
 import { run } from '../src/runtime.ts'
 import type { Own, RunEnd, RunSpec } from '../src/runtime.ts'
 import type { runProcess } from '../src/seats/proc.ts'
@@ -157,6 +157,8 @@ export async function pair(o: { w?: World; plays?: Record<string, Play>; builds?
   const of = (type: string, name?: string): Line[] => lines.filter((l) => l.type === type && (name === undefined || l.name === name || l.label === name))
   return { end, result: (end.how === 'returned' ? end.result : {}) as Record<string, unknown>, lines, of, calls, runDir, runId, args, logs: of('log').map((l) => String(l.message)).join('\n'), w }
 }
+// Why a run is not gone on from as things are now, and '' where it is.
+export const notLeft = (r: Ran, args = r.args, seatMap: unknown = pairSeatMap(r.args.builds)): string => notAsLeft({ args, seatMap, cwd: r.w.dir, runId: r.runId, runDir: r.runDir, data: r.w.data }).join()
 const clean = (dir: string): string => sh(dir, 'status', '--porcelain')
 // Both folders are as git knows them.
 export const keptClean = (r: Ran): void => assert.deepEqual([clean(r.w.dir), fs.existsSync(r.args.folder) ? clean(r.args.folder) : ''], ['', ''])

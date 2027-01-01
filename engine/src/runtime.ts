@@ -75,8 +75,9 @@ export type Own = {
   // answered from the run before; or of a step, with no `opts`.
   place: (name: string, opts?: AgentOpts) => Place
   // Asked once however the run ends, when nothing it started can still be at work, and before the checkout is
-  // given back. What it says is noted.
-  end: () => string[]
+  // given back. What it says is noted, and what it hands to `keep` is in the journal as the end of a step of that
+  // name, for the run that goes on.
+  end: (keep: (name: string, output: unknown) => void) => string[]
   // The folders it works in beside the run's checkout, those that are there now: held from the run's start as that is.
   beside?: () => string[]
 }
@@ -572,7 +573,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     }
     if (o.own && st.unended === 0 && st.flying === 0) {
       try {
-        for (const line of o.own.end()) noted(line)
+        for (const line of o.own.end((name, output) => void journal.write('step_end', { key: name, name, ms: 0, output, known: true, anew: true }))) noted(line)
       } catch (e) {
         noted(`what the run left in its folders could not be looked at: ${message(e)}`)
       }

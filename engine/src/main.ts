@@ -822,8 +822,7 @@ function pairGoesOn(before: Prior | { refused: string }, rest: string[], decisio
   if (not) throw new Error(`${not} is not taken by a pair: ${NOT_TAKEN[not]}`)
   if (decisions.length) throw new Error('--decide is not taken by a pair: what it asks is answered with --answer')
   const args = before.args as PairArgs
-  const lines = readJournal(fs.readFileSync(path.join(before.runDir, JOURNAL_FILE), 'utf8'))
-  return { pair: true, name: args.name, says: pairSays(args, true, before.cwd), asLeft: () => notAsLeft({ args, cwd: before.cwd, runId: before.runId, lines }) }
+  return { pair: true, name: args.name, says: pairSays(args, true, before.cwd), asLeft: (now, seatMap) => notAsLeft({ args: now as PairArgs, seatMap, cwd: before.cwd, runId: before.runId, runDir: before.runDir, data: dataDir() }) }
 }
 
 type Ahead = { then: Then | null; asked: Asked; plan: string | null }
@@ -1164,7 +1163,7 @@ async function branchCommand(argv: string[]): Promise<number> {
 // steps that run them. `asLeft`: what is not as the run before left it, asked anew each time. `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
 // `retries`: how many runs a review by itself may go on with, for its look.
 // `toReview`: the review that is to follow, for a wave that goes on from the one that was launched with it.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; pair?: true; asLeft?: () => string[]; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; pair?: true; asLeft?: (args: unknown, seatMap: SeatMap) => string[]; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -1228,7 +1227,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
-    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...(own.asLeft?.() ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...(own.asLeft?.(args, seatMap) ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(Object.keys(onceIgnored(seatMap)).length ? { fallbacks: 'all' } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },

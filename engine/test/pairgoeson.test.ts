@@ -15,7 +15,7 @@ import { pairEnd, readResult } from '../src/reader.ts'
 import { builderTold, buildersOf, ownChecks } from '../src/review.ts'
 import { endedSays } from '../src/wait.ts'
 import { sh } from './helpers.ts'
-import { GOOD, READING, TEST, builds, desk, headIn, put, world } from './pair-rig.ts'
+import { CHECK, GOOD, READING, TEST, builds, desk, headIn, put, world } from './pair-rig.ts'
 
 beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
@@ -98,7 +98,8 @@ test('a pair goes on only from both folders and the sealed checks as it left the
   const dir = dirOf(d, first.id)
   const lines = readJournal(fs.readFileSync(path.join(dir, JOURNAL_FILE), 'utf8'))
   const args = JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8')) as PairArgs
-  const now = (): string => notAsLeft({ args, cwd: d.w.dir, runId: first.id, lines }).join()
+  const seatMap = JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')) as unknown
+  const now = (): string => notAsLeft({ args, seatMap, cwd: d.w.dir, runId: first.id, runDir: dir, data: d.w.data }).join()
   assert.equal(now(), '')
   // Each thing that is changed, what is said of it, and how it is put back.
   const head = headIn(d.w.dir)
@@ -117,6 +118,22 @@ test('a pair goes on only from both folders and the sealed checks as it left the
     assert.match(now(), re)
     back()
     assert.equal(now(), '')
+  }
+  // What is kept of the launch, and the journal: by the command, since that is where they are read.
+  const answer = [first.id, '--answer', 'The minus sign.']
+  for (const [file, change, re] of [
+    ['args.json', (t: string) => t.replace(CHECK, `${CHECK} --other`), /the args that were kept are not the ones it was launched with/],
+    ['seats.json', (t: string) => t.replace('"effort": "high"', '"effort": "low"'), /the seats that were kept are not the ones it was launched with/],
+    [JOURNAL_FILE, (t: string) => t.replace('"step_end"', '"step_end'), /the journal of run \S+ is not whole: 1 line\(s\) cannot be read, 1 line\(s\) are missing/],
+    [JOURNAL_FILE, (t: string) => t.replace(/^.*"agent_start".*\n/m, ''), /the journal of run \S+ is not whole: 1 line\(s\) are missing/],
+  ] as Array<[string, (t: string) => string, RegExp]>) {
+    const was = fs.readFileSync(path.join(dir, file), 'utf8')
+    assert.notEqual(change(was), was)
+    fs.writeFileSync(path.join(dir, file), change(was))
+    const not = await does(d, continueCommand, answer)
+    assert.deepEqual([not.code, not.paid], [1, []], file)
+    assert.match(not.text, re)
+    fs.writeFileSync(path.join(dir, file), was)
   }
   // By the command: nothing is paid for, and the look says it too.
   put(args.folder, 'src/new.mjs', 'x')
