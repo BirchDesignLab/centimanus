@@ -972,22 +972,34 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // The vendor's windows are looked at before every paid call, with every call out on that
       // vendor across all runs. A call that may not start waits: for calls to come back, or for the
       // window to reset when that is within the longest wait. Past it, the vendor's seats go to the
-      // fallback when one is named; else the run is ended, to be gone on from after the reset. False when
-      // the run is ending. Asked again of the vendor a refused call went to, so none is paid for to find it full.
+      // fallback when one is named; else the run is ended, to be gone on from after the reset. Asked again
+      // of the vendor a refused call went to, so none is paid for to find it full.
+      // True: it may start. False: the run is ending. Else what is to be waited for before it is asked
+      // once more (`again`). Whoever asks goes on at once from a yes, so nothing comes between that and the
+      // reservation: a run that was ended starts nothing, and with nothing to wait for the journal keeps its order.
       const data = o.guard?.data
-      const mayStart = async (): Promise<boolean> => {
+      let said = false
+      const mayStart = (again = false): boolean | Promise<void> => {
         release?.()
         release = null
+        // Another call may have sent this vendor's seats away while this one waited.
+        const was = seat.name
+        ;({ seat, model, effort } = seated())
+        if (!again || seat.name !== was) said = false
         // The first look may take the last reading of a vendor asked live when it is fresh; a call that waits reads again.
-        for (let said = false, first = true; data && isVendor(seat.name); first = false) {
+        for (let first = !again; data && isVendor(seat.name); first = false) {
           const at = (o.guard?.now ?? Date.now)()
+          if (st.ending) {
+            heldEnds(at)
+            return false
+          }
           const vendor = seat.name
           // One that had no seat until now. A Claude seat asks for its sign-in by itself (main.ts).
           if (o.guard && isLive(vendor) && !st.asked.has(vendor)) {
-            const { why } = await canRun(vendor, o.cwd, o.guard)
-            if (why) st.interrupt(`${VENDORS[vendor].name} got seats by the fallback, and no call can be made there: ${why}. Nothing more is started. Go on from this run once that is mended`)
-            if (st.ending) return false
-            st.asked.add(vendor)
+            return canRun(vendor, o.cwd, o.guard).then(({ why }) => {
+              if (why) st.interrupt(`${VENDORS[vendor].name} got seats by the fallback, and no call can be made there: ${why}. Nothing more is started. Go on from this run once that is mended`)
+              else st.asked.add(vendor)
+            })
           }
           const limits = (first && isLive(vendor) ? st.meter.fresh(vendor, REUSE_MS) : null) ?? see(vendor)
           // The limits are the default, then limits.json (read again before every call, so one the
@@ -1023,18 +1035,13 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             o.say(`${pad}  ${m}`)
             said = true
           }
-          await sleep(o.lookMs ?? LOOK_MS, st.stop.signal)
-          if (st.ending) {
-            heldEnds((o.guard?.now ?? Date.now)())
-            return false
-          }
-          // Another call may have sent this vendor's seats away meanwhile.
-          ;({ seat, model, effort } = seated())
-          if (seat.name !== vendor) said = false
+          return sleep(o.lookMs ?? LOOK_MS, st.stop.signal)
         }
         return true
       }
-      if (!(await mayStart())) return hang()
+      let may = mayStart()
+      for (; typeof may !== 'boolean'; may = mayStart(true)) await may
+      if (!may) return hang()
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
@@ -1164,8 +1171,8 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             m = `${who} refused "${label}" for usage: its seats go to the fallback ${fell}`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
-            if (!(await mayStart())) return hang()
-            if (st.ending && st.ending !== 'capped') break
+            for (may = mayStart(); typeof may !== 'boolean'; may = mayStart(true)) await may
+            if (!may) return hang()
             if (st.reserved >= o.cap) {
               cap()
               return hang()

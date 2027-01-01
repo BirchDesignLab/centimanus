@@ -171,6 +171,11 @@ async function start(o: { claude?: Reply; codex?: Reply; labels: string[]; scrip
   const of = (type: string) => lines.filter((l) => l.type === type)
   return { end, lines, of, logs: of('log').map((l) => String(l.message)).join('\n'), claude, codex, data: r.data }
 }
+const scriptOf = (body: string): string => {
+  const file = path.join(tmp('engine-script-'), 's.js')
+  fs.writeFileSync(file, `export const meta = {\n  name: 's',\n}\n${body}\n`)
+  return file
+}
 const tries = (g: Ran, label: string): unknown[] => g.of('agent_reserved').filter((l) => l.label === label).map((l) => l.seat)
 
 test('at a call: a Claude window past the longest wait sends its seats to Codex, and when Codex has none either the run ends with nothing paid to find that out', async () => {
@@ -457,6 +462,37 @@ test('only a refusal for usage sends seats away: an ordinary failure, and one th
     const got = await start({ labels: ['a1'], claude: () => ({ fail, failure: 'exit' }) })
     assert.deepEqual([got.codex.calls.length, new Set(tries(got, 'a1'))], [0, new Set(['claude'])], fail)
     assert.doesNotMatch(got.logs, /go to the fallback/)
+  }
+})
+
+test('nothing is started once the run was ended: not by a call beside the one that ended it, nor by one that waited meanwhile', async () => {
+  // Codex's own seats have no fallback and no room: the second call ends the run while the first may start.
+  let codex = free
+  const late: string[] = []
+  const beside = await start({ labels: [], map: { default: { seat: 'claude' }, rules: { 'r*': CODEX }, claude: { fallback: { ...CODEX, rules: {} } } }, codexLimits: () => codex(), claude: (q) => {
+    codex = farOff
+    if (q.signal?.aborted) late.push(q.label)
+    return q.label === 'a0' ? { output: 'ok' } : { never: true }
+  }, own: { script: scriptOf("await agent('0', { label: 'a0' })\nreturn await parallel([() => agent('1', { label: 'a1' }), () => agent('2', { label: 'r1' })])") } })
+  assert.deepEqual([beside.end.how, late], ['interrupted', []])
+
+  // One waits for the sign-in of the vendor it goes to, before it was ever made or after it was refused, or for room there.
+  for (const at of ['before it was made', 'after it was refused', 'for room'] as const) {
+    const stop = new AbortController()
+    const r = repo()
+    let asked = 0
+    const signIn = { ...signedIn, proc: async (b: string, args: string[], p: never) => {
+      if (args[0] === 'login' && ++asked > 1) stop.abort()
+      return signedIn.proc?.(b, args, p)
+    } } as typeof signedIn
+    const full = (): Limits => limits(Date.now(), 95, 10)
+    const got = await start({
+      r, labels: ['a', 'b'], script: 'labels.js', map: { default: { seat: 'claude' }, claude: { fallback: CODEX } },
+      claude: (q) => (q.label === 'a' ? { output: 'ok', ...(at === 'before it was made' ? { limits: farOff() } : {}) } : WALL.claude()),
+      own: { signal: stop.signal, guard: guard(r.data, { codexLimits: at === 'for room' ? full : free, signIn: at === 'for room' ? signedIn : signIn }), say: (l) => void (/"b" waits: Codex/.test(l) && stop.abort()) },
+    })
+    assert.equal(stop.signal.aborted, true, at)
+    assert.deepEqual([got.end.how, got.codex.calls.length, tries(got, 'b')], ['interrupted', 0, at === 'before it was made' ? [] : ['claude']], at)
   }
 })
 
