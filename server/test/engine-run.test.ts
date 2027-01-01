@@ -505,6 +505,16 @@ test('an agent the engine could not end is unended in the picture, and a cut bef
   for (const other of [{ ok: false }, { ok: false, unended: false }, { ok: false, unended: 'true' }, { ok: true }]) assert.equal(agentOf(endedWith({ how: 'returned' }, other).run, 'builder').unended, false, JSON.stringify(other))
 })
 
+test('a returned agent the engine could not end is unended too, in its cut and in the summary', () => {
+  const { run } = endedWith({ how: 'returned' }, { ok: true, unended: true })
+  assert.equal(agentOf(run, 'builder').state, 'returned')
+  assert.equal(agentOf(run, 'builder').unended, true)
+  assert.equal(agentOf(cutRun(run, s(1)), 'builder').unended, false)
+  assert.equal(agentOf(cutRun(run, s(2)), 'builder').unended, true)
+  assert.equal(summary(run).toLookAt, 1)
+  assert.equal(agentOf(endedWith({ how: 'returned' }, { ok: true, unended: 'true' }).run, 'builder').unended, false)
+})
+
 test('an unended agent is one more thing to look at, beside its failing', () => {
   assert.equal(summary(endedWith({ how: 'returned' }, { ok: false }).run).toLookAt, 1)
   assert.equal(summary(endedWith({ how: 'returned' }, { ok: false, unended: true }).run).toLookAt, 2)

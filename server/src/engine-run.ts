@@ -268,8 +268,9 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
     }
     if (a.end && end !== null) {
       const denials = num(a.end.denials)
-      if (a.end.ok === true) return { ...base, state: 'returned', seenAt: end, end, ...outcomeOf(a.end.output), denials }
-      return { ...base, state: 'failed', seenAt: end, end, denials, unended: a.end.unended === true }
+      const unended = a.end.unended === true
+      if (a.end.ok === true) return { ...base, state: 'returned', seenAt: end, end, ...outcomeOf(a.end.output), denials, unended }
+      return { ...base, state: 'failed', seenAt: end, end, denials, unended }
     }
     // No end for it: lost once the run ended, or was found not running.
     if (lostAt !== null) return { ...base, state: 'lost', seenAt: lostAt, end: lostAt }
