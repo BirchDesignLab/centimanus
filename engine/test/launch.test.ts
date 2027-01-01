@@ -331,6 +331,9 @@ test('--default-context turns lean off for both vendors, and each seat line says
   assert.match(plain, /^ {2}review: codex gpt-x\/high, sandbox workspace-write, no web search, default context$/m)
   assert.match(plain, /^ {2}every other label: claude sonnet\/medium, .*, default context$/m)
   assert.doesNotMatch(plain, /lean context/)
+  const reads = (on: Parameters<typeof describeSeats>[0]): string => describeSeats(on, { cap: 1, lean: false, from: 'brief', readOnly: true }).join('\n')
+  assert.match(reads({ default: { seat: 'claude', model: 'sonnet', effort: 'high' } }), /^ {2}every label: claude .*, tools Read,Glob,Grep, default context, but no MCP servers$/m)
+  assert.match(reads({ default: { seat: 'codex', model: 'gpt-x', effort: 'high' } }), /, default context$/m)
   // The kit's roles, when known, say it too.
   const dispatched = kitDispatch('sdd-task', path.join(import.meta.dirname, 'fixtures', 'sdd-task.js'), { task: 1 })
   const kit = describeSeats(kitSeats('sdd-task', { builds: 'codex-only' }) ?? {}, { cap: 1, lean: false, from: 'kit default', dispatched }).join('\n')

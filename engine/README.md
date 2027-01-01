@@ -316,7 +316,7 @@ A seat is one vendor's command-line agent, run headless for one call. The seat f
 - `--model` (Sonnet if none is given) and `--effort`, except Haiku, which takes none.
 - `--output-format stream-json --verbose`, and `--json-schema` when the call has a schema.
 - Lean by default: `--setting-sources project`, `--strict-mcp-config`, `--disable-slash-commands`, `--exclude-dynamic-system-prompt-sections`. A lean seat sends the inbox no hook events of its own. `--default-context` turns this off, for both vendors.
-- `--tools` is `Bash,Read,Edit,Write,Glob,Grep` for a writable call and `Read,Glob,Grep` for a read-only one: with no Bash there is nothing it could change a file with ([#103](https://github.com/BirchDesignLab/centimanus/issues/103)).
+- `--tools` is `Bash,Read,Edit,Write,Glob,Grep` for a writable call and `Read,Glob,Grep` for a read-only one: with no Bash there is nothing it could change a file with, and it gets `--strict-mcp-config` with `--default-context` too, so none of your own MCP servers ([#103](https://github.com/BirchDesignLab/centimanus/issues/103)).
 - `--permission-mode` is `auto` unless `--permission-mode` is given.
 - `--add-dir` for each extra folder, and a `--session-id` the engine picks, so it is known before the process starts.
 - The environment keeps `CLAUDE_CODE_OAUTH_TOKEN`, or is given [the one set for your user](#room) when nothing else signs Claude in, and drops every other `CLAUDE*`, `ANTHROPIC*`, `OPENAI*` and `CODEX*` variable. No API key is passed on: a seat uses the CLI's own login.

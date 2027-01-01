@@ -40,7 +40,9 @@ export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string):
   if (effort) args.push('--effort', effort)
   args.push('--output-format', 'stream-json', '--verbose')
   if (req.schema) args.push('--json-schema', JSON.stringify(req.schema))
+  // A read-only seat gets no tool server of the person's in any context: --tools says nothing of theirs (#103).
   if (o.lean !== false) args.push(...LEAN)
+  else if (!req.writable && !req.web) args.push('--strict-mcp-config')
   const refused = readerRefusal(req)
   if (refused) throw new Error(refused)
   args.push('--tools', req.web ? READER_TOOLS : req.writable ? 'Bash,Read,Edit,Write,Glob,Grep' : READ_TOOLS)

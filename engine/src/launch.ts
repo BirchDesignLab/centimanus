@@ -151,7 +151,7 @@ const SEAT_TEXT: Record<Vendor, (r: SeatRule, o: Shown, kit?: Ask) => string> = 
         ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? `, the effort the script asks for${ownEffort(r)}` : ', no effort'}`
         : r.tier ? `claude, ${roleTier(r)}, ${effort ? `effort ${effort}` : `the effort the script asks for${ownEffort(r)}`}`
           : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
-    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? READ_TOOLS : CLAUDE_TOOLS}, ${context(o)}`
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? READ_TOOLS : CLAUDE_TOOLS}, ${context(o)}${o.readOnly && !o.web && !o.lean ? ', but no MCP servers' : ''}`
   },
   // It ignores the script's Claude model, but for the tier that comes to; the effort is the rule's, else
   // the call's, else the tier's own.
