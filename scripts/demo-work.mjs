@@ -1,4 +1,4 @@
-// The demo's builds: four made-up programs kept in memory, answered in the shape the server's own
+// The demo's builds: five made-up programs kept in memory, answered in the shape the server's own
 // reader gives the page (server/src/types.ts, `Work`). No records file, no gh and no child process, and
 // nothing read from this machine but the runs the demo's own stand-in made (scripts/demo-go.mjs) under
 // the demo's data folder, when one is given. A done or a ruling is kept in memory. What each step's state, what waits and the command lines come to is
@@ -11,21 +11,25 @@
 //   atlas/search-index     a program that cannot be read, with why
 //   field-kit/long-plan    a long one: 22 steps, 11 deep, five lanes that part and join again. Its briefs are
 //                          files, so "Run until it needs me" can be tried on it
+//   tide-log/first-release three steps in the middle: a pull request to mend, a complete wave that nobody
+//                          reviewed, and a wave that used its cap and was to open a pull request
 //
 // The pull request of a run that was started here is open for 20 seconds and then merged, as if by you.
 //
 // CENTIMANUS_DEMO_GITHUB=away: GitHub does not answer in any of them, to look at that.
 
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { statementOf } from '../atlas/src/work/assignments.ts'
 import { rowOf } from '../atlas/src/work/programs.ts'
 import { viewOf } from '../atlas/src/work/view.ts'
 import { known, notKnown as notKnownFact } from '../conductor/src/known.ts'
-import { stepFolder } from '../conductor/src/main.ts'
+import { fixBrief } from '../conductor/src/fix.ts'
+import { engineArgs, stepFolder } from '../conductor/src/main.ts'
 import { parseProgram } from '../conductor/src/program.ts'
 import { runsFor } from '../conductor/src/runs.ts'
-import { ASKING } from './demo-go.mjs'
+import { ASKING, HEAD } from './demo-go.mjs'
 
 const MIN = 60_000
 const DAY = 24 * 60 * MIN
@@ -107,6 +111,22 @@ const KIT = {
   ],
 }
 
+const TIDE = {
+  version: 1,
+  name: 'first-release',
+  repo: 'C:/work/tide-log',
+  base: 'main',
+  plan: 'docs/plans/first-release.md',
+  atOnce: 3,
+  steps: [
+    { id: 'charts', kind: 'session', branch: 'charts', on: 'codex', brief: 'docs/briefs/charts.md', cap: 2, what: 'the tide charts' },
+    { id: 'sync', kind: 'wave', tasks: '1,2', branch: 'sync', builds: 'codex', cap: 12, what: 'sync between two phones' },
+    { id: 'export', kind: 'wave', tasks: '3', branch: 'export', builds: 'claude', cap: 8, then: 'pr', what: 'export to a file' },
+  ],
+}
+const FAILED = ['unit tests', 'lint'].map((name, i) => ({ name, url: `https://github.com/example/tide-log/actions/runs/7/job/${i + 1}` }))
+const LOG = "FAIL test/tides.test.ts\n  the evening tide is an hour late after the clocks change\n  expected 18:40, got 19:40\n\n1 failed, 86 passed"
+
 const sha = (n) => n.toString(16).padStart(2, '0').repeat(20)
 const pr = (project, number, branch, state, mergedAt = null) => ({ number, state, headRefName: branch, baseRefName: 'main', mergedAt, url: `https://example.test/${project}/pull/${number}`, headRefOid: sha(number) })
 
@@ -165,6 +185,15 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
         said('checkout', 'summary', HOLDER, 38, 'accept summary-1\nThe summary step is mine. I push when it is allowed.'),
       ],
     },
+    {
+      project: 'tide-log',
+      written: start - DAY,
+      program: TIDE,
+      prs: [{ ...pr('tide-log', 21, 'charts', 'OPEN'), headRefOid: HEAD }],
+      tip: HEAD,
+      runs: { charts: [run('en_democharts1', {})], sync: [run('en_demosync1', {})] },
+      statements: [],
+    },
   ]
 
   const rows = () => kept.map((k) => rowOf({ project: k.project, name: k.program.name, written: k.written, body: JSON.stringify(k.program), split: false }))
@@ -189,6 +218,25 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
     })
   }
 
+  // The one pull request here that cannot be merged, until the run that mends it is complete.
+  const standingsOf = (k, program) => {
+    if (k.program !== TIDE) return {}
+    const newest = ranIn(program.steps[0], k, program).value?.[0]
+    const mended = newest?.runId !== 'en_democharts1' && newest?.what.value === 'complete'
+    return { standings: new Map([[21, { head: HEAD, conflicts: 'no', checks: mended ? { is: 'passed' } : { is: 'failed', running: false, failed: FAILED } }]]) }
+  }
+
+  // `conduct fix --json` of it: the conductor's own brief and command, from one log that is made up.
+  const fixOf = (k, program, id, on) => {
+    const step = program.steps.find((s) => s.id === id)
+    const standing = standingsOf(k, program).standings.get(21)
+    const brief = fixBrief({ step, program, pr: k.prs[0], standing, logs: [{ job: '1', text: LOG, cut: 0 }, { job: '2', text: null, why: 'the log is gone' }] })
+    const file = path.join(briefs, `${program.name}-${id}-fix.md`).replaceAll('\\', '/')
+    fs.writeFileSync(file, brief)
+    const args = engineArgs({ id, kind: 'session', needs: [], branch: step.branch, brief: file, on, cap: 1, then: 'push' }, program).args
+    return { ok: true, project: k.project, program: program.name, step: id, record: `${program.name}/${id}/fix`, version: 1, split: null, file, digest: createHash('sha256').update(brief).digest('hex'), brief, args, logs: [{ job: '1', cut: 0, why: null }, { job: '2', cut: 0, why: 'the log is gone' }], noLog: [], pull: 21, standing, against: [] }
+  }
+
   function view(k, program) {
     const at = Date.now()
     const byBranch = new Map()
@@ -203,12 +251,14 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
         rulings: known(names(told.ruled, `${k.project}/`)),
         done: known(names(told.done, `${k.project}/${program.name}/`)),
         runs: new Map(program.steps.map((s) => [s.id, ranIn(s, k, program)])),
+        ...standingsOf(k, program),
       },
       statements: known(k.statements),
       read: { records: at, runs: at, pulls: at },
       at,
       runsIn: () => known([]),
       sameFolder: (folder) => folder.replaceAll('\\', '/').toLowerCase(),
+      tipOf: () => (k.tip ? known(k.tip) : notKnownFact('there is no repository in the demo')),
     })
   }
 
@@ -227,9 +277,14 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
     // Every reading is a new one here, so there is nothing to forget.
     anew: (project, name) => work.program(project, name),
     forget() {},
-    /** The conductor's `done` and `rule`, as go.ts calls them. */
+    /** The conductor's `done`, `rule` and `fix`, as go.ts calls them. */
     async conduct([act, program, name, ...rest]) {
       const project = rest[rest.indexOf('--project') + 1]
+      if (act === 'fix') {
+        const k = kept.find((x) => x.project === project)
+        const made = fixOf(k, parseProgram(JSON.stringify(k.program)).program, name, rest.find((a) => a.startsWith('--on=')).slice(5))
+        return { started: true, code: 0, stdout: JSON.stringify(made), stderr: '', timedOut: false }
+      }
       if (act === 'done') told.done.add(`${project}/${program}/${name}`)
       else told.ruled.add(`${project}/${name}`)
       return { started: true, code: 0, stdout: act === 'done' ? `${name} is said done` : `ruled ${name}`, stderr: '', timedOut: false }

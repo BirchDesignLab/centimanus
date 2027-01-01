@@ -114,6 +114,19 @@ async function controls(port: number): Promise<void> {
   const left = (await view('harbor-site', 'checkout')).waiting.items.map((i) => i.step ?? i.ruling)
   assert.ok(!left.includes('try-it') && !left.includes('gift-card-refunds'), left.join())
 
+  // In the middle of a step: a red pull request mended, a branch reviewed, and a wave gone on from with what was to come.
+  const tide = { project: 'tide-log', program: 'first-release' }
+  const now = await view('tide-log', 'first-release')
+  assert.deepEqual(now.steps.map((s) => [s.step, s.mend?.answer ?? null, s.review?.answer ?? null]), [['charts', 'clear', null], ['sync', null, 'clear'], ['export', null, null]])
+  const row = ((await (await fetch(`http://127.0.0.1:${port}/api/inbox`)).json()) as { rows: { id: string; engine: { then: string | null } | null }[] }).rows.find((r) => r.id === 'en_demothen1')
+  assert.equal(row?.engine?.then, 'pr')
+  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true }, 8, 'pr'], [{ run: 'en_demothen1', cap: 4, push: true }, 4, 'pr']] as const) {
+    const look = await post('/api/go/look', { what })
+    assert.ok(look.ticket, JSON.stringify(look))
+    assert.deepEqual([look.look?.cap, look.look?.then, 'mend' in what === (look.look?.brief ?? '').includes('the evening tide')], [cap, then, true])
+    assert.match((await post('/api/go/start', { key: 'x', ticket: look.ticket })).error ?? '', /not the key/)
+  }
+
   // One yes to two steps: the first may start, the second waits for its merge.
   const yes = await post('/api/ahead/look', { what: { ...kit, steps: [{ id: 'offline-1', on: 'claude', cap: 2, push: true }, { id: 'offline-2', push: true }], cap: 12, hours: 1 } })
   assert.ok(yes.ticket, JSON.stringify(yes))
@@ -140,7 +153,7 @@ async function builds(port: number): Promise<void> {
 
   const list = await get<WorkProgramsAnswer>('/api/work')
   assert.ok(list.known)
-  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 10, null]])
+  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 10, null], ['tide-log', 'first-release', 3, null]])
 
   const kit = await viewOf('field-kit', 'long-plan')
   assert.equal(kit.steps.length, 22)
