@@ -32,7 +32,7 @@ after(async () => {
 
 const KEY = 'k'.repeat(32)
 const RUN = 'en_abcdefgh00000001'
-const LOOK: GoLook = { title: 'Say hello', repo: 'C:/work/x', branch: 'b', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex <b>'], problems: [], notes: [], notChecked: [], folder: { made: true, from: 'origin/main' } }
+const LOOK: GoLook = { title: 'Say hello', repo: 'C:/work/x', branch: 'b', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex <b>'], problems: [], notes: [], notChecked: [], room: [], folder: { made: true, from: 'origin/main' } }
 const STEP = JSON.stringify(['step', 'example', 'site', 'a'])
 
 type Post = { url: string; body: Record<string, unknown> }

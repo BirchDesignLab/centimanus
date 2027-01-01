@@ -2,7 +2,7 @@
 // clock. What a launch would be is said in the engine's words; what came of one is said as far as it is
 // known, and that nothing was paid for is never said here.
 
-import type { GoLook, GoStartAnswer, GoDecision, GoWhat, RowEngine, RunLeft, WorkStep } from '../../../server/src/types.ts'
+import type { GoLook, GoStartAnswer, GoDecision, GoWhat, RowEngine, RunLeft, WorkLaunch, WorkStep } from '../../../server/src/types.ts'
 import { list } from './words.ts'
 
 export const LONGEST_ANSWER = 8000
@@ -14,8 +14,9 @@ export const paidCalls = (n: number): string => `${n} paid ${n === 1 ? 'call' : 
 export type Fill = { on: boolean; cap: boolean; push: boolean; not: string | null }
 export function fillOf(s: WorkStep): Fill | null {
   const launch = s.dispatch.answer === 'clear' ? s.dispatch.launch : s.dispatch.again?.launch
-  if (!launch) return null
-  const { missing, then } = launch
+  return launch ? fillFrom(launch) : null
+}
+export function fillFrom({ missing, then }: WorkLaunch): Fill {
   const left = missing.map((m) => m.what)
   const other = left.filter((w) => w !== '--on' && w !== '--cap')
   return { on: left.includes('--on'), cap: left.includes('--cap'), push: then === null, not: other.length > 0 ? `The program leaves out ${list(other)}, so this step is not started from here. Write it into the program first.` : null }

@@ -18,7 +18,7 @@ import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import type { Need, Program, Step } from '../../../conductor/src/program.ts'
 import type { Run } from '../../../conductor/src/runs.ts'
-import { mayStart, queue, stateOf } from '../../../conductor/src/state.ts'
+import { mayStart, queue, stateOf, unsettled } from '../../../conductor/src/state.ts'
 import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
@@ -67,8 +67,16 @@ export type StepView = {
   on: 'claude' | 'codex' | null
   cap: number | null
   branch: string | null
+  // The start it would have, whatever is against it now; null for a step of the developer's own. It is no word on
+  // whether it may start: that is `dispatch` alone.
+  launch: Launch | null
   revision: Known<Revision>
   eligibility: StepState
+  // Of a step in review: what its runs left open beside the pull request, a review that did not approve or a run
+  // that asks. `unsure`: that it is not known whether one of them did. Each null where there is none, and for a step
+  // in any other state, which says it itself.
+  unsettled: string | null
+  unsure: string | null
   ownership: Known<Ownership>
   evidence: { pulls: Known<PullEvidence[]>; runs: Known<RunEvidence[]> }
   process: Process
@@ -98,6 +106,8 @@ export type Queue = { items: Waiting[]; unsure: Reason[] }
 export type View = {
   project: string
   program: string
+  // The id of the program's record: another one is another version of the program.
+  version: number
   at: number
   oldAfter: number
   sources: Read[]
@@ -115,6 +125,7 @@ export type View = {
 export type Input = {
   project: string
   program: Program
+  version: number
   // What is wrong with the program as it was read, when something is.
   problem: string | null
   // The records file it was read from, when a terminal would not find it by itself: the commands name it.
@@ -376,6 +387,7 @@ export function viewOf(i: Input): View {
     const again = state.kind === 'stopped' && state.died && !state.isReview && !state.before && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
       ? { again: { run: state.runId, launch: launchOf(step, program) } }
       : {}
+    const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
 
     return {
       step: step.id,
@@ -386,8 +398,11 @@ export function viewOf(i: Input): View {
       on: step.on ?? null,
       cap: step.cap ?? null,
       branch: step.branch ?? null,
+      launch: step.kind === 'you' ? null : launchOf(step, program),
       revision,
       eligibility: state,
+      unsettled: open.left,
+      unsure: open.unsure,
       ownership,
       evidence: { pulls, runs },
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),
@@ -404,7 +419,7 @@ export function viewOf(i: Input): View {
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
   const waiting: Queue = { items: queue(states, program).map((w) => waitingOf(w, program, flagsOf(project, i.db ?? null))), unsure: [...problems, ...unseenBy(states)] }
-  return { project, program: program.name, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
+  return { project, program: program.name, version: i.version, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
 }
 
 // ---------- for the navigation ----------

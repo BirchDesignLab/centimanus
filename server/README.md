@@ -104,6 +104,22 @@ A paired browser may start a step of a build, go on from a run that ended, see t
 
 A brief named by a relative path is looked for in this checkout, as with the printed command.
 
+## Run until it needs me
+
+One yes to several steps of a build: at most so many paid calls in all, for so many hours. Each step is started when it becomes clear, you merge as always, and at the first other thing that is yours to decide it stops. `ahead.ts` holds the rules.
+
+- **The look makes nothing.** For each step the engine is asked who would be paid (`--show --seats-only`), clear or not. Refused with every reason at once: a step that is not there, done, running or in review, one of your own, one whose run waits to be settled, one that leaves out more than the page fills in, and a cap under what the dearest step can take. A step the engine cannot answer for is not one of them, and why is said. How many small calls may come beside a step's cap is the engine's word too, and a start whose own look names one where the yes had none is stopped unpaid.
+- **One way in.** A start is the look and the go of `go.ts`, one at a time, with the atlas asked anew before each. It stops when the program, a step's file (its plan or brief, not what that names), its seats or its cap are not what your yes was to.
+- **The cap** counts what was really paid, read from the journal of every run the start made: its review, and one that went on by itself. A run that is out, or cannot be read, counts with the most it can take, and one small call before each run is counted where the yes had one, since no journal says whether it came. When the next step does not fit into what is left, it stops.
+- **What you start by hand** from this inbox for one of its steps counts as at work too, until its engine has ended. A start from a terminal it knows only as the atlas does, so between two runs of that one it can stop.
+- **It waits** for a merge, a step of your own, a ruling, a run that is out, somebody who holds the step, or a free place. While it cannot be read where a named step stands, or what the newest review or run beside its open pull request came to, nothing is started, and since when is said.
+- **A pull request can show late.** Once a launch that was to open one (`then: pr`) has ended well, it waits two minutes for it, says that it is not seen yet, and looks again after 10, then 20, then each 30 seconds. No step that needs it starts meanwhile. A run that ends while the build is being read counts as at work for that reading.
+- **It stops for good** at anything else: a run that did not come to complete, a review that did not approve or did not finish, also beside an open pull request, a run that asks beside one, no pull request, a look with a problem, a vendor with a seat that has no room now (a step's `wait` holds for a start by hand), an engine that named no run. What runs is left to finish. It never merges, answers, decides, clears, starts a step again or changes a limit.
+- **To end it** is let through with the key its yes was given with while the wire does not answer. A key that the wire calls wrong is refused, and nothing else is let through.
+- **When it looks:** once a minute while it is live, sooner for a pull request that is not seen yet, and when a run of it ends. Each look is one read of the build, which asks GitHub.
+- **It ends with the server.** It is in memory. `<data>/go/ahead.json` says what the yes was and what came of it, for the page. A server started anew says that it ended, and never goes on. The file has no key and no ticket, and one of another form is taken for none.
+- **One for all inboxes over a data folder.** The file names the server that has it, its port, and when it was last at work, at least once a minute. While that process is there and that is under three minutes ago, another inbox shows it as that one's, writes nothing over it, and refuses a look, a go and an end. A look at the file and the write after it are one act, held by an open transaction on `ahead.json.hold`, so of two that are told to start in one moment one does.
+
 ## A plan goes in from the page
 
 A paired browser may also turn an approved plan into a program, which is `conduct plan` ([what a plan says](../conductor/README.md#a-plan-becomes-a-program)). `plan-in.ts` runs it as a child process, on this server's records, and has no rule of its own of what a plan is. It starts nothing and pays for nothing.
@@ -171,6 +187,10 @@ All `/api/` routes refuse a request that is cross-site (`Sec-Fetch-Site` other t
 | POST | `/api/plan/keep` | Keeps what was looked at. The same body with `"digest"`. 200 `{ ok: true, project, name }`, else 422 with `kept` beside the error: `no` or `not known`. |
 | GET | `/api/work` | [The builds](#a-build): `{ known: true, at, programs, failed }`, each program with its project, name, repo, how many steps, when it was written, and `trouble` when it cannot be read or is split. Or `{ known: false, at, reason }`, such as with no records file. GET only (405). |
 | GET | `/api/work/program` | One program: `{ known: true, at, view, failed }`, with what `atlas work --json` prints as `view`, or `{ known: false, at, reason }`. Query: `project`, `name`, each 1 to 200 characters with no control characters and no leading `-` (400, and no child is started), and `fresh=1`. GET only (405). |
+| GET | `/api/ahead` | [The go-ahead](#run-until-it-needs-me) there is, or the last one: `{ now, ahead }`, `ahead` null when there was none. It needs no key. GET only (405). |
+| POST | `/api/ahead/look` | What a go-ahead would be. Body `{ "key", "what": { "project", "program", "steps": [{ "id", "on"?, "cap"?, "push"? }], "cap", "hours" } }`, `cap` for all together and `hours` 1 to 24. This and the two below are held to the checks of `/api/go/look`. 200 `{ ok: true, look, ticket }`, else 422 `{ ok: false, error, key }`. |
+| POST | `/api/ahead/start` | The yes to what was looked at. Body `{ "key", "ticket" }`. 200 `{ ok: true, line }` or 422. |
+| POST | `/api/ahead/stop` | Ends it: nothing more is started, and what runs is left alone. Body `{ "key" }`. 200 `{ ok: true, line }` or 422. |
 | POST | `/api/talk` | Something to do in [a conversation](../talk/README.md#the-pages-side) on the canvas: `{ "do": "start", "preview", "send", "cancel", "retry", "new thread" or "direct", ... }`. Held to the same as an answer on the wire (415, 403, 413, 400), and cut down to the fields a page may name. 422 when it is refused, 404 when there is no such conversation in that project, 503 when the process that has the conversations is not there. |
 | GET | `/api/talk` | Every line of a conversation. Query: `project`, `conversation`. |
 | GET | `/api/talk/stream` | The same as server-sent events, then the lines to come. Query: `project`, `conversation`, `after`; a `Last-Event-ID` header goes before `after`. |
@@ -218,6 +238,7 @@ Prices (`prices.ts`) are empty on purpose. Until a price list and its date are f
 - **With `CENTIMANUS_TALK` not set no process is started for a conversation, and a hook post is answered while that process hangs or a look is out.** `server/test/talk.test.ts`.
 - **A build is read only when a page asks, by at most two children at once, and a hook post is answered while they hang.** `server/test/work.test.ts`.
 - **A start is of what was looked at, once, by a paired browser, and no refusal starts anything.** `server/test/go.test.ts`, `server/test/left.test.ts`, `server/test/http-go.test.ts` and, for the page, `server/test/go-page.test.ts`.
+- **A go-ahead starts only the steps of its yes, each once and through the go of a click, within its cap and its time, and stops at whatever else is yours to decide.** `server/test/ahead.test.ts`, the whole way over a made-up engine and atlas; the page, `server/test/ahead-page.test.ts`.
 - **A plan is looked at and kept only by a paired browser, what is kept is what was looked at, and a file that cannot be a plan is refused before the conductor is started.** `server/test/plan-in.test.ts` and `server/test/http-go.test.ts`; the page, `server/test/plan-page.test.ts`.
 - **A run started from the page goes on when the server ends, and no test starts the real engine.** `server/test/child.test.ts`.
 - **`server/src` imports nothing from `wire/`, `engine/`, `records/`, `conductor/`, `talk/` or `atlas/`.** `server/test/boundary.test.ts`.
@@ -254,6 +275,7 @@ All in `server/src/`.
 | `wire.ts` | Runs the wire's `state --page` as a child process, looks for when to run it again and keeps the answer, passes an answer from the page to `answer --page` and checks a key with `key --page`. It copies none of the wire's rules. |
 | `work.ts` | Runs the atlas's `programs` and `work` as child processes when a page asks, keeps each answer 60 seconds and bounds how many run and wait. It copies none of their rules. |
 | `go.ts` | Starting a step, going on from a run, seeing to one that died, stopping, done and ruled from a paired browser: the key, the look, the ticket and the one go. |
+| `ahead.ts` | One yes to several steps: what it covers, whose turn it is, what was paid, and all that ends it. It starts only through `go.ts`. |
 | `left.ts` | What a run left to be ruled on, from its own result, and whether that goes with what is asked. |
 | `plan-in.ts` | An approved plan becomes a program from a paired browser: the key, the file, the look and Keep. |
 | `child.ts` | The one place that starts the engine for `go.ts`, detached for a start, and the conductor's `done`, `rule` and `plan`. Refuses the real engine in a test. |

@@ -232,8 +232,8 @@ const CHANGED: Record<string, { how: string[]; field: string }> = {
   '--builds': { how: ['codex'], field: 'seats' }, '--kit': { how: ['<kit>'], field: 'options' }, '--answer': { how: ['yes'], field: 'args' }, '--decide': { how: ['spec:S1=fix:why'], field: 'args' },
   '--review': { how: ['claude'], field: 'review' }, '--review-cap': { how: ['3'], field: 'review' },
 }
-// Not here: the three of the look itself; and the files and the folder whose content is a field of its own.
-const NOT = ['--show', '--expect', '--run-id-file', '--args', '--seats', '--cwd']
+// Not here: those of the look itself; and the files and the folder whose content is a field of its own.
+const NOT = ['--show', '--seats-only', '--expect', '--run-id-file', '--args', '--seats', '--cwd']
 
 test('no option of a launch is without a place in the digest: one that is new in a parser fails here until it has a changed launch above', () => {
   const src = path.join(import.meta.dirname, '..', 'src')

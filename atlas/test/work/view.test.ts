@@ -64,6 +64,7 @@ function look(w: With = {}): View {
   const view = viewOf({
     project: 'example',
     program: w.program ?? program(),
+    version: 7,
     problem: w.problem ?? null,
     facts: {
       prs: typeof w.prs === 'string' ? notKnown(w.prs) : known({ byBranch, truncated: w.cut ?? false, complete: new Set(w.complete ?? []) }),
@@ -270,6 +271,31 @@ test('a clear start has its command as a list too, what the step leaves out, and
   assert.ok(whole.dispatch.answer === 'clear')
   assert.deepEqual([whole.dispatch.launch.args, whole.dispatch.launch.missing, whole.dispatch.launch.then], [['brief', nasty, '--on', 'codex', '--repo', 'C:/work/example-site-a', '--cap', '2', '--name', '--then', '--then', 'pr'], [], 'pr'])
   assert.equal('launch' in withheld(look({ said: held() }), /hold it/).dispatch, false)
+})
+
+test('each step says the start it would have, also where a start is withheld, and one of the developer\'s own has none', () => {
+  const v = look({ said: held(), prs: [] })
+  const [a, b, c] = ['A', 'B', 'C'].map((s) => step(v, s))
+  assert.deepEqual([a?.dispatch.answer, b?.dispatch.answer, c?.dispatch.answer], ['withheld', 'withheld', 'withheld'])
+  const clear = step(look()).dispatch
+  assert.ok(clear.answer === 'clear')
+  assert.deepEqual(a?.launch, clear.launch, 'the very one that a clear start has')
+  assert.equal(b?.launch?.place.at, 'C:/work/example-site-b')
+  assert.equal(c?.launch, null)
+  assert.equal(v.version, 7)
+})
+
+test('a step in review says what is left open beside its pull request, and no other step does', () => {
+  const asks = run('en_1', { ended: known(true), how: known('returned'), what: known('stopped'), asks: known(['which?']), next: known('answer'), ownerAlive: known(false) })
+  const of = (w: With): (string | null)[] => ['A', 'B', 'C'].map((s) => step(look(w), s).unsettled)
+  assert.deepEqual(of({ prs: [pr(1, 'site-a')], runs: { A: known([asks]) } }), ['its newest run en_1 ended without finishing (stopped), and asks: which?', null, null])
+  assert.deepEqual(of({ prs: [pr(1, 'site-a')] }), [null, null, null])
+  assert.deepEqual(of({ prs: [], runs: { A: known([asks]) } }), [null, null, null], 'its state says it')
+  const torn = run('en_1', { ended: known(true), how: known('returned'), what: notKnown('torn'), next: known('nothing'), isReview: true, ownerAlive: known(false) })
+  const unsure = (w: With): (string | null)[] => ['A', 'B', 'C'].map((s) => step(look(w), s).unsure)
+  assert.deepEqual(unsure({ prs: [pr(1, 'site-a')], runs: { A: known([torn]) } }), ['whether its newest review approved it is not known', null, null])
+  assert.deepEqual(unsure({ prs: [pr(1, 'site-a')] }), [null, null, null])
+  assert.deepEqual(unsure({ prs: [], runs: { A: known([torn]) } }), [null, null, null])
 })
 
 test('a step whose newest run died has the launch it would have, and says which run; not when anything else holds it back', () => {
