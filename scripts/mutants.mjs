@@ -147,6 +147,8 @@ const MUTANTS = [
   ["engine-start-names", "A run is named by its script", "run.script = script || null", "run.script = null"],
   ["engine-start-folder", "A run sits in the folder it works in", "if (text(e.cwd)) s.cwd = text(e.cwd)\n      s.title = script", "s.title = script"],
   ["engine-repo", "The repo a run was checked in is kept", "run.repo = text(e.repo) || null", "run.repo = null"],
+  ["engine-then-pr", "A launch that was to open a pull request is kept as that", "text(bag(e.launch).review) ? 'pr' :", "false ? 'pr' :"],
+  ["engine-then-any", "A launch that was to push or to open one is kept, without which", "bag(e.launch).goesOn === true ? 'not said' : null", "null"],
   ["engine-task-starts", "The task at work is the one a workflow names", "if (label(e.task) !== null) run.task = label(e.task)", "void 0"],
   ["engine-task-ends", "A workflow's end clears the task it named", "if (label(e.task) !== null && label(e.task) === run.task) run.task = null", "void 0"],
   ["engine-task-own-end", "Only the end of the task at work clears it", "if (label(e.task) !== null && label(e.task) === run.task) run.task = null", "run.task = null"],
@@ -286,7 +288,7 @@ for (const m of chosen) {
 }
 
 // One copy per worker of what the tests need: the server, the page's wording helpers (tested from
-// server/test, plain modules), the engine (a test may import it), and the wire with the records it
+// server/test, plain modules), the engine, the conductor, the atlas and the conversations (a test may import them), and the wire with the records it
 // uses (the server starts it as a process).
 const jobs = Math.max(1, Math.min(jobsArg, runnable.length))
 fs.mkdirSync(mutantsDir, { recursive: true })
@@ -294,7 +296,7 @@ for (const d of fs.readdirSync(mutantsDir)) if (/^work(-\d+)?$/.test(d)) fs.rmSy
 const copies = Array.from({ length: jobs }, (_, i) => path.join(mutantsDir, `work-${i}`))
 for (const dir of copies) {
   fs.mkdirSync(dir, { recursive: true })
-  for (const sub of ['server', 'web/src', 'engine', 'wire', 'records']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
+  for (const sub of ['server', 'web/src', 'engine', 'wire', 'records', 'conductor', 'atlas', 'talk']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
   // The copy has no package.json of its own; without this Node would not treat .ts as modules.
   fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n')
   fs.writeFileSync(path.join(dir, TARGET), source)
