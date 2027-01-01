@@ -22,6 +22,21 @@ const req = (over: Partial<SeatRequest> = {}): SeatRequest => ({ label: 'review'
 const ran = (stdout: string, over: Partial<ProcResult> = {}): ProcResult => ({ code: 0, stdout, stderr: '', timedOut: false, started: true, ms: 1200, ...over })
 const jsonl = (...events: unknown[]) => events.map((e) => JSON.stringify(e)).join('\n') + '\n'
 
+test('a bound on output ends the process while it prints, and nothing after it is kept or written', async () => {
+  const dir = tmp()
+  const code = "const kb = 'x'.repeat(1000)\nlet n = 0\nsetInterval(() => { process.stdout.write(kb); process.stderr.write(kb); n++ }, 1)"
+  const outFile = path.join(dir, 'out')
+  const r = await runProcess(process.execPath, ['-e', code], { cwd: dir, env: process.env, input: '', timeoutMs: 60_000, endWaitMs: 30_000, maxOutput: 20_000, outFile })
+  assert.deepEqual([r.tooMuch, r.timedOut, r.unended], [true, false, false])
+  assert.ok(r.stdout.length + r.stderr.length <= 20_000)
+  assert.equal(fs.readFileSync(outFile, 'utf8'), r.stdout)
+  // Bytes are counted, and up to the bound all is as it was.
+  const at = (max: number) => runProcess(process.execPath, ['-e', "process.stdout.write('\u00e9'.repeat(10))"], { cwd: dir, env: process.env, input: '', timeoutMs: 60_000, maxOutput: max })
+  const fits = await at(20)
+  assert.deepEqual([fits.code, fits.stdout, 'tooMuch' in fits], [0, '\u00e9'.repeat(10), false])
+  assert.equal((await at(19)).tooMuch, true)
+})
+
 test("dropping Claude's token from a Codex status check never reads its value", () => {
   const from = { CODEX_HOME: '/c', get CLAUDE_CODE_OAUTH_TOKEN(): string { throw new Error('read the token') } }
   assert.deepEqual(seatEnv(['CODEX_HOME'], from), { CODEX_HOME: '/c' })

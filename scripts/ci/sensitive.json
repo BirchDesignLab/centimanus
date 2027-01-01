@@ -100,6 +100,13 @@
       "proofs": ["engine/test/outgoing.test.ts", "engine/test/outgoingpush.test.ts", "engine/test/outgoingstop.test.ts", "engine/test/outgoinglaunch.test.ts"]
     },
     {
+      "id": "S17",
+      "title": "The blind pair: what a check came to",
+      "why": "The engine runs the project's own code here, with the person's rights and no sandbox, and the person believes its word: a crash, a run that never was or a report that somebody else wrote taken for a pass lets a wrong build through, and a key that the command is given is in the hands of code that nobody read.",
+      "files": ["engine/src/judge.ts", "engine/src/junit.ts"],
+      "proofs": ["engine/test/judge.test.ts", "engine/test/junit.test.ts"]
+    },
+    {
       "id": "S14",
       "title": "Start and answer from the page",
       "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back. A plan that goes in from the page says what is started later, and its look reads a file of this machine: neither is for who holds no key, and what is kept is what was seen.",

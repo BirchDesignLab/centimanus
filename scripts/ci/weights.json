@@ -30,6 +30,7 @@
     "engine/test/checkout.test.ts": 15,
     "engine/test/continue.test.ts": 70,
     "engine/test/guarded.test.ts": 35,
+    "engine/test/judge.test.ts": 30,
     "engine/test/lifecycle.test.ts": 40,
     "engine/test/outgoing.test.ts": 55,
     "engine/test/outgoinglaunch.test.ts": 60,
