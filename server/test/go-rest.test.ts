@@ -10,6 +10,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { TestContext } from 'node:test'
 import type { FixJson } from '../../conductor/src/fix.ts'
+import { builderTold } from '../../engine/src/review.ts'
 import { known } from '../../conductor/src/known.ts'
 import type { Run } from '../../conductor/src/runs.ts'
 import { engineChild } from '../src/child.ts'
@@ -259,6 +260,32 @@ test('a review is not started where the last one had this commit, and not over a
   no(await b.look(REVIEW), /^the review needs the base checked out$/)
 })
 
+test('who reviews is asked of the person where the engine cannot tell who built, and only there; the step that names its reviewer keeps it', async (t) => {
+  const b = bench(t, UNREVIEWED, REVIEWED)
+  // The engine's own words, for each way that it cannot tell.
+  for (const by of [new Map(), new Map([['codex', ['en_1']]]), new Map([['codex', ['en_1']], ['claude', ['en_2']]])]) {
+    const told = builderTold({ by, whole: by.size !== 1 })
+    assert.ok('problem' in told)
+    b.plan({ ...REVIEWED, show: { code: 2, stderr: `${told.problem}\n` } })
+    const l = await b.look(REVIEW)
+    no(l, /^who built this branch cannot be told/)
+    assert.equal(!l.ok && l.asks, 'on')
+  }
+  b.plan({ ...REVIEWED, show: { code: 2, stderr: 'the plan does not exist\n' } })
+  assert.ok(!('asks' in (await b.look(REVIEW))), 'no other refusal asks it')
+  b.plan(REVIEWED)
+  const l = await b.look({ ...REVIEW, on: 'claude' } as GoWhat)
+  assert.ok(l.ok && l.ticket, JSON.stringify(l))
+  assert.deepEqual(b.calls().at(-1), [...COMMAND, '--on', 'claude', '--show'])
+  assert.ok((await b.start(l.ticket)).ok)
+  assert.deepEqual(b.starts()[0]?.slice(0, -1), [...COMMAND, '--on', 'claude', '--expect', DIGEST, '--run-id-file'])
+  await settled(b.data)
+  b.world.build = { ...UNREVIEWED, steps: [{ ...WAVE, review: 'claude' }] }
+  const before = b.calls().length
+  no(await b.look({ ...REVIEW, on: 'codex' } as GoWhat), /names its own vendor/)
+  assert.equal(b.calls().length, before)
+})
+
 // ---------- one at a time, and who may ----------
 
 test('two tabs, a double click, a server started anew: one of a mend, a review, a start and a going on is out for a step', async (t) => {
@@ -298,8 +325,8 @@ test('with a wrong key no folder and no brief is made and the atlas is not asked
   const b = bench(t, RED)
   for (const what of [MEND, REVIEW, { run: RUN, cap: 3, push: true }] as GoWhat[]) no(await b.look(what, 'w'.repeat(32)), /not the key/)
   assert.deepEqual([b.calls(), b.seen.conducted, b.seen.reads], [[], [], 0])
-  for (const what of [MEND, { ...MEND, on: 'codex' }, REVIEW, { run: RUN, push: true }, { run: RUN, answer: 'x', cap: 2, push: true }]) assert.ok('input' in lookInput({ key: KEY, what }), JSON.stringify(what))
-  for (const more of [{ mend: false }, { mend: 'yes' }, { mend: true, cap: 9 }, { mend: true, push: true }, { mend: true, review: true }, { mend: true, after: RUN }, { review: true, on: 'codex' }, { review: true, cap: 99 }, { review: 1 }, { mend: undefined }]) assert.ok('error' in lookInput({ key: KEY, what: { step: STEP, ...more } }), JSON.stringify(more))
+  for (const what of [MEND, { ...MEND, on: 'codex' }, REVIEW, { ...REVIEW, on: 'codex' }, { run: RUN, push: true }, { run: RUN, answer: 'x', cap: 2, push: true }]) assert.ok('input' in lookInput({ key: KEY, what }), JSON.stringify(what))
+  for (const more of [{ mend: false }, { mend: 'yes' }, { mend: true, cap: 9 }, { mend: true, push: true }, { mend: true, review: true }, { mend: true, after: RUN }, { review: true, on: 'gpt' }, { review: true, push: true }, { review: true, cap: 99 }, { review: 1 }, { mend: undefined }]) assert.ok('error' in lookInput({ key: KEY, what: { step: STEP, ...more } }), JSON.stringify(more))
   for (const push of [false, 'pr', 1]) assert.ok('error' in lookInput({ key: KEY, what: { run: RUN, push } }))
 })
 

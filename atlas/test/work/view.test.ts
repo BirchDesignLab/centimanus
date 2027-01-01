@@ -664,7 +664,12 @@ test("a complete wave's branch may be reviewed: none came of it, or none of the 
   const { review: r } = A({ runs: { A: known([over('en_1')]) } })
   const place = { repo: 'C:/work/example', branch: 'site-a', base: 'main', at: 'C:/work/example-site-a' }
   const args = ['review', '--repo', place.at, '--plan', 'C:/work/example/docs/plan.md', '--cap', '8', '--then', 'pr']
-  assert.deepEqual(r, { answer: 'clear', command: `npm run engine -- ${args.join(' ')}`, launch: { args, missing: [], then: 'pr', place }, head: REV, run: 'en_1' })
+  assert.deepEqual(r, { answer: 'clear', command: `npm run engine -- ${args.join(' ')}`, launch: { args, missing: [], then: 'pr', place }, on: null, builds: 'codex', head: REV, run: 'en_1' })
+  const who = (o: Record<string, unknown>): unknown => {
+    const c = A({ program: WAVE(o), runs: { A: known([over('en_1')]) } }).review
+    return c?.answer === 'clear' ? [c.on, c.builds, c.launch.args.includes('--on')] : said(c)
+  }
+  assert.deepEqual([who({ review: 'claude' }), who({ review: 'none', builds: undefined })], [['claude', 'codex', true], [null, null, false]], 'who reviews and who builds, as the step says it')
   const as = (w: With): string => said(A(w).review)
   const wave = over('en_1')
   // The branch went on after the review.

@@ -427,6 +427,20 @@ test("a complete wave's branch is reviewed from its step; one that is approved s
   assert.doesNotMatch(approved, /Look first|engine -- review/)
 })
 
+test('who reviews is asked on the page once the engine cannot tell who built, with who built it by the program; it is never chosen for the person', async (t) => {
+  const told = 'who built this branch cannot be told (not every commit of it is of a run kept here): say who reviews it with --on claude|codex. The other one fixes'
+  const b = await browser(t, { answer: (p) => ((p.body.what as { on?: string }).on ? { ok: true, look: { ...LOOK, cap: 8, then: 'pr' }, ticket: 'the-ticket' } : { ok: false, error: told, key: false, asks: 'on' }) })
+  assert.doesNotMatch(await b.detail(UNREVIEWED), /Who reviews it/)
+  await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
+  const asked = await b.detail(UNREVIEWED)
+  assert.match(asked, /By the program, Codex builds this step\..*Who reviews it<select[^>]*><option value="" selected="">say who<.*say who reviews it with --on/s)
+  assert.doesNotMatch(await b.detail({ ...UNREVIEWED, steps: [{ ...WAVE, builds: undefined }] }), /By the program/)
+  b.store.type(box('review'), { on: 'claude' })
+  assert.match(await b.detail(UNREVIEWED), /Who reviews it<select[^>]*>.*<option value="claude" selected="">/s, 'the choice stays')
+  await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true, on: 'claude' } })
+  assert.match(await b.detail(UNREVIEWED), />Review the branch, at most 8 paid calls</)
+})
+
 test('neither is offered from an older reading, for a step somebody holds, or beside a run that stopped; the reason is there', async (t) => {
   const b = await browser(t)
   const old = { at: NOW, read: NOW, why: 'x', away: false }

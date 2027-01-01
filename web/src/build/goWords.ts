@@ -92,6 +92,8 @@ export function laterOf(e: Pick<RowEngine, 'script' | 'then'> | null | undefined
 
 // ---------- mended and reviewed ----------
 
+export const vendorName = (v: 'claude' | 'codex'): string => (v === 'claude' ? 'Claude' : 'Codex')
+
 export type Rest = { mend: Extract<NonNullable<WorkStep['mend']>, { answer: 'clear' }> | null; review: Extract<NonNullable<WorkStep['review']>, { answer: 'clear' }> | null; why: string[]; commands: string[] }
 /** What of the two may be done for a step that began, and why one may not. Nothing from a reading that is old. */
 export function restOf(s: WorkStep, old: boolean): Rest {
@@ -136,7 +138,9 @@ export const thenAsked = (asked: Asked, push: boolean): Asked => ('what' in aske
 type StepName = { project: string; program: string; id: string }
 /** `asks`: who mends it is not known, so the page has asked. */
 export const mendAsked = (step: StepName, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, mend: true } } : t.on === '' ? { not: 'Say who mends it first.' } : { what: { step, mend: true, on: t.on } })
-export const reviewAsked = (step: StepName): Asked => ({ what: { step, review: true } })
+/** `asks`: the engine could not tell who built, so the page has asked who reviews. */
+export const reviewAsked = (step: StepName, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, review: true } } : t.on === '' ? { not: 'Say who reviews it first.' } : { what: { step, review: true, on: t.on } })
+export const ASKS_WHO = 'The engine cannot tell who built this branch, so it is yours to say who reviews it. Then look again.'
 
 export function answerAsked(run: string, t: Typed): Asked {
   const cap = capOf(t.cap)

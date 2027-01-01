@@ -825,9 +825,9 @@ export interface WorkStep {
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
   // Its pull request mended, where that is red. `on`: who does it, null where the person is to say. `run`: the step's newest run.
   mend: { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: WorkStanding; run: string | null; place: WorkLaunch['place'] } | { answer: 'withheld'; reasons: WorkReason[] } | null
-  // Its branch reviewed, where a wave is complete. `head`: the commit that is read. `commands`: free ones, what opens the pull request of one that is
+  // Its branch reviewed, where a wave is complete. `on`: who reviews, where the step names one. `builds`: who it says builds it. `head`: the commit that is read. `commands`: free ones, what opens the pull request of one that is
   // approved or what shows a review of which it is not known.
-  review: { answer: 'clear'; command: string; launch: WorkLaunch; head: string; run: string } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
+  review: { answer: 'clear'; command: string; launch: WorkLaunch; on: 'claude' | 'codex' | null; builds: 'claude' | 'codex' | null; head: string; run: string } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
 }
 // One thing that waits on the developer. `red`: a pull request that cannot be merged as it stands. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {
@@ -906,7 +906,7 @@ export type GoRun = { run: string; cap?: number; push?: true } | { run: string; 
 // What is to be looked at: a step to start, or a run to go on from. `on` and `cap` only where the step names
 // none; `push`: when it is complete, push it and open a pull request; `after`: the step's newest run, which
 // died, when the step is to be started again. `mend`, with `on` at most: the step's red pull request is mended.
-// `review`, with nothing else: its branch is reviewed.
+// `review`, with `on` at most: its branch is reviewed.
 export type GoWhat = { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string; mend?: true; review?: true } | GoRun
 
 // The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was
@@ -934,7 +934,8 @@ export interface GoLook {
 // `key`: it was the pairing key that was refused.
 export type GoRefused = { ok: false; error: string; key: boolean }
 // `ticket`: what starts this very launch, once, within ten minutes. Null when there is a problem.
-export type GoLookAnswer = { ok: true; look: GoLook; ticket: string | null } | GoRefused
+// `asks`: it was refused only since the person is to say who reviews: the engine cannot tell who built.
+export type GoLookAnswer = { ok: true; look: GoLook; ticket: string | null } | (GoRefused & { asks?: 'on' })
 // `began`: what is known of the engine when there is no run to name. 'no': it was not started. 'ended': it
 // was, and ended with no run, `error` having its own words. 'not known': it is still on its way.
 export type GoStartAnswer = { ok: true; run: string } | (GoRefused & { began: 'no' | 'ended' | 'not known' })

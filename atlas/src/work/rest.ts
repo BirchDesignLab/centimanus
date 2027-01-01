@@ -19,10 +19,12 @@ import type { Launch, Reason } from './view.ts'
 
 // `on`: who mends it, null where the person is to say: with conflicts Claude, since a Codex seat cannot end a
 // merge from a worktree, else the vendor that built it. `standing`: what is to be mended, at which commit.
-export type Mend = { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: Standing; run: string | null; place: Launch['place'] } | { answer: 'withheld'; reasons: Reason[] }
-// `head`: the commit that would be reviewed. `commands`: the free ones: what opens the pull request of a commit that is
+type Vendor = 'claude' | 'codex'
+export type Mend = { answer: 'clear'; on: Vendor | null; pull: number; standing: Standing; run: string | null; place: Launch['place'] } | { answer: 'withheld'; reasons: Reason[] }
+// `on`: who reviews, where the step names one, else null: the engine goes by who built, and where it cannot tell it
+// asks. `builds`: who the step says builds it. `head`: the commit that would be reviewed. `commands`: the free ones: what opens the pull request of a commit that is
 // approved already, or what the engine says of a review of which it is not known.
-export type ReviewBranch = { answer: 'clear'; command: string; launch: Launch; head: string; run: string } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
+export type ReviewBranch = { answer: 'clear'; command: string; launch: Launch; on: Vendor | null; builds: Vendor | null; head: string; run: string } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
 
 export type Of = {
   step: Step
@@ -41,6 +43,10 @@ export type Of = {
 }
 
 const redOf = (s: StepState): Extract<StepState, { kind: 'in review' }> | null => (s.kind === 'in review' && isRed(s.standing) ? s : null)
+const builderOf = (step: Step): Vendor | null => {
+  const built = vendorOf(step)
+  return built === 'not said' ? null : built
+}
 const says = (text: string, source: Reason['source'] = 'engine runs'): Reason => ({ source, text })
 
 export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend | null {
@@ -52,8 +58,7 @@ export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend 
   if (unsure !== null) reasons.push(says(unsure))
   if (standing.head === null) reasons.push(says(`gh did not say which commit pull request #${pr.number} stands at`, 'pull requests'))
   if (reasons.length > 0) return { answer: 'withheld', reasons }
-  const built = vendorOf(step)
-  const on = standing.conflicts === 'yes' ? 'claude' : built === 'not said' ? null : built
+  const on = standing.conflicts === 'yes' ? 'claude' : builderOf(step)
   return { answer: 'clear', on, pull: pr.number, standing, run: (runs.known && runs.value.find(began)?.runId) || null, place }
 }
 
@@ -100,5 +105,5 @@ export function reviewOf({ step, program, state, runs, against, place, tip, cove
     }
   }
   const { args, missing } = reviewArgs(step, program)
-  return { answer: 'clear', command: reviewCommand(step, program), launch: { args, missing, then: 'pr', place }, head, run: newest.runId }
+  return { answer: 'clear', command: reviewCommand(step, program), launch: { args, missing, then: 'pr', place }, on: step.review === undefined || step.review === 'none' ? null : step.review, builds: builderOf(step), head, run: newest.runId }
 }

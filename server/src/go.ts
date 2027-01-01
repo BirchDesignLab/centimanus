@@ -16,7 +16,8 @@
 // TWO MORE LOOKS are of a step that began: its red pull request mended, and its branch reviewed. Whether there is
 // that to do is the atlas's word, as a start's is, and the engine's look must be of the very commit that word is
 // of. To mend, the conductor makes the brief and the arguments (mend.ts). Each is for the step, as a start is, so
-// one of them is out at a time.
+// one of them is out at a time. Who reviews is the step's to say, else the engine's, which goes by who built; where it
+// cannot tell, the answer says that the person is to (`asks`), and nobody is chosen for them.
 //
 // A GO takes the ticket and nothing else. The arguments and the engine's digest that belong to it stay
 // here, in memory: it is good once, for ten minutes, and gone when the server is. The step or the run is
@@ -78,6 +79,9 @@ const WHO = 'you, on the inbox page'
 // The line in which `clear` says that no process holds the run's folder: `liveness` in engine/src/checkout.ts,
 // to which a test holds it.
 const NOT_RUNNING = /^it is not running: no process holds its checkout /m
+// How the engine says that it cannot tell who built a branch, and so who is to review it: `builderTold` in
+// engine/src/review.ts, to which a test holds it.
+const WHO_BUILT = /^who built this branch cannot be told /m
 
 // ---------- what a page may post ----------
 
@@ -112,7 +116,7 @@ export function lookInput(body: unknown): Input<{ key: string; what: GoWhat }> {
   const own = { key: b.key }
   const s = fields(b.what, ['step'], ['on', 'cap', 'push', 'after', 'mend', 'review'])
   const r = fields(b.what, ['run'], ['cap', 'answer', 'decisions', 'push'])
-  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? }, { "step", "mend", "on"? }, { "step", "review" } or { "run", "cap"?, "push"? } with "answer", "decisions" or neither' }
+  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? }, { "step", "mend", "on"? }, { "step", "review", "on"? } or { "run", "cap"?, "push"? } with "answer", "decisions" or neither' }
   if (!isCap((s ?? r)?.cap)) return { error: '"cap" is a whole number of 1 or more' }
   if (r) {
     if (!isRun(r.run)) return { error: '"run" is the id of an engine run' }
@@ -128,7 +132,7 @@ export function lookInput(body: unknown): Input<{ key: string; what: GoWhat }> {
   if (s?.after !== undefined && !isRun(s.after)) return { error: '"after" is the id of an engine run' }
   const other = (may: string[]): boolean => Object.keys(s as Json).some((k) => k !== 'step' && !may.includes(k))
   if (s && 'mend' in s && (s.mend !== true || other(['mend', 'on']))) return { error: '"mend" is true, with nothing but "step" and "on"' }
-  if (s && 'review' in s && (s.review !== true || other(['review']))) return { error: '"review" is true, with nothing but "step"' }
+  if (s && 'review' in s && (s.review !== true || other(['review', 'on']))) return { error: '"review" is true, with nothing but "step" and "on"' }
   return { input: { ...own, what: s as GoWhat } }
 }
 
@@ -380,7 +384,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
 
   // The step's launch, when its start is clear now, or when nothing but `after`, its dead newest run, is against it;
   // or what is to be mended or reviewed, when that is.
-  async function clearNow({ step, after, mend, review }: Extract<GoWhat, { step: unknown }>, ask?: Beside['ask']): Promise<Now | { error: string }> {
+  async function clearNow({ step, on, after, mend, review }: Extract<GoWhat, { step: unknown }>, ask?: Beside['ask']): Promise<Now | { error: string }> {
     const a = await o.work.anew(step.project, step.program)
     const no = ask?.(a) ?? null
     if (no !== null) return { error: no }
@@ -399,7 +403,10 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     }
     if (review) {
       const r = s.review
-      return r?.answer === 'clear' ? { launch: r.launch, own: JSON.stringify(r), head: r.head, mend: null } : { error: `this step's branch is not one to review now: ${r ? said(r.reasons) : s.eligibility.reason}` }
+      if (r?.answer !== 'clear') return { error: `this step's branch is not one to review now: ${r ? said(r.reasons) : s.eligibility.reason}` }
+      // Who reviews is the engine's to work out, and the person's only where the step leaves it open.
+      const missing = on !== undefined && r.on === null ? [...r.launch.missing, { what: '--on', hole: '' }] : r.launch.missing
+      return { launch: { ...r.launch, missing }, own: JSON.stringify(r), head: r.head, mend: null }
     }
     const why = said(d.reasons)
     const start = (launch: WorkLaunch): Now => ({ launch, own: JSON.stringify(launch), head: null, mend: null })
@@ -466,7 +473,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
       }
     }
     const shown = await o.engine.ask([...args, '--show'], SHOW_MS)
-    if (shown.code !== 0) return refused(wordsOf(shown, 'the look'))
+    if (shown.code !== 0) return { ...refused(wordsOf(shown, 'the look')), ...('review' in what && WHO_BUILT.test(shown.stderr) ? { asks: 'on' } : {}) }
     const got = readLook(shown.stdout)
     if (!got) return refused("the engine's look could not be read")
     const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder, ...(brief ? { brief: clean(brief.text) } : {}) }

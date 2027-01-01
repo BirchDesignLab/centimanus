@@ -11,7 +11,7 @@ import { goClear, goStop, isPaired, onPairing, sayDone, sayRule } from '../api.t
 import { PairingForm } from '../Wire.tsx'
 import { doAct, goOn, lookAt, readLeft, type, useBox, useLefts, useRefusedKey } from './goStore.ts'
 import type { Box } from './goStore.ts'
-import { answerAsked, busyWords, decisionsAsked, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, reviewAsked, stepAsked, thenAsked } from './goWords.ts'
+import { answerAsked, busyWords, decisionsAsked, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, reviewAsked, stepAsked, thenAsked, vendorName } from './goWords.ts'
 import type { Fill, Rest, Stop } from './goWords.ts'
 import './build.css'
 
@@ -171,7 +171,7 @@ export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; 
       {mend && (
         <>
           <p className="build__text">
-            {mend.standing.conflicts === 'yes' ? 'Claude settles its conflicts' : mend.on ? `${mend.on === 'claude' ? 'Claude' : 'Codex'}, which built it, mends it` : 'One brief mends it'} in the step's folder, in one paid call. What it changed is pushed to pull request #{mend.pull}.
+            {mend.standing.conflicts === 'yes' ? 'Claude settles its conflicts' : mend.on ? `${vendorName(mend.on)}, which built it, mends it` : 'One brief mends it'} in the step's folder, in one paid call. What it changed is pushed to pull request #{mend.pull}.
           </p>
           {mend.on === null && (
             <div className="go__fields">
@@ -192,12 +192,21 @@ export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; 
 export function ReviewStep({ at, step, review, onChanged }: { at: At; step: string; review: Rest['review']; onChanged: () => void }) {
   const id = stepKey(at, step, 'review')
   const box = useBox(id)
+  const asks = box.asks && review?.on === null
   return (
     <section className="go" aria-label="Review the branch">
       {review && (
         <>
           <p className="build__text">Its work is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is pushed and a pull request is opened.</p>
-          <LookFirst id={id} box={box} again={box.seen !== null} step asked={() => reviewAsked({ ...at, id: step })} />
+          {asks && (
+            <>
+              <p className="build__text">Who built this branch cannot be told from its runs.{review.builds && ` By the program, ${vendorName(review.builds)} builds this step.`} The one that does not review makes the fixes.</p>
+              <div className="go__fields">
+                <Who id={id} box={box} label="Who reviews it" />
+              </div>
+            </>
+          )}
+          <LookFirst id={id} box={box} again={box.seen !== null || asks} step asked={() => reviewAsked({ ...at, id: step }, asks, box)} />
           <Confirm id={id} box={box} act="Review the branch" onStarted={onChanged} />
         </>
       )}

@@ -111,7 +111,7 @@
       "title": "The brief that mends a pull request",
       "why": "It puts what other people and programs wrote, the end of a failed job's log, before a seat that writes, and the command printed with it pushes what the seat did. A log that gets out of its fence, or into a command, gives orders in the developer's name; a merge left half settled is committed with its markers.",
       "files": ["conductor/src/fix.ts", "conductor/src/tip.ts"],
-      "proofs": ["conductor/test/fix.test.ts", "conductor/test/tip.test.ts"]
+      "proofs": ["conductor/test/fix.test.ts", "conductor/test/tip.test.ts", "conductor/test/approval.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],
