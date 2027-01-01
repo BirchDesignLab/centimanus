@@ -594,6 +594,23 @@ export function openCalls(lines: Line[]): OpenCall[] {
   return [...open.values()]
 }
 
+// The free steps (runtime.ts, Own) that were begun and have no end, or whose end says that a process would not go.
+// `pid` and `command`: the last process one of them started. `cwd`: the folder it was at work in.
+export type OpenStep = { name: string; cwd: string; pid: number | null; command: string | null; unended: boolean }
+export function openSteps(lines: Line[]): OpenStep[] {
+  const open = new Map<unknown, OpenStep>()
+  for (const l of lines) {
+    if (l.type === 'step_start') open.set(l.key, { name: String(l.name), cwd: String(l.cwd), pid: null, command: null, unended: false })
+    const s = open.get(l.key)
+    if (s && l.type === 'step_process') Object.assign(s, { pid: l.pid, command: l.command, cwd: l.cwd })
+    if (s && l.type === 'step_end') {
+      if (l.unended === true) s.unended = true
+      else open.delete(l.key)
+    }
+  }
+  return [...open.values()]
+}
+
 // What a run left. `runId`, `runDir` and `touchedAt` are null when no readable record says them.
 // `reason`: why the run left its marker on purpose. `damaged`: records that cannot be read.
 // `owner`: what the process holding the checkout's pipe said, or null when none holds it.
@@ -603,7 +620,7 @@ export function openCalls(lines: Line[]): OpenCall[] {
 // otherwise what is missing, and then `open` holds only the calls it can still identify.
 export type ClearReport = {
   runId: string | null; repo: string; runDir: string | null; touchedAt: string | null; reason: string | null; damaged: string[]
-  owner: Answer | null; ended: boolean; open: OpenCall[]; journal: string | null; incomplete: string | null
+  owner: Answer | null; ended: boolean; open: OpenCall[]; steps: OpenStep[]; journal: string | null; incomplete: string | null
 }
 
 // What a run left, for the developer to look at. It lists and ends nothing. Null: nothing found.
@@ -639,7 +656,7 @@ export async function clearReport(data: string, runId: string | null, repo: stri
   return {
     runId: id, repo: found.repo, runDir, touchedAt: lock?.touchedAt ?? null, reason: marker?.reason ?? null,
     damaged: each(found).filter((x) => x.seen.is === 'damaged').map((x) => x.file),
-    owner, ended: lines.some((l) => l.type === 'run_end'), open: openCalls(lines), journal, incomplete,
+    owner, ended: lines.some((l) => l.type === 'run_end'), open: openCalls(lines), steps: openSteps(lines), journal, incomplete,
   }
 }
 
@@ -649,11 +666,11 @@ export async function clearReport(data: string, runId: string | null, repo: stri
 export function journalSays(r: ClearReport): string | null {
   if (r.journal !== null) return `its journal tells nothing (${r.journal}): nothing is known of the calls it started, so look for its seat processes yourself`
   if (r.incomplete !== null) {
-    return r.open.length
+    return r.open.length || r.steps.length
       ? `its journal is incomplete (${r.incomplete}): the calls listed are the ones it can identify, and it may have started others, so look for its seat processes yourself`
       : `its journal is incomplete (${r.incomplete}): it lists no call it can identify as started and never ended, but one may have been, so look for its seat processes yourself`
   }
-  return r.open.length ? null : 'its journal records no call that was started and never ended'
+  return r.open.length || r.steps.length ? null : 'its journal records no call that was started and never ended'
 }
 
 // What `clear` can say of the owner, in the words preflight uses.

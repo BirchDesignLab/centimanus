@@ -65,10 +65,12 @@ export function resultsOf(lines: Record<string, unknown>[]): { results: Map<stri
   const bad = new Set<string>()
   for (const l of lines) {
     if (typeof l.key !== 'string') continue
-    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') {
+    // A step of the engine's own (runtime.ts, Own) is kept as a call is. One to be done anew is neither answered nor failed.
+    if (l.type === 'step_end' && l.known === true && l.anew === true) continue
+    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed' || (l.type === 'step_end' && l.known === true) || l.type === 'step_replayed') {
       results.set(l.key, l.output)
       bad.delete(l.key)
-    } else if (l.type === 'agent_end') bad.add(l.key)
+    } else if (l.type === 'agent_end' || l.type === 'step_end') bad.add(l.key)
     else if (l.type === 'seat_commit' && 'output' in l && results.has(l.key)) results.set(l.key, l.output)
   }
   return { results, bad }

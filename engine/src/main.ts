@@ -1523,6 +1523,9 @@ async function clearCommand(argv: string[]): Promise<number> {
       ? `- ${c.label} [${c.seat}] attempt ${c.attempt}: reserved, no start recorded. It may have run.`
       : `- ${c.label} [${c.seat}] attempt ${c.attempt}: started as process ${c.pid}${c.session ? `, session ${c.session}` : ''}${c.unended ? '. The engine tried to end it and could not' : ''}. It, or a command it started, may still be running.`)
   }
+  for (const s of r.steps) {
+    say(`- the engine's own step "${s.name}", in ${s.cwd}: begun, ${s.unended ? 'and the engine could not end what it started' : 'with no end'}.${s.pid === null ? '' : ` It started process ${s.pid}, which may still be running: ${s.command}.`} What it was at is left there as it stood`)
+  }
   say('Nothing was ended. Look for those processes yourself before going again.')
   // A run that died never reached its own end, where its folder is kept in the data folder
   // (keep.ts): it is kept here, once no process holds its checkout and its journal is its own.
