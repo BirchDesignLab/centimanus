@@ -40,6 +40,8 @@ export type Of = {
   unsure: string | null
   // What stands against any work on the step but the conductor's state of it: who holds it, runs elsewhere.
   against: Reason[]
+  // The rulings it needs that are not made or not known to be, and what makes them.
+  rulings: { reasons: Reason[]; commands: string[] }
   place: Launch['place']
   // The commit the step's branch is at.
   tip: Known<string>
@@ -102,11 +104,11 @@ const noHead = (pull: number): Reason => says(`gh did not say which commit pull 
  * and there again what a review says of that commit before the push of it is named.
  */
 export function mendOf(o: Of): Mend | null {
-  const { step, state, runs, left, unsure, against, place, tip } = o
+  const { step, state, runs, left, unsure, against, rulings, place, tip } = o
   const red = redOf(state)
   if (!red?.standing) return null
   const { standing, after, pr } = red
-  const reasons = [...against]
+  const reasons = [...against, ...rulings.reasons]
   const all = runs.known ? runs.value.filter(began) : []
   const seen = all.find(isReviewRun)
   // Where the step stopped at another run than its newest review, that review's own words are there too.
@@ -115,7 +117,7 @@ export function mendOf(o: Of): Mend | null {
   if (left !== null && (!after || other)) reasons.push(says(`${left}: that is settled first`))
   if (unsure !== null) reasons.push(says(unsure))
   if (standing.head === null) reasons.push(noHead(pr.number))
-  if (reasons.length > 0) return { answer: 'withheld', reasons, commands: left !== null && other && against.length === 0 ? wait(o, other.runId) : [] }
+  if (reasons.length > 0) return { answer: 'withheld', reasons, commands: [...rulings.commands, ...(left !== null && other && against.length === 0 ? wait(o, other.runId) : [])] }
   // A tip that is not known is left to the look, which makes the folder first, and the branch with it.
   if (tip.known && standing.head !== null && tip.value !== standing.head) {
     const said = saidOf(o, seen, tip.value)
@@ -135,13 +137,13 @@ export function mendOf(o: Of): Mend | null {
  * it read the whole branch. Where one of the two is not known, that is said and neither is offered; a review that read a
  * part only is none of the branch.
  *
- * The questions, in this order, and the first that stands against it is the answer. Who holds the step. Whether its wave is
+ * The questions, in this order, and the first that stands against it is the answer. Who holds the step, and whether the rulings it needs are made. Whether its wave is
  * complete, and whether a later run is settled. Which commit the branch is at. What the newest review says of that very
  * commit: what it left, or whether its approval holds. Only then where the pull request is, since what settles that is a
  * push, and nothing is pushed that a review left open. Last, that the commit is approved already.
  */
 export function reviewOf(o: Of): ReviewBranch | null {
-  const { step, program, state, runs, against, place, tip } = o
+  const { step, program, state, runs, against, rulings, place, tip } = o
   if (step.kind !== 'wave' || !runs.known) return null
   const noPull = state.kind === 'waits' && state.blockers.some((b) => b.on === 'pull-request')
   if (!noPull && redOf(state) === null && !(state.kind === 'stopped' && state.isReview) && !(state.kind === 'not known' && state.ended !== undefined)) return null
@@ -149,7 +151,7 @@ export function reviewOf(o: Of): ReviewBranch | null {
   const [newest, wave, last, seen] = [all[0], waveOf(all), all.find((r) => !isReviewRun(r)), all.find(isReviewRun)]
   if (!newest || !wave || !last) return null
   const no = (reasons: Reason[], commands: string[] = []): ReviewBranch => ({ answer: 'withheld', reasons, commands })
-  if (against.length > 0) return no(against)
+  if (against.length + rulings.reasons.length > 0) return no([...against, ...rulings.reasons], rulings.commands)
   const [half, open] = [unfinished(wave), unfinished(last)]
   if (half !== null) return no([says(`${NOT_WHOLE}: ${half}. That is gone on from first`)], wait(o, wave.runId))
   if (open !== null) return no([says(`${open}: that is settled first`)], wait(o, last.runId))

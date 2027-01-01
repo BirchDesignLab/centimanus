@@ -202,6 +202,17 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
   return { status: 'fails', blocker: { on: 'merge', need: label, step: target.id, text: `${target.id} has no pull request merged into ${program.base}` } }
 }
 
+/**
+ * The rulings a step needs that are not made, in the words that its state has for it before it began, and of which of them
+ * that is not known. Once a step began its state no longer looks at its needs. A merge or a `you` step it needs says when it
+ * may begin; a ruling says what its work is to be, so what is paid for on it later waits for that too.
+ */
+export const unruled = (step: Step, program: Program, facts: Facts): { ruling: string; text: string; known: boolean }[] =>
+  step.needs.filter((n) => n.kind === 'ruled').flatMap((n) => {
+    const h = holdOf(n, program, facts, new Map())
+    return h.status === 'holds' ? [] : [{ ruling: n.name, text: h.status === 'fails' ? h.blocker.text : h.why, known: h.status === 'fails' }]
+  })
+
 // ---------- one step ----------
 
 type Verdict =

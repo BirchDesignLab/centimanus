@@ -677,6 +677,25 @@ test('a branch that is not where its red pull request is is not mended: a mendin
   assert.deepEqual(beside?.answer === 'withheld' && beside.commands, [])
 })
 
+test('a ruling that the step needs and has not, or of which that is not known, holds back both, in the words of the conductor; the needs that say when a step may begin do not', () => {
+  const needs = (...n: string[]): With => ({ program: program({ plan: 'docs/plan.md', steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'site-a', cap: 9, builds: 'codex', needs: n }, { id: 'B', kind: 'session', branch: 'site-b' }, { id: 'C', kind: 'you' }] }) })
+  const both = (w: With): (StepView['mend'] | StepView['review'])[] => {
+    const s = A({ ...RED, runs: { A: known([wave('en_1')]) }, ...w })
+    return [s.mend, s.review]
+  }
+  for (const r of both(needs('ruled:paint'))) {
+    assert.equal(said(r), 'the ruling "paint" has not been made')
+    assert.deepEqual(r?.answer === 'withheld' && [r.reasons[0]?.source, r.commands], ['conductor', ['npm run conduct -- rule site paint --project example --text <words>']])
+  }
+  for (const r of both({ ...needs('ruled:paint'), rulings: notKnown('the records are locked') })) {
+    assert.equal(said(r), 'ruled:paint: the rulings are not known: the records are locked')
+    assert.deepEqual(r?.answer === 'withheld' && r.commands, [])
+  }
+  for (const r of both({ ...needs('ruled:paint'), rulings: known(['paint']) })) assert.equal(said(r), 'clear')
+  for (const r of both({ rulings: notKnown('the records are locked') })) assert.equal(said(r), 'clear', 'a step that needs none')
+  for (const r of both(needs('merged:B', 'done:B', 'done:C'))) assert.equal(said(r), 'clear', 'it began, and its own merge is still to come')
+})
+
 test('what a review left is settled first, whatever came after it: no free push, no mending and no second review of that commit, and the run to see to is named', () => {
   const WAIT = ['npm run engine -- wait en_2']
   const held = (r: StepView['mend'] | StepView['review'], why: RegExp, name: string): void => {

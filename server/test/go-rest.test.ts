@@ -310,6 +310,21 @@ test('who reviews is asked of the person where the engine cannot tell who built,
   assert.equal(b.calls().length, before)
 })
 
+test('a ruling that the step is given as a need after the look, and that is not made, starts neither a mending nor a review', async (t) => {
+  for (const [what, build, plan] of [[MEND, RED, PLAN], [REVIEW, UNREVIEWED, REVIEWED]] as [GoWhat, With, object][]) {
+    const b = bench(t, build, plan)
+    const ticket = await b.ticket(what)
+    const needing: With = { ...build, steps: [{ ...build.steps[0], needs: ['ruled:paint'] }] }
+    b.world.build = needing
+    no(await b.start(ticket), /conductor: the ruling "paint" has not been made/)
+    no(await b.look(what), /conductor: the ruling "paint" has not been made/)
+    assert.deepEqual(b.starts(), [])
+    b.world.build = { ...needing, rulings: ['paint'] }
+    assert.ok((await b.start(await b.ticket(what))).ok)
+    await settled(b.data)
+  }
+})
+
 // ---------- one at a time, and who may ----------
 
 test('two tabs, a double click, a server started anew: one of a mend, a review, a start and a going on is out for a step', async (t) => {

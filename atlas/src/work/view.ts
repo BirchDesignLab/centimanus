@@ -18,7 +18,7 @@ import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import type { Need, Program, Step } from '../../../conductor/src/program.ts'
 import type { Approval, Run } from '../../../conductor/src/runs.ts'
-import { mayStart, queue, stateOf, unsettled } from '../../../conductor/src/state.ts'
+import { mayStart, queue, stateOf, unruled, unsettled } from '../../../conductor/src/state.ts'
 import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
@@ -405,8 +405,10 @@ export function viewOf(i: Input): View {
       : {}
     const against = reasons.slice(Number(state.kind !== 'ready'))
     const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
+    const asked = unruled(step, program, facts)
+    const rulings = { reasons: asked.map(({ text }): Reason => ({ source: 'conductor', text })), commands: asked.filter((r) => r.known).flatMap(({ ruling, text }) => waitingLines({ kind: 'ruling', ruling, steps: [step.id], text }, program, flagsOf(project, i.db ?? null))) }
 
-    const of = { step, program, state, runs: got, left: open.left, unsure: open.unsure, against, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
+    const of = { step, program, state, runs: got, left: open.left, unsure: open.unsure, against, rulings, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
 
     return {
       step: step.id,
