@@ -17,7 +17,7 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, opensAt, preflight, rulesOf, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, opensAt, preflight, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
 import type { Checked, Claim, Closed, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
@@ -239,7 +239,7 @@ export function launchReasons(o: Pick<RunSpec, 'seats' | 'seatMap' | 'cap' | 'sc
   const reasons: string[] = []
   if (!fs.existsSync(o.script)) reasons.push(`the script does not exist: ${o.script}`)
   if (!Number.isInteger(o.cap) || o.cap < 1) reasons.push('the cap on paid attempts must be a whole number of 1 or more')
-  for (const [name, rule] of rulesOf(o.seatMap)) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
+  for (const [name, rule] of everyRule(o.seatMap)) if (!o.seats[rule.seat]) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${rule.seat}"`)
   return [...reasons, ...tierReasons(o.seatMap)]
 }
 

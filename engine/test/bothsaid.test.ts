@@ -16,7 +16,8 @@ import { keepClaudeLimits } from '../src/budget.ts'
 import { JOURNAL_FILE } from '../src/journal.ts'
 import { seams } from '../src/main.ts'
 import { goOnAfter } from '../src/preflight.ts'
-import type { SeatMap } from '../src/runtime.ts'
+import { launchReasons } from '../src/runtime.ts'
+import type { SeatMap, SeatRule } from '../src/runtime.ts'
 import type { Limits } from '../src/seats/room.ts'
 import { VENDORS } from '../src/seats/vendors.ts'
 import { endedSays } from '../src/wait.ts'
@@ -143,5 +144,26 @@ test('the other vendor signed out: when the first one opens is said beside it, e
   for (const signInLost of [false, true]) {
     const on = await start({ labels: ['r1'], map: { default: CODEX, codex: { fallback: OPUS } }, codex: () => WALL.codex(), claude: () => ({ unstarted: true, fail: 'Claude is signed out', ...(signInLost ? { signInLost: true as const } : {}) }) })
     assert.match(signInLost ? reasonOf(on) : on.logs, /(signed out|could not be started)\. Codex's seats had come to Claude: Codex's window opens at \d{4}/)
+  }
+})
+
+// ---------- a map that cannot be ----------
+test('a seat that does not exist is refused in every rule of a map, a fallback\'s and those inside one too, whether a seat goes there yet or not, and before the ping', async () => {
+  const typo: SeatRule = { seat: 'codx', model: 'm' }
+  const maps: Array<[string, SeatMap]> = [
+    ['claude.fallback', { default: { seat: 'claude' }, claude: { fallback: typo } }],
+    ['claude.fallback.b*', { default: { seat: 'claude' }, claude: { fallback: { ...CODEX, rules: { 'b*': typo } } } }],
+    ['codex.fallback', { default: CODEX, codex: { fallback: typo } }],
+    ['codex.fallback.b*', { default: CODEX, codex: { fallback: { ...OPUS, rules: { 'b*': typo } } } }],
+    ['codex.fallback', { default: { seat: 'claude' }, codex: { fallback: typo } }],
+    ['b*', { default: { seat: 'claude' }, rules: { 'b*': typo }, claude: { fallback: CODEX } }],
+  ]
+  for (const [rule, map] of maps) for (const full of [false, true]) {
+    const r = repo()
+    if (full) keepClaudeLimits(r.data, farOff())
+    const c = await check(r, map, { codexLimits: full ? farOff : free, ping: async () => assert.fail('it was paid for') })
+    const said = `the seat map's rule "${rule}" names a seat that does not exist: "codx"`
+    assert.equal(c.reasons.filter((x) => x === said).length, 1, `${rule}, ${full ? 'full' : 'free'}: ${c.reasons.join('\n')}`)
+    assert.ok(launchReasons({ script: import.meta.filename, cap: 1, seatMap: map, seats: { claude: {}, codex: {} } as never }).includes(said), rule)
   }
 })
