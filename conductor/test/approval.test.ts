@@ -23,13 +23,13 @@ const APPROVES = { verdict: 'approve', reviewedSha: SHA, artifactPath: null, art
 const COMPLETE = { what: 'complete', questions: 0, escalated: 0, parked: 0, head: SHA, residual: 0, residualBlocking: 0 }
 
 // One review that returned: what its journal says of it, its kept result (a text is written as it is) and its args.
-function reviewed(o: { outcome?: object; result?: unknown; args?: object; launch?: object; repo?: string; at?: number } = {}) {
+function reviewed(o: { outcome?: object; result?: unknown; args?: object; launch?: object; repo?: string; at?: number; follows?: string } = {}) {
   const ID = idAt(o.at ?? Date.now())
   const root = tmp('conductor-approval')
   const [data, dir, repo] = [path.join(root, 'data'), path.join(root, 'run'), o.repo ?? path.join(root, 'app')]
   for (const d of [path.join(data, 'engine-runs'), dir]) fs.mkdirSync(d, { recursive: true })
   fs.writeFileSync(path.join(data, 'engine-runs', `${ID}.json`), JSON.stringify({ runId: ID, runDir: dir, repo }))
-  const lines = [{ type: 'run_start', runId: ID, script: 'branch-review.js', cwd: repo, cap: 8, pid: 1, ...(o.launch ? { launch: o.launch } : {}) }, { type: 'preflight_ok' }, { type: 'run_end', how: 'returned', next: 'nothing', outcome: o.outcome ?? COMPLETE }]
+  const lines = [{ type: 'run_start', runId: ID, script: 'branch-review.js', cwd: repo, cap: 8, pid: 1, ...(o.launch ? { launch: o.launch } : {}), ...(o.follows ? { follows: o.follows } : {}) }, { type: 'preflight_ok' }, { type: 'run_end', how: 'returned', next: 'nothing', outcome: o.outcome ?? COMPLETE }]
   fs.writeFileSync(path.join(dir, 'journal.jsonl'), lines.map((l, i) => `${JSON.stringify({ seq: i + 1, ...l })}\n`).join(''))
   if (o.result !== undefined) fs.writeFileSync(path.join(dir, 'result.json'), typeof o.result === 'string' ? o.result : JSON.stringify(o.result))
   fs.writeFileSync(path.join(dir, 'args.json'), JSON.stringify(o.args ?? { head: SHA }))
@@ -173,9 +173,9 @@ function held() {
   for (const to of [first, later]) r.git('merge', '-q', '--ff-only', to)
   const head = r.commit('one.txt')
   const at = Date.now()
-  const look = (o: { base?: string; slices?: unknown; at?: number } = {}): { here: string; engine: string | null } => {
+  const look = (o: { base?: string; slices?: unknown; at?: number; follows?: string } = {}): { here: string; engine: string | null } => {
     const args = { base: o.base ?? later, head, ...(o.slices ? { slices: o.slices } : {}) }
-    const { run } = reviewed({ repo: r.repo, result: { ...APPROVES, reviewedSha: head }, outcome: { ...COMPLETE, head }, args, launch: { goesOn: true }, at: o.at ?? at })
+    const { run } = reviewed({ repo: r.repo, result: { ...APPROVES, reviewedSha: head }, outcome: { ...COMPLETE, head }, args, launch: { goesOn: true }, at: o.at ?? at, ...(o.follows ? { follows: o.follows } : {}) })
     const got = coverOf(r.repo, 'site/a', 'main', run.approval ?? assert.fail())
     return { here: got.known ? got.value : got.why, engine: partOf(r.repo, 'main', args, head) }
   }
@@ -205,6 +205,21 @@ test("that the engine held a review to the whole branch counts only while origin
   // What was before the review is no matter: the engine looked after it.
   await new Promise((go) => setTimeout(go, 1100))
   assert.equal(r.look({ ...sliced, at: Date.now() }).here, 'whole')
+})
+
+// A run that goes on from a review, by itself after a failed call too, keeps the args of the first one and is not held to them
+// anew: what was before it may have come after they were made.
+test('a review that went on from another began with that one: what was set back between the two is not seen by its own time, so it is not known', async () => {
+  const r = held()
+  await r.wait()
+  r.setBack(r.first)
+  await new Promise((go) => setTimeout(go, 1100))
+  const retry = r.look({ at: Date.now(), follows: idAt(Date.now() - 2000) })
+  assert.match(retry.engine ?? '', /^the review reads from \w{12} on, and the branch parts from main at \w{12}/)
+  assert.match(retry.here, SINCE)
+  // The commit alone still shows it, where both stood at it.
+  r.setBack(r.later)
+  assert.equal(r.look({ at: Date.now(), follows: idAt(Date.now() - 2000) }).here, 'whole')
 })
 
 test("with no log of origin's branch that goes back to before the review, with a move in it that does not say what it was, or with lines gone from it, it is not known", async () => {

@@ -93,7 +93,8 @@ export type Run = {
 // whether they cut it into slices, and whether the engine itself saw to it that it reads all of what a pull request
 // into origin's default branch would hold: it starts no review that it is to push after on anything less (`partOf`,
 // engine/src/review.ts), and says so in the launch (`goesOn`). `began`: when the run was made (ms), which is before the
-// engine looked at that for the last time.
+// engine looked at that for the last time. Null where it goes on from another, by itself too: it keeps that one's args, and
+// they were held to the branch as it was then.
 export type Approval = { sha: string | null; base: string | null; sliced: boolean; held: boolean; began: number | null }
 
 export type RunsFrom = {
@@ -314,7 +315,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
     if ((sha === null || sha !== shaOf(outcome?.head)) && fs.existsSync(path.join(runDir, 'result.json'))) what = notKnown('its journal calls the review approved, and its kept result does not say the same')
     else {
       const args = argsOf(runDir)
-      approval = { sha: end.next === 'nothing' ? sha : null, base: shaOf(args?.base), sliced: (args?.slices ?? null) !== null, held: obj(start.launch)?.goesOn === true, began: madeAt(runId) }
+      approval = { sha: end.next === 'nothing' ? sha : null, base: shaOf(args?.base), sliced: (args?.slices ?? null) !== null, held: obj(start.launch)?.goesOn === true, began: typeof start.follows === 'string' ? null : madeAt(runId) }
     }
   }
   const review = end.how === 'returned' && outcome && typeof end.next === 'string' && notApproved(end.next) ? reviewOf(runDir, end.next, outcome) : undefined
