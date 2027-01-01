@@ -192,6 +192,28 @@ test('a pull request that cannot be merged stops it, and a step that has one is 
   no(await r.look({ steps: [{ id: 'a' }] }), /^a: /)
 })
 
+test('what may be mended or reviewed from the page is still a stop: a go-ahead does neither, and makes no brief for it', async (t) => {
+  const HEAD = 'a'.repeat(40)
+  const wave = { id: 'a', kind: 'wave', tasks: '1', branch: 'b-a', cap: 9, builds: 'codex', then: 'pr' }
+  const cases: [Record<string, unknown>, (r: Rig) => void, 'mend' | 'review'][] = [
+    [step('a'), (r) => ((r.world.prs = [open(7, 'b-a')]), (r.world.standings = { 7: failing(['unit'], { head: HEAD }) })), 'mend'],
+    [wave, (r) => (r.world.runs = { a: [other('en_wave00000001', { isWave: true, what: known('complete') })] }), 'review'],
+  ]
+  for (const [s, set, which] of cases) {
+    const r = rig(t, { steps: [s], plan: 'yes', cap: 9 })
+    const { ticket } = await r.looked({ cap: 30 })
+    r.seen.asks.length = 0
+    r.world.tips = { 'b-a': HEAD }
+    set(r)
+    assert.equal(r.view().steps[0]?.[which]?.answer, 'clear', 'it is there to be done by a click')
+    assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+    await r.settled()
+    // The rig's conductor fails the test when it is asked.
+    assert.deepEqual([r.state().live, r.state().ended?.how, r.seen.asks, r.seen.starts], [false, 'stop', [], []], which)
+  }
+  for (const more of [{ mend: true }, { review: true }]) assert.ok('error' in aheadInput.look({ key: KEY, what: { project: 'example', program: 'site', steps: [{ id: 'a', ...more }], cap: 9, hours: 1 } }))
+})
+
 test('a kind of thing that waits on the person and that nobody knew when this was written stops it too', () => {
   const v = viewWith({ steps: [step('a'), step('b')], prs: [open(1, 'b-a')] })
   assert.equal(turnOf(v, ['a'], new Set()).is, 'wait')

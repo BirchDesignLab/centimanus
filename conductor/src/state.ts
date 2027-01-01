@@ -42,7 +42,8 @@
 //      A run that returned complete with no merged or open PR is not stopped: it is waits on the
 //      developer (on: 'pull-request'), so it is never started again over finished work. Where that run is a
 //      wave whose launch was to have its branch reviewed next, no review came of it: that is said, with
-//      the command.
+//      the command. Where it is another run, after a wave that is not complete by the newest run of it, that
+//      is said in place of asking for the pull request.
 //      A run that returned with no outcome (a script with no reader), or with an outcome of a kind this
 //      reducer does not know, is not known: whether it finished cannot be told.
 //   8. otherwise the needs decide (below).
@@ -201,18 +202,30 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
   return { status: 'fails', blocker: { on: 'merge', need: label, step: target.id, text: `${target.id} has no pull request merged into ${program.base}` } }
 }
 
+/**
+ * The rulings a step needs that are not made, in the words that its state has for it before it began, and of which of them
+ * that is not known. Once a step began its state no longer looks at its needs. A merge or a `you` step it needs says when it
+ * may begin; a ruling says what its work is to be, so what is paid for on it later waits for that too.
+ */
+export const unruled = (step: Step, program: Program, facts: Facts): { ruling: string; text: string; known: boolean }[] =>
+  step.needs.filter((n) => n.kind === 'ruled').flatMap((n) => {
+    const h = holdOf(n, program, facts, new Map())
+    return h.status === 'holds' ? [] : [{ ruling: n.name, text: h.status === 'fails' ? h.blocker.text : h.why, known: h.status === 'fails' }]
+  })
+
 // ---------- one step ----------
 
 type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
   | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; why?: string; isReview?: true; review?: Review; before?: Before }
-  | { is: 'finished'; runId: string; toReview?: string }
+  // half: that the step's wave did not come to complete, where the run is another one, after it; and wave, its run.
+  | { is: 'finished'; runId: string; toReview?: string; half?: string; wave?: string }
   // ended: the run's id, when it surely ended and only what it came to is not known.
   | { is: 'unknown'; why: string; ended?: string }
 
 // A run that ended at precondition never began: it does not count.
-const began = (r: Run): boolean => !(r.ended.known && r.ended.value && r.how.known && r.how.value === 'precondition')
+export const began = (r: Run): boolean => !(r.ended.known && r.ended.value && r.how.known && r.how.value === 'precondition')
 
 // Why a review is not approved. Words a facts file gave as a question are its reason.
 function reasonIn(run: Run): Review {
@@ -222,7 +235,7 @@ function reasonIn(run: Run): Review {
 
 // What a review came to, for the words beside a merge.
 type CameTo = { is: 'approved' | 'not known' } | { is: 'not approved' | 'unfinished'; text: string }
-function cameTo(run: Run): CameTo {
+export function cameTo(run: Run): CameTo {
   if (!run.ended.known || !run.how.known) return { is: 'not known' }
   if (!run.ended.value) return run.ownerAlive.known && !run.ownerAlive.value ? { is: 'unfinished', text: '(died)' } : { is: 'not known' }
   if (run.how.value !== 'returned') return { is: 'unfinished', text: `(${run.how.value ?? 'ended'})` }
@@ -235,7 +248,7 @@ function cameTo(run: Run): CameTo {
   return { is: 'unfinished', text: `(${at})${run.asks.known && run.asks.value.length > 0 ? `, and asks: ${run.asks.value.join(' | ')}` : ''}` }
 }
 
-const isReviewRun = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
+export const isReviewRun = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
 
 // A merge is the developer's, so what the newest review came to is said beside it, and that a run came
 // after it. Nothing for an approval with no run after it, or where no run is known to be a review.
@@ -293,13 +306,28 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (notApproved(next)) return { is: 'stopped', runId: id, how: 'stopped', asks: [], died: false, returned: true, next, stopPoint, ...isReview, review: reasonIn(run) }
   if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}`, ended: id }
   const what = run.what.value
-  if (what === 'complete') return { is: 'finished', runId: id, ...(run.toReview === undefined ? {} : { toReview: run.toReview }) }
+  if (what === 'complete') {
+    const wave = waveOf(runs.value.filter(began))
+    const half = wave === undefined || wave === run ? null : unfinished(wave)
+    return { is: 'finished', runId: id, ...(run.toReview === undefined ? {} : { toReview: run.toReview }), ...(half === null ? {} : { half: `${NOT_WHOLE}: ${half}`, wave: (wave as Run).runId }) }
+  }
   if (what === 'stopped' || what === 'parked') {
     if (!run.asks.known) return { is: 'unknown', why: `run ${id}: what it asks is not known: ${run.asks.why}` }
     return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false, returned: true, next, stopPoint, ...isReview }
   }
   return { is: 'unknown', why: what === null ? `run ${id} returned with no outcome, so whether it finished is not known` : `run ${id} came to "${what}", which this reader does not know` }
 }
+
+/** The run that says whether a step's wave is complete: the newest one of it, since one that was gone on from counts by the last of its runs. */
+export const waveOf = (counted: Run[]): Run | undefined => counted.find((r) => r.isWave === true)
+/** What a run did in place of coming to complete, or null where it did. */
+export function unfinished(run: Run): string | null {
+  const v = verdictOf(known([run]))
+  if (v.is === 'finished') return null
+  if (v.is === 'stopped') return `run ${run.runId} ${v.died ? 'died' : `ended without finishing (${v.how})`}`
+  return v.is === 'unknown' ? v.why : `run ${run.runId} is running`
+}
+export const NOT_WHOLE = 'the newest run of its wave did not come to complete'
 
 /**
  * What a step's runs left open, for whoever would take its open pull request for one that only waits to be merged.
@@ -350,7 +378,7 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
     return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.isReview ? { isReview: true } : {}), ...(verdict.review ? { review: verdict.review } : {}), ...(verdict.before ? { before: verdict.before } : {}), reason }
   }
   if (verdict.is === 'finished') {
-    const text = verdict.toReview !== undefined ? `run ${verdict.runId} is complete, and its branch ${step.branch ?? ''} was not reviewed, so no pull request into ${program.base} was opened. To have it reviewed and opened: ${verdict.toReview}${note}` : `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened${note}`
+    const text = verdict.half !== undefined ? `run ${verdict.runId} finished, and ${verdict.half}. Not all of its work may be on branch ${step.branch ?? ''}: see to that one first (npm run engine -- wait ${verdict.wave})${note}` : verdict.toReview !== undefined ? `run ${verdict.runId} is complete, and its branch ${step.branch ?? ''} was not reviewed, so no pull request into ${program.base} was opened. To have it reviewed and opened: ${verdict.toReview}${note}` : `run ${verdict.runId} finished and branch ${step.branch ?? ''} has no open or merged pull request into ${program.base}: one is to be opened${note}`
     return { kind: 'waits', step: step.id, reason: text, blockers: [{ on: 'pull-request', need: `pull-request:${step.id}`, step: step.id, runId: verdict.runId, text }] }
   }
   return undefined

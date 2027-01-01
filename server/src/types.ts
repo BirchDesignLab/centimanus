@@ -63,6 +63,9 @@ export interface EngineRun {
   script: string | null // the script's file name
   repo: string | null
   cap: number | null
+  // What its launch was to do once it is complete: push its branch and open a pull request, or one of push and
+  // pull request of which the engine keeps not which. Null: nothing, or that is not known.
+  then: 'pr' | 'not said' | null
   attempts: number // paid attempts reserved
   // How the run ended, in the engine's word, or null while it has not.
   how: 'returned' | 'threw' | 'precondition' | 'capped' | 'interrupted' | null
@@ -205,6 +208,7 @@ export interface RowEngine {
   seats: string[]
   attempts: number
   cap: number | null
+  then: EngineRun['then']
 }
 
 export interface Inbox {
@@ -753,6 +757,8 @@ export interface WorkPull {
   base: string
   head: string | null
   mergedAt: string | null
+  // Whether its branch is another repository's, null where gh did not say.
+  fork: boolean | null
 }
 export interface WorkEngineRun {
   run: string
@@ -819,6 +825,13 @@ export interface WorkStep {
   freshness: { records: number; pulls: number; runs: number; statements: WorkTold[] }
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
+  // Its pull request mended, where that is red. `on`: who does it, null where the person is to say. `run`: the step's newest run.
+  // `commands`: what settles a branch that is not at the commit of its pull request.
+  mend: { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: WorkStanding; run: string | null; place: WorkLaunch['place'] } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
+  // Its branch reviewed, where a wave is complete. `on`: who reviews, where the step names one. `builds`: who it says builds
+  // it. `pull`: its red pull request, which the push updates. `head`: the commit that is read, the one that pull request
+  // stands at. `commands`: free ones, each with what it is for after a `#`.
+  review: { answer: 'clear'; command: string; launch: WorkLaunch; on: 'claude' | 'codex' | null; builds: 'claude' | 'codex' | null; pull: { number: number; head: string } | null; head: string; run: string } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
 }
 // One thing that waits on the developer. `red`: a pull request that cannot be merged as it stands. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {
@@ -841,6 +854,10 @@ export interface WorkSource {
 export interface WorkView {
   project: string
   program: string
+  // The branch that the steps' pull requests are to be merged into, and the one that the engine opens them into: origin's
+  // default, null where that is not known.
+  base: string
+  into: string | null
   // The id of the program's record: another one is another version of the program.
   version: number
   at: number
@@ -892,11 +909,26 @@ export interface GoDecision {
 }
 // How a run is gone on from: as it is, with an answer to its question, or with a decision on each finding
 // it left. Which of them is the run's own is `runWaits` in go.ts.
-export type GoRun = { run: string; cap?: number } | { run: string; answer: string; cap?: number } | { run: string; decisions: GoDecision[]; cap?: number }
+// `push`: when it is complete, push its branch and open a pull request: of a wave, once a review approves it. `of`: the
+// step it is a run of, where the page has it, so that the look can say which pull request that goes to.
+export type GoStep = { project: string; program: string; id: string }
+export type GoRun = { run: string; cap?: number; push?: true; of?: GoStep } | { run: string; answer: string; cap?: number; push?: true; of?: GoStep } | { run: string; decisions: GoDecision[]; cap?: number; push?: true; of?: GoStep }
 // What is to be looked at: a step to start, or a run to go on from. `on` and `cap` only where the step names
 // none; `push`: when it is complete, push it and open a pull request; `after`: the step's newest run, which
-// died, when the step is to be started again.
-export type GoWhat = { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string } | GoRun
+// died, when the step is to be started again. `mend`, with `on` at most: the step's red pull request is mended.
+// `review`, with `on` at most: its branch is reviewed.
+export type GoWhat = { step: GoStep; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string; mend?: true; review?: true } | GoRun
+
+// Where what is pushed for a step goes, as it was when the look was made. `base`: the branch that the step's pull request is
+// to be merged into. `into`: the one that the engine opens it into, origin's default, null where that is not known.
+// `pull`: the step's own pull request that is open into `base`, by its number and the commit it stands at, or null where
+// none is. Left out: not known. `other`: the same of the one into `into`, where that is another branch.
+export interface GoDest {
+  base: string
+  into: string | null
+  pull?: { number: number; head: string | null } | null
+  other?: { number: number; head: string | null } | null
+}
 
 // The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was
 // made for it, and from what; null for a run, which goes on where it was.
@@ -916,12 +948,17 @@ export interface GoLook {
   // Whether each vendor with a seat has room now, whatever `wait` says. `until`: when its window opens, if known.
   room: { vendor: 'claude' | 'codex'; ok: boolean; why: string | null; until: number | null }[]
   folder: { made: boolean; from: string | null } | null
+  // The whole brief, where it was made for this look: with the logs that are in it, which are somebody else's words.
+  brief?: string
+  // Left out for a run whose step was not named or is not known to have it.
+  dest?: GoDest
 }
 
 // `key`: it was the pairing key that was refused.
 export type GoRefused = { ok: false; error: string; key: boolean }
 // `ticket`: what starts this very launch, once, within ten minutes. Null when there is a problem.
-export type GoLookAnswer = { ok: true; look: GoLook; ticket: string | null } | GoRefused
+// `asks`: it was refused only since the person is to say who reviews: the engine cannot tell who built.
+export type GoLookAnswer = { ok: true; look: GoLook; ticket: string | null } | (GoRefused & { asks?: 'on' })
 // `began`: what is known of the engine when there is no run to name. 'no': it was not started. 'ended': it
 // was, and ended with no run, `error` having its own words. 'not known': it is still on its way.
 export type GoStartAnswer = { ok: true; run: string } | (GoRefused & { began: 'no' | 'ended' | 'not known' })

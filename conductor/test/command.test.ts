@@ -5,7 +5,8 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { commandFor, engineArgs, quote, statusText, stepFolder } from '../src/main.ts'
+import { REVIEW_CAP as ENGINE_CAP, byHand, parseReview } from '../../engine/src/review.ts'
+import { commandFor, engineArgs, openLines, quote, reviewArgs, reviewCommand, statusText, stepFolder } from '../src/main.ts'
 import { parseProgram } from '../src/program.ts'
 import type { Program, Step } from '../src/program.ts'
 import type { StepState } from '../src/state.ts'
@@ -131,3 +132,33 @@ for (const f of SHELLS) {
   })
 }
 
+
+test("the review of a wave's branch: its own arguments and cap, with its pull request, and a reviewer only where the step names one", () => {
+  const [step, program] = COMPLETE[0] as [Step, Program]
+  const args = (over: Partial<Step>): string[] => {
+    const { args, missing } = reviewArgs({ ...step, ...over }, program)
+    assert.deepEqual(missing, [])
+    return args
+  }
+  const front = ['review', '--repo', 'C:/my repos/app-w', '--plan', 'C:/plans/the plan.md', '--cap']
+  assert.deepEqual(args({}), [...front, '6', '--on', 'claude', '--then', 'pr'])
+  const { review: _r, reviewCap: _c, ...bare } = step
+  assert.deepEqual(reviewArgs(bare, program).args, [...front, String(ENGINE_CAP), '--then', 'pr'], "with the engine's own cap")
+  assert.deepEqual(args({ review: 'none' }), [...front, '6', '--then', 'pr'])
+  assert.equal(reviewCommand(step, program), 'npm run engine -- review --repo "C:/my repos/app-w" --plan "C:/plans/the plan.md" --cap 6 --on claude --then pr')
+  const { plan: _p, ...noPlan } = program
+  assert.deepEqual(reviewArgs(step, noPlan).missing, [{ what: '--plan', hole: '<plan.md>' }])
+  // The engine takes them as they are.
+  const o = parseReview(args({}).slice(1), new Set())
+  assert.deepEqual([o.on, o.then, o.rest, path.basename(o.plan)], ['claude', 'pr', ['--cap', '6'], 'the plan.md'])
+})
+
+test('the pull request of an approved commit, by hand: the push and the base as the engine prints them', () => {
+  const [step, program] = COMPLETE[0] as [Step, Program]
+  const sha = 'a'.repeat(40)
+  const [look, push, pull] = openLines(step, program, 'w', sha)
+  assert.match(look ?? '', /^npm run engine -- outgoing --repo "C:\/my repos\/app-w" {3}# first: /)
+  const [itsPush, itsPull] = byHand({ sha, branch: 'w', onto: 'main', then: 'pr', pushed: false })
+  assert.equal(push?.replace(' -C "C:/my repos/app"', ''), itsPush)
+  assert.equal(pull, `${itsPull}   # in C:/my repos/app`)
+})

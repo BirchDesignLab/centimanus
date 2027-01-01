@@ -157,13 +157,19 @@ function lookLines(look: AheadLook, now: number): [string, string[]][] {
   return rows
 }
 
-function Confirm({ id, box, now }: { id: string; box: AheadBox; now: number }) {
+function Confirm({ id, box, view, now }: { id: string; box: AheadBox; view: WorkView | null; now: number }) {
   if (!box.seen) return null
   const { look } = box.seen
+  const away = view?.into && view.into !== view.base && look.steps.some((c) => c.then === 'pr')
   return (
     <div className="go__confirm">
       <h3>{look.steps.length === 1 ? 'One step' : `${look.steps.length} steps`}, each when it becomes clear</h3>
       <Facts rows={lookLines(look, now)} />
+      {away && (
+        <p className="build__ask">
+          {`The pull request of each goes into ${view.into}, which is origin's default branch, and not into ${view.base}. A step waits for one that is merged into ${view.base}, so the go-ahead gets no further by it.`}
+        </p>
+      )}
       <button type="button" className="btn btn--plate" onClick={() => void goAhead(id).then(toFold)}>
         Go ahead: at most {paidCalls(look.cap)}, {forHours(look.hours)}
       </button>
@@ -304,7 +310,7 @@ export function Ahead({ view, build, stale, now, onChanged }: Props) {
                 </button>
               )}
               <Form build={build} choices={choices} box={box} />
-              <Confirm id={id} box={box} now={now} />
+              <Confirm id={id} box={box} view={view} now={now} />
             </Own>
           )}
           {box.busy === 'start' && (

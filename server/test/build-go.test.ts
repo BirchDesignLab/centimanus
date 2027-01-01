@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { known } from '../../conductor/src/known.ts'
-import { answerAsked, busyWords, capOf, decisionsAsked, fillOf, goWords, isLive, leftOf, leftWords, lookRows, notStarted, offers, onAsked, stepAsked, stopOf } from '../../web/src/build/goWords.ts'
+import { answerAsked, busyWords, capOf, decisionsAsked, fillOf, goWords, isLive, laterOf, leftOf, leftWords, lookRows, mendAsked, notStarted, offers, onAsked, reviewAsked, stepAsked, stopOf, thenAsked } from '../../web/src/build/goWords.ts'
 import type { Typed } from '../../web/src/build/goWords.ts'
 import { lookInput, runWaits } from '../src/go.ts'
 import type { GoLook, GoRun, RowEngine, WorkStep } from '../src/types.ts'
@@ -11,12 +11,12 @@ import { toRow } from '../src/view.ts'
 import { ENDINGS, MIN, NOW, ranTo, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
-const EMPTY: Typed = { text: '', on: '', cap: '', push: false, decisions: {} }
+const EMPTY: Typed = { text: '', on: '', cap: '', push: null, decisions: {} }
 const only = (w: With): WorkStep => viewWith(w).steps[0] ?? assert.fail()
 const HOUR = 3_600_000
 const at = { project: 'example', program: 'site', id: 'a' }
 const LOOK: GoLook = { title: 'Say hello', repo: 'C:/work/x', branch: 'b', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['one', 'two'], problems: [], notes: [], notChecked: [], room: [], folder: null }
-const engine = (over: Partial<RowEngine>): RowEngine => ({ script: 'brief.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', followed: false, notRunning: false, task: null, seats: [], attempts: 1, cap: 3, ...over })
+const engine = (over: Partial<RowEngine>): RowEngine => ({ script: 'brief.js', how: 'returned', next: 'answer', what: 'stopped', stopPoint: 'implementer', followed: false, notRunning: false, task: null, seats: [], attempts: 1, cap: 3, then: null, ...over })
 
 test('the page asks for what the step leaves out, and for nothing it names', () => {
   assert.equal(fillOf(only({ steps: [step('a')], held: { a: 'ann' } })), null, 'and for nothing where a start is not clear')
@@ -104,7 +104,7 @@ test('the button names the act and the most it may pay for', () => {
 })
 
 test('the confirm shows the folder, branch and commit, every seat line, the cap, what follows and what was not checked', () => {
-  const rows = Object.fromEntries(lookRows({ ...LOOK, then: 'pr', wait: true, notes: ['n'], notChecked: ['a ping'], follows: { run: 'en_x', answered: 1 }, folder: { made: true, from: 'origin/main' } }))
+  const rows = Object.fromEntries(lookRows({ ...LOOK, then: 'pr', dest: { base: 'main', into: 'main', pull: null }, wait: true, notes: ['n'], notChecked: ['a ping'], follows: { run: 'en_x', answered: 1 }, folder: { made: true, from: 'origin/main' } }))
   assert.deepEqual(Object.keys(rows), ['Folder', 'Branch', 'Seats', 'At most', 'Goes on from', 'Then', 'Waits', 'Notes', 'Not checked yet'])
   assert.deepEqual([rows.Folder, rows.Branch, rows.Seats], [['C:/work/x', 'Made now, from origin/main. It stays if you do not start.'], ['b at cccccccccccc'], ['one', 'two']])
   assert.match(rows.Then?.[0] ?? '', /pushed and a pull request is opened/)
@@ -120,4 +120,25 @@ test('a start that gave no run says what is known, and never that nothing was pa
   }
   assert.match(busyWords('look', true), /folder/)
   assert.doesNotMatch(busyWords('look', false), /folder/)
+})
+
+test('what is asked for a mending, a review and a going on with what comes after', () => {
+  assert.deepEqual(mendAsked(at, false, { ...EMPTY, on: 'claude' }), { what: { step: at, mend: true } }, 'who does it is not sent where the build says it')
+  assert.ok('not' in mendAsked(at, true, EMPTY))
+  assert.deepEqual(mendAsked(at, true, { ...EMPTY, on: 'claude' }), { what: { step: at, mend: true, on: 'claude' } })
+  assert.deepEqual(reviewAsked(at, false, { ...EMPTY, on: 'claude' }), { what: { step: at, review: true } }, 'nor is who reviews, before it is asked')
+  assert.deepEqual(reviewAsked(at, true, EMPTY), { not: 'Say who reviews it first.' })
+  assert.deepEqual(reviewAsked(at, true, { ...EMPTY, on: 'claude' }), { what: { step: at, review: true, on: 'claude' } })
+  assert.deepEqual(thenAsked({ what: { run: 'en_x' } }, true), { what: { run: 'en_x', push: true } })
+  assert.deepEqual(thenAsked({ what: { run: 'en_x' } }, false), { what: { run: 'en_x' } })
+  assert.deepEqual(thenAsked({ not: 'x' }, true), { not: 'x' })
+})
+
+test('the page asks about a pull request for the very runs of which the server takes it', () => {
+  for (const script of ['sdd-wave.js', 'branch-review.js', 'sdd-task.js', 'brief.js', 'mine.js']) {
+    const s = ranTo('en_x', script, { how: 'capped' })
+    assert.equal(laterOf(s.engine).asks, runWaits([s], { run: 'en_x', cap: 3, push: true }) === null, script)
+    assert.equal(runWaits([s], { run: 'en_x', cap: 3 }), null, script)
+    assert.equal(laterOf(s.engine).ticked, false, `${script}: what it was to do is not known`)
+  }
 })

@@ -57,6 +57,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     held: {} as Record<string, string>,
     done: [] as string[],
     rulings: [] as string[],
+    tips: {} as Record<string, string>,
     version: 1,
     problem: undefined as string | undefined,
     // In place of the view: what the server's own read came to.
@@ -75,7 +76,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     // What a start comes to: a run, no run and why, or an engine that cannot be started.
     start: 'run' as 'run' | 'silent' | { code: number; err: string } | { error: string },
   }
-  const view = (): With => ({ steps, atOnce: o.atOnce ?? 2, prs: world.prs, standings: world.standings, runs: world.runs, held: world.held, done: world.done, rulings: world.rulings, version: world.version, ...(world.problem === undefined ? {} : { problem: world.problem }), ...(o.plan === undefined ? {} : { plan }) })
+  const view = (): With => ({ steps, atOnce: o.atOnce ?? 2, prs: world.prs, standings: world.standings, runs: world.runs, held: world.held, done: world.done, rulings: world.rulings, tips: world.tips, version: world.version, ...(world.problem === undefined ? {} : { problem: world.problem }), ...(o.plan === undefined ? {} : { plan }) })
 
   const seen = { reads: 0, notified: 0, asks: [] as string[][], starts: [] as string[][] }
   const outs: Out[] = []
@@ -191,6 +192,7 @@ export function rig(t: Pick<TestContext, 'after'>, o: { steps?: Record<string, u
     data, steps, briefs, brief, plan, world, seen, outs, silent, go, ahead, make, state, settled, until, what, look, looked, begin, pay, put, journal,
     file: path.join(data, 'go', 'ahead.json'),
     clock: () => at,
+    view: () => viewWith(view()),
     later: (ms: number) => void (at += ms),
     /** The yes, and the first look that follows it. */
     async yes(over: Partial<AheadWhat> = {}): Promise<Ahead> {

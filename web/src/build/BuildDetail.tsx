@@ -5,9 +5,9 @@
 import { useState } from 'react'
 import type { ReactNode } from 'react'
 import type { RowEngine, RunLeft, WorkStep, WorkView, WorkWaiting } from '../../../server/src/types.ts'
-import { DoneStep, GoOnRun, Own, RuleOn, StartStep, StopRun, StopSaid, useSentOff, WentOn } from './Go.tsx'
+import { DoneStep, GoOnRun, MendStep, Own, ReviewStep, RuleOn, StartStep, StopRun, StopSaid, useSentOff, WentOn } from './Go.tsx'
 import { useLefts } from './goStore.ts'
-import { diedStop, fillOf, leftOf, offers, stopOf } from './goWords.ts'
+import { diedStop, fillOf, leftOf, offers, restOf, stopOf } from './goWords.ts'
 import type { Stop } from './goWords.ts'
 import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, redWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
 import type { Stale } from './words.ts'
@@ -55,7 +55,7 @@ function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, 
   if (w.kind === 'ruling' && w.ruling !== null) return <RuleOn key={itemKey(w)} at={at} ruling={w.ruling} onChanged={onChanged} />
   if (w.kind === 'you' && w.step !== null) return <DoneStep key={itemKey(w)} at={at} step={w.step} onChanged={onChanged} />
   const s = stopOn(view, w, stale, rows)
-  return s && offers(s.stop, lefts.get(s.run) ?? null) ? <GoOnRun key={itemKey(w)} run={s.run} stop={s.stop} left={leftOf(rows.get(s.run))} onChanged={onChanged} /> : null
+  return s && offers(s.stop, lefts.get(s.run) ?? null) ? <GoOnRun key={itemKey(w)} run={s.run} stop={s.stop} left={leftOf(rows.get(s.run))} row={rows.get(s.run)} of={w.step === null ? null : { ...at, id: w.step }} onChanged={onChanged} /> : null
 }
 
 function SaidOn({ view, w, stale, rows }: { view: WorkView; w: WorkWaiting; stale: Stale | null; rows: Rows }) {
@@ -63,21 +63,52 @@ function SaidOn({ view, w, stale, rows }: { view: WorkView; w: WorkWaiting; stal
   return s && <StopSaid run={s.run} stop={s.stop} terminal={false} row={rows.get(s.run)} view={view} />
 }
 
+// A step that began: its pull request mended, its branch reviewed (`acts`), or why not and what is free (`under`).
+// One that was sent off is shown to its end, also where it is no longer to be done by it.
+function useRest(view: WorkView, s: WorkStep | undefined, stale: Stale | null, onChanged: () => void): { acts: ReactNode; under: ReactNode } {
+  const at = { project: view.project, program: view.program }
+  const step = s?.step ?? ''
+  const { mend, review, why, commands } = s ? restOf(s, stale !== null) : { mend: null, review: null, why: [], commands: [] }
+  const mends = useSentOff(at, step, 'mend') || mend !== null
+  const reviews = useSentOff(at, step, 'review') || review !== null
+  return {
+    acts: (mends || reviews) && (
+      <>
+        {mends && <MendStep at={at} step={step} mend={mend} onChanged={onChanged} />}
+        {reviews && <ReviewStep at={at} step={step} review={review} onChanged={onChanged} />}
+      </>
+    ),
+    under: (
+      <>
+        {why.map((line, i) => (
+          <p key={i} className="build__note">
+            {line}
+          </p>
+        ))}
+        <Commands of={[...(review ? [review.command] : []), ...commands]} />
+      </>
+    ),
+  }
+}
+
+const Commands = ({ of }: { of: string[] }) =>
+  of.map((line, i) => {
+    const { command, note } = commandLine(line)
+    return (
+      <div key={i}>
+        {note && <p className="build__note">{note}</p>}
+        <Command text={command} />
+      </div>
+    )
+  })
+
 // The commands of one thing that waits, or why none is offered.
 function Waits({ view, w, stale }: { view: WorkView; w: WorkWaiting; stale: Stale | null }) {
   const { commands, why } = waitingCommands(view, w, stale)
   return (
     <div>
       {why && <p className="build__note">{why}</p>}
-      {commands.map((line, i) => {
-        const { command, note } = commandLine(line)
-        return (
-          <div key={i}>
-            {note && <p className="build__note">{note}</p>}
-            <Command text={command} />
-          </div>
-        )
-      })}
+      <Commands of={commands} />
     </div>
   )
 }
@@ -109,11 +140,15 @@ const Facts = ({ rows }: { rows: [string, ReactNode][] }) => (
 type Props = { view: WorkView; pick: string; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }
 
 export function BuildDetail({ view, pick, stale, now, rows, onChanged }: Props) {
-  const lefts = useLefts()
   const step = view.steps.find((s) => `step:${s.step}` === pick)
   if (step) return <OneStep view={view} s={step} stale={stale} now={now} rows={rows} onChanged={onChanged} />
   const w = view.waiting.items.find((x) => `item:${itemKey(x)}` === pick)
-  if (!w) return null
+  return w ? <OneItem view={view} w={w} stale={stale} rows={rows} onChanged={onChanged} /> : null
+}
+
+function OneItem({ view, w, stale, rows, onChanged }: { view: WorkView; w: WorkWaiting; stale: Stale | null; rows: Rows; onChanged: () => void }) {
+  const lefts = useLefts()
+  const rest = useRest(view, w.kind === 'ruling' ? undefined : view.steps.find((s) => s.step === w.step), stale, onChanged)
   const act = actOn(view, w, stale, rows, lefts, onChanged)
   const needing = itemTargets(view, w).flatMap((id) => view.steps.find((s) => s.step === id) ?? [])
   return (
@@ -121,8 +156,14 @@ export function BuildDetail({ view, pick, stale, now, rows, onChanged }: Props) 
       <h2>{itemTitle(view, w)}</h2>
       <p className="build__why">{w.text}</p>
       <SaidOn view={view} w={w} stale={stale} rows={rows} />
-      {act && <Own to="To do it here">{act}</Own>}
+      {(act || rest.acts) && (
+        <Own to="To do it here">
+          {act}
+          {rest.acts}
+        </Own>
+      )}
       <Waits view={view} w={w} stale={stale} />
+      {rest.under}
       <Facts rows={[['Needed by', needing.map(stepName).join(', ') || 'no step']]} />
     </section>
   )
@@ -150,6 +191,8 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
   const at = { project: view.project, program: view.program }
   // One that was sent off is shown to its end, also when the step has stopped being clear by it.
   const starts = useSentOff(at, s.step) || start !== null
+
+  const rest = useRest(view, s, stale, onChanged)
 
   const facts: [string, ReactNode][] = [
     [
@@ -238,19 +281,21 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
         <SaidOn key={itemKey(w)} view={view} w={w} stale={stale} rows={rows} />
       ))}
       {newest !== undefined && unread && !offers(unread, lefts.get(newest) ?? null) && <StopSaid run={newest} stop={unread} terminal row={rows.get(newest)} view={view} />}
-      {(acts.length > 0 || live.length > 0 || starts) && (
+      {(acts.length > 0 || live.length > 0 || starts || rest.acts) && (
         <Own to="To do it here">
           {acts}
           {live.map((r) => (
             <StopRun key={r.run} run={r.run} onChanged={onChanged} />
           ))}
           {starts && <StartStep at={at} step={s.step} fill={start} after={again?.run ?? null} onChanged={onChanged} />}
+          {rest.acts}
         </Own>
       )}
       {acts.length === 0 && (runs ?? []).map((r) => <WentOn key={r.run} run={r.run} />)}
       {waits.map((w) => (
         <Waits key={itemKey(w)} view={view} w={w} stale={stale} />
       ))}
+      {rest.under}
       {offer && (
         <>
           <Command text={offer.command} />

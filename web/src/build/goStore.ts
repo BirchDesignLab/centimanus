@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from 'react'
 import type { GoActAnswer, GoLook, GoWhat, RunLeft } from '../../../server/src/types.ts'
 import { getLeft, goLook, goStart } from '../api.ts'
-import { LOST, LOST_START, notStarted } from './goWords.ts'
+import { ASKS_WHO, LOST, LOST_START, notStarted } from './goWords.ts'
 import type { Typed } from './goWords.ts'
 
 export type Box = Typed & {
@@ -16,8 +16,10 @@ export type Box = Typed & {
   // The run it was started as, and what an act that is done said.
   run: string | null
   done: string | null
+  // The look said that the person is to say who does it. It stays until the run has started.
+  asks: boolean
 }
-const EMPTY: Box = { text: '', on: '', cap: '', push: false, decisions: {}, busy: null, seen: null, error: null, run: null, done: null }
+const EMPTY: Box = { text: '', on: '', cap: '', push: null, decisions: {}, busy: null, seen: null, error: null, run: null, done: null, asks: false }
 
 const boxes = new Map<string, Box>()
 const watching = new Set<() => void>()
@@ -71,7 +73,7 @@ export async function lookAt(key: string, asked: { what: GoWhat } | { not: strin
   try {
     const a = await goLook(asked.what)
     heard(a)
-    set(key, a.ok ? { busy: null, seen: { look: a.look, ticket: a.ticket } } : { busy: null, ...(a.key ? {} : why('The look did not work.', a.error)) })
+    set(key, a.ok ? { busy: null, seen: { look: a.look, ticket: a.ticket } } : { busy: null, ...(a.key ? {} : a.asks ? { asks: true, ...why(ASKS_WHO, a.error) } : why('The look did not work.', a.error)) })
   } catch {
     set(key, { busy: null, ...why(LOST) })
   }

@@ -4,9 +4,10 @@
 // of made-up lines under the demo's own data folder, which the demo's inbox then reads as it reads any.
 //
 //   folder ...            says that the folder was made. None is.
-//   brief|wave|continue ... --show    a look. One with `sync-2` in its command has a problem, to look at that.
+//   brief|wave|review|continue ... --show    a look. One with `sync-2` in its command has a problem, to look at that. A
+//                         review with no `--on` cannot tell who built the branch, and asks who reviews it.
 //   brief|wave ... --show --seats-only    who would be paid, for a step that may not start yet.
-//   brief|wave|continue ... --expect <digest> --run-id-file <file>    a run of 25 seconds, ended by a stop.
+//   brief|wave|review|continue ... --expect <digest> --run-id-file <file>    a run of 25 seconds, ended by a stop.
 //                         With `--then pr` it leaves word of a pull request, which scripts/demo-work.mjs reads.
 //   stop <run id>         asks it to end
 //   clear <run id> [--release]    what a run that died left, and its folder given back
@@ -20,7 +21,7 @@ import { fileURLToPath } from 'node:url'
 
 const SEC = 1000
 export const ASKING = { id: 'en_demotax01', folder: 'C:/work/harbor-site-checkout-tax', question: 'The tax table has no rate for Norway. Charge no tax there, or block the order?' }
-const HEAD = 'a1b2c3d4e5'.repeat(4)
+export const HEAD = 'a1b2c3d4e5'.repeat(4)
 
 // A run on disk: where it is registered, and its journal, a line at a time. scripts/demo-work.mjs reads it as the
 // conductor does, by the folder it worked in.
@@ -46,11 +47,13 @@ const FOUND = [
 const PARKED = [{ id: 'spec:S3', severity: 'important', file: 'src/rates.ts', line: 12, summary: 'the old table is still read', fix: 'read the new one' }]
 const stopped = (stopPoint, more = {}) => ({ status: 'stopped', stopped: stopPoint, questions: [], escalated: [], parked: [], ...more })
 
-// Each: its id, script and folder, minutes ago, its end (none for the one that died), and what it returned.
+// Each: its id, script and folder, minutes ago, its end (none for the one that died), what it returned, and what
+// its launch was to do once it is complete.
 const STOPPED = [
   { ...ASKING, script: 'sdd-wave.js', ago: 52, end: { how: 'returned', next: 'answer', outcome: { what: 'stopped', stopPoint: 'implementer', task: 4, questions: 1, problem: ASKING.question } } },
   { ...DIED, script: 'brief.js', ago: 34, end: null },
   { id: 'en_democap1', script: 'sdd-wave.js', ago: 61, end: { how: 'capped' } },
+  { id: 'en_demothen00000001', folder: 'C:/work/tide-log-export', script: 'sdd-wave.js', ago: 62, end: { how: 'capped' }, launch: { goesOn: true, review: 'npm run engine -- review --repo C:/work/tide-log-export --plan docs/plans/first-release.md --cap 8 --then pr' } },
   { id: 'en_demoended1', script: 'sdd-task.js', ago: 63, end: { how: 'threw', error: 'the script could not read the brief' } },
   { id: 'en_demoparked1', script: 'sdd-wave.js', ago: 65, end: { how: 'returned', next: 'new-wave', outcome: { what: 'parked', task: 2, parked: 1 } }, result: { status: 'parked', stop: { task: 2, status: 'parked', parked: PARKED } } },
   { id: 'en_demoruler1', script: 'sdd-task.js', ago: 67, end: { how: 'returned', next: 'answer', outcome: { what: 'stopped', stopPoint: 'ruler-review', escalated: 2, parked: 1 } }, result: stopped('ruler-review', { escalated: FOUND, parked: PARKED }) },
@@ -60,11 +63,11 @@ const STOPPED = [
 
 /** A run for each way that one can stop. */
 export function writeStoppedRuns(data, now) {
-  for (const { id, script, folder = `C:/work/field-notes-${id.slice(7, -1)}`, ago, end, result, args } of STOPPED) {
+  for (const { id, script, folder = `C:/work/field-notes-${id.slice(7, -1)}`, ago, end, result, args, launch } of STOPPED) {
     const b = book(data, id, folder)
     const trail = script.slice(0, -3)
     const t0 = now - ago * 60 * SEC
-    b.put(t0, 'run_start', { runId: id, script, scriptHash: 'demo', cwd: folder, argsFile: null, seatMap: {}, cap: 10, pid: 999999996 })
+    b.put(t0, 'run_start', { runId: id, script, scriptHash: 'demo', cwd: folder, argsFile: null, seatMap: {}, cap: 10, pid: 999999996, ...(launch ? { launch } : {}) })
     b.put(t0, 'preflight_ok', { repo: folder, head: HEAD, branch: path.basename(folder), seatMap: {}, codex: null, fallback: null, sameVendor: false })
     b.put(t0, 'workflow_start', { trail, script, scriptHash: 'demo' })
     for (const [n, label] of ['verify-head-pre', 'implementer'].entries()) {
@@ -78,29 +81,40 @@ export function writeStoppedRuns(data, now) {
 }
 
 const valueOf = (args, flag) => (args.includes(flag) ? args[args.lastIndexOf(flag) + 1] : null)
+// The run that is gone on from, and whether it is a wave's.
+const regOf = (data, run) => JSON.parse(fs.readFileSync(path.join(data, 'engine-runs', `${path.basename(run)}.json`), 'utf8'))
+const isWave = (args, data) => args[0] === 'wave' || (args[0] === 'continue' && JSON.parse(fs.readFileSync(path.join(regOf(data, args[1]).runDir, 'journal.jsonl'), 'utf8').split('\n')[0]).script === 'sdd-wave.js')
+// The cap of the review that comes before a wave's pull request.
+const REVIEW = 8
 const digestOf = (args) => crypto.createHash('sha256').update(JSON.stringify(args)).digest('hex')
 
 // What the command would start, from its arguments alone.
 function launchOf(args, data) {
   const going = args[0] === 'continue'
-  const repo = going ? JSON.parse(fs.readFileSync(path.join(data, 'engine-runs', `${path.basename(args[1])}.json`), 'utf8')).repo : valueOf(args, '--repo')
+  const repo = going ? regOf(data, args[1]).repo : valueOf(args, '--repo')
   const on = going || args[0] === 'wave' ? 'claude' : valueOf(args, '--on')
   const cap = Number(valueOf(args, '--cap') ?? 8)
   const model = valueOf(args, '--model') ?? (on === 'codex' ? 'gpt-6.3-astra' : 'sonnet')
-  return { going, repo, on, cap, model, then: valueOf(args, '--then'), effort: valueOf(args, '--effort') ?? 'high', title: going ? `go on: ${path.basename(repo)}` : args[0] === 'wave' ? `wave: task ${valueOf(args, '--task')}` : path.basename(args[1] ?? '', '.md').replaceAll('-', ' ') }
+  return { going, repo, on, cap, model, then: valueOf(args, '--then'), effort: valueOf(args, '--effort') ?? 'high', title: going ? `go on: ${path.basename(repo)}` : args[0] === 'wave' ? `wave: task ${valueOf(args, '--task')}` : args[0] === 'review' ? `review: ${path.basename(repo)}` : path.basename(args[1] ?? '', '.md').replaceAll('-', ' ') }
 }
 
 function look(args, data) {
   const l = launchOf(args, data)
-  const seat = l.on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
+  const seatOf = (on) => on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
+  const reviewed = l.then === 'pr' && isWave(args, data)
   return {
-    digest: digestOf(args), title: l.title, name: args[0] === 'wave' ? (valueOf(args, '--name') ?? `w${Date.now().toString(36)}`) : null, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-/, ''), head: HEAD, cap: l.cap,
+    digest: digestOf(args), title: l.title, name: args[0] === 'wave' ? (valueOf(args, '--name') ?? `w${Date.now().toString(36)}`) : null, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-|^tide-log-/, ''), head: HEAD, cap: l.cap + (reviewed ? REVIEW : 0),
     follows: l.going ? { run: args[1], answered: 1 } : null, then: l.then, wait: args.includes('--wait'),
-    seats: [`every label: ${l.on} ${l.model}/${l.effort}, ${seat}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)'],
+    // As the engine says it: a wave's review is a second run, and one yes covers both.
+    seats: [
+      ...(reviewed ? [`cap: at most ${l.cap + REVIEW} paid attempts in all, ${l.cap} of the wave and ${REVIEW} of the review after it`] : []),
+      `every label: ${l.on} ${l.model}/${l.effort}, ${seatOf(l.on)}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)',
+      ...(reviewed ? [`then the review of the whole branch, before its pull request into main: Codex reviews, since Claude builds here; cap: ${REVIEW} paid attempts of its own`, `reviewer: codex gpt-6.3-astra/high, ${seatOf('codex')}, lean context`] : []),
+    ],
     problems: args.some((a) => a.includes('sync-2')) ? ['the tree is not clean: 2 files are changed in it. Commit or put them away first'] : [],
     notes: ['A demo: nothing real is started, and nothing is paid for'],
     notChecked: l.on === 'claude' ? ["Claude's figures are 71 min old: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show"] : [],
-    room: [{ vendor: l.on, ok: true, why: null, until: null }],
+    room: [...new Set([l.on, ...(reviewed ? ['codex'] : [])])].map((vendor) => ({ vendor, ok: true, why: null, until: null })),
   }
 }
 
@@ -120,12 +134,13 @@ async function start(args, data) {
   const runId = `en_${Date.now().toString(36).padStart(8, '0')}${crypto.randomBytes(4).toString('hex')}`
   const b = book(data, runId, l.repo)
   const t = () => Date.now()
-  b.put(t(), 'run_start', { runId, script: own[0] === 'brief' ? 'brief.js' : 'sdd-wave.js', scriptHash: 'demo', cwd: l.repo, argsFile: null, seatMap: {}, cap: l.cap, pid: process.pid })
+  b.put(t(), 'run_start', { runId, script: own[0] === 'brief' ? 'brief.js' : own[0] === 'review' ? 'branch-review.js' : 'sdd-wave.js', scriptHash: 'demo', cwd: l.repo, argsFile: null, seatMap: {}, cap: l.cap, pid: process.pid })
   b.put(t(), 'preflight_ok', { repo: l.repo, head: HEAD, branch: 'demo', seatMap: {}, codex: null, fallback: null, sameVendor: false })
   b.register()
   fs.writeFileSync(args.at(-1), `${runId}\n`, { flag: 'wx' })
-  b.put(t(), 'workflow_start', { trail: 'brief', script: 'brief.js', scriptHash: 'demo' })
-  b.put(t(), 'agent_reserved', { key: 'k1', trail: 'brief', label: 'brief', phase: 'Work', seat: l.on, model: l.model, effort: l.effort, attempt: 1, outDir: path.join(data, 'none') })
+  const trail = own[0] === 'brief' ? 'brief' : own[0] === 'review' ? 'branch-review' : 'sdd-wave'
+  b.put(t(), 'workflow_start', { trail, script: `${trail}.js`, scriptHash: 'demo' })
+  b.put(t(), 'agent_reserved', { key: 'k1', trail, label: trail === 'brief' ? 'brief' : trail === 'sdd-wave' ? 'implementer' : 'reviewer', phase: 'Work', seat: l.on, model: l.model, effort: l.effort, attempt: 1, outDir: path.join(data, 'none') })
   b.put(t(), 'agent_start', { key: 'k1', attempt: 1, pid: process.pid, startedAt: new Date().toISOString() })
   let stopped = false
   for (let i = 0; i < 100 && !stopped; i++) {
@@ -133,7 +148,7 @@ async function start(args, data) {
     stopped = fs.existsSync(b.stop)
   }
   b.put(t(), 'agent_end', { key: 'k1', attempt: 1, ok: !stopped, usageKnown: false, usage: null, costUsd: null, ms: 1000, denials: 0, output: {} })
-  b.put(t(), 'run_end', stopped ? { how: 'interrupted' } : { how: 'returned', next: 'nothing', outcome: { what: 'complete' } })
+  b.put(t(), 'run_end', stopped ? { how: 'interrupted' } : { how: 'returned', next: 'nothing', outcome: { what: 'complete', ...(own[0] === 'review' ? { head: HEAD, residual: 0 } : {}) } })
   if (stopped) fs.rmSync(b.stop, { force: true })
   else if (l.then === 'pr') {
     // A wave's branch is reviewed first, by a run of its own.
@@ -178,6 +193,9 @@ if (process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === fileURLTo
     const { seats, cap } = look(args.slice(0, -2), data)
     const l = launchOf(args, data)
     console.log(JSON.stringify({ seats, cap, small: l.on !== 'claude' ? 0 : args[0] === 'wave' && l.then === 'pr' ? 3 : 1, problems: [] }))
+  } else if (args[0] === 'review' && valueOf(args, '--on') === null) {
+    console.error('who built this branch cannot be told (not every commit of it is of a run kept here): say who reviews it with --on claude|codex. The other one fixes')
+    process.exitCode = 1
   } else if (args.at(-1) === '--show') console.log(JSON.stringify(look(args.slice(0, -1), data)))
   else if (args.includes('--expect')) process.exitCode = await start(args, data)
   else {

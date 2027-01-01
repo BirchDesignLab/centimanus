@@ -17,12 +17,14 @@ import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import type { Need, Program, Step } from '../../../conductor/src/program.ts'
-import type { Run } from '../../../conductor/src/runs.ts'
-import { mayStart, queue, stateOf, unsettled } from '../../../conductor/src/state.ts'
+import type { Approval, Run } from '../../../conductor/src/runs.ts'
+import { mayStart, queue, stateOf, unruled, unsettled } from '../../../conductor/src/state.ts'
 import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
 import type { Listing } from '../nav/index.ts'
+import { mendOf, reviewOf } from './rest.ts'
+import type { Mend, ReviewBranch } from './rest.ts'
 import { settle } from './assignments.ts'
 import type { Holder, Named, Offer, Ownership, Statement } from './assignments.ts'
 
@@ -34,8 +36,9 @@ export type Reason = { source: Source; text: string; records?: number[] }
 
 // The newest head known of the step's branch, and the pull request that says it. Never a merge's commit.
 export type Revision = { id: string; pull: number; state: PullRequest['state']; url: string }
-// `branch` is the step's own, or one a statement names. `head` is null when it was read without one.
-export type PullEvidence = { branch: string; number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null }
+// `branch` is the step's own, or one a statement names. `head` is null when it was read without one. `fork`: whether that
+// branch is another repository's, null where gh did not say.
+export type PullEvidence = { branch: string; number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null; fork: boolean | null }
 // `cameTo` is what the run's own reader reported. It is not a check that somebody ran. `review` is there
 // for a finished review of the engine's that did not approve: what it says is next, and why.
 export type RunEvidence = { run: string; folder: string; is: 'live' | 'ended' | 'died' | 'never began' | 'not known'; how: string | null; cameTo: string | null; why?: string; review?: { next: 'adjudicate' | 'fresh-review'; why: string | null } }
@@ -84,6 +87,10 @@ export type StepView = {
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
   // Never after a review or over finished work: the step's work is there then, and would be paid for twice.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: Launch } | { answer: 'withheld'; reasons: Reason[]; again?: { run: string; launch: Launch } }
+  // The two other ways on, in the middle of a step (rest.ts): a red pull request mended, and a complete wave's
+  // branch reviewed. Null where there is nothing of the kind to do.
+  mend: Mend | null
+  review: ReviewBranch | null
 }
 
 export type Read = { source: 'records' | 'pull requests' | 'engine runs'; at: number; known: boolean; cut: boolean; why?: string }
@@ -108,6 +115,10 @@ export type View = {
   program: string
   // The id of the program's record: another one is another version of the program.
   version: number
+  // The branch that the steps' pull requests are to be merged into, and the one that the engine opens them into:
+  // origin's default, null where that is not known.
+  base: string
+  into: string | null
   at: number
   oldAfter: number
   sources: Read[]
@@ -139,6 +150,12 @@ export type Input = {
   // The runs of a folder, and a name for it that is the same however the folder is written.
   runsIn: (folder: string) => Known<Run[]>
   sameFolder: (folder: string) => string
+  // The commit a branch of the program's repository is at.
+  tipOf: (branch: string) => Known<string>
+  // Origin's default branch.
+  into: Known<string>
+  // Whether a review of a branch read all that its pull request would hold, or a part of it.
+  coverOf: (branch: string, a: Approval) => Known<'whole' | 'part'>
 }
 
 /** The conductor's state in its own words, which begin with the state in some and not in others. */
@@ -146,7 +163,7 @@ export const stateText = (s: StepState): string => (s.reason.startsWith(`${s.kin
 
 // ---------- the parts of one step ----------
 
-const prOf = (p: PullRequest): PullEvidence => ({ branch: p.headRefName, number: p.number, url: p.url, state: p.state, base: p.baseRefName, head: p.headRefOid !== undefined && isRevision(p.headRefOid) ? p.headRefOid : null, mergedAt: p.mergedAt })
+const prOf = (p: PullRequest): PullEvidence => ({ branch: p.headRefName, number: p.number, url: p.url, state: p.state, base: p.baseRefName, head: p.headRefOid !== undefined && isRevision(p.headRefOid) ? p.headRefOid : null, mergedAt: p.mergedAt, fork: p.isCrossRepository ?? null })
 
 // Everything known of a branch's pull requests. A list that is cut knows it only of a branch that was
 // asked for by name, or that it shows to be merged into the base.
@@ -387,7 +404,12 @@ export function viewOf(i: Input): View {
     const again = state.kind === 'stopped' && state.died && !state.isReview && !state.before && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
       ? { again: { run: state.runId, launch: launchOf(step, program) } }
       : {}
+    const against = reasons.slice(Number(state.kind !== 'ready'))
     const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
+    const asked = unruled(step, program, facts)
+    const rulings = { reasons: asked.map(({ text }): Reason => ({ source: 'conductor', text })), commands: asked.filter((r) => r.known).flatMap(({ ruling, text }) => waitingLines({ kind: 'ruling', ruling, steps: [step.id], text }, program, flagsOf(project, i.db ?? null))) }
+
+    const of = { step, program, state, runs: got, left: open.left, unsure: open.unsure, against, rulings, fork: (state.kind === 'in review' && mine.known && mine.value.find((p) => p.number === state.pr.number)?.fork) ?? null, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
 
     return {
       step: step.id,
@@ -408,6 +430,8 @@ export function viewOf(i: Input): View {
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),
       freshness: { ...i.read, statements: told },
       dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program), launch: launchOf(step, program) } : { answer: 'withheld', reasons, ...again },
+      mend: mendOf(of),
+      review: reviewOf(of),
     }
   })
 
@@ -419,7 +443,7 @@ export function viewOf(i: Input): View {
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
   const waiting: Queue = { items: queue(states, program).map((w) => waitingOf(w, program, flagsOf(project, i.db ?? null))), unsure: [...problems, ...unseenBy(states)] }
-  return { project, program: program.name, version: i.version, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
+  return { project, program: program.name, version: i.version, base: program.base, into: i.into.known ? i.into.value : null, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
 }
 
 // ---------- for the navigation ----------

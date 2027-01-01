@@ -525,6 +525,10 @@
   overflow-wrap: anywhere;
 }
 
+.go__confirm .build__ask {
+  margin: 0 0 12px;
+}
+
 .go__confirm .build__facts {
   margin: 8px 0 12px;
 }

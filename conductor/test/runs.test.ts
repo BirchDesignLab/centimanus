@@ -95,7 +95,7 @@ test('a run that came out complete: ended, how, what, no asks, no owner (livenes
   const id = w.id(1)
   w.journal(w.register(id), [start(id), complete])
   assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })), [
-    { runId: id, ended: { known: true, value: true }, how: { known: true, value: 'returned' }, what: { known: true, value: 'complete' }, asks: { known: true, value: [] }, ownerAlive: { known: true, value: false }, next: { known: true, value: 'nothing' }, stopPoint: { known: true, value: null } },
+    { runId: id, ended: { known: true, value: true }, how: { known: true, value: 'returned' }, what: { known: true, value: 'complete' }, asks: { known: true, value: [] }, ownerAlive: { known: true, value: false }, next: { known: true, value: 'nothing' }, stopPoint: { known: true, value: null }, isWave: true },
   ])
 })
 
@@ -402,6 +402,15 @@ test('which args a review goes on with: the same at the head they name, new ones
   assert.deepEqual(way({ head: 'ab'.repeat(20) }, { args: { head: 'AB'.repeat(20) } }), ['same', null], 'a head is the same in capitals')
 })
 
+test('a run of a wave is marked as one, by the name that the run wrote, also while it has no end; no other run is', () => {
+  assert.equal(reviewed({ script: 'sdd-wave.js' }).isWave, true)
+  assert.equal(reviewed({ script: 'mine.js', trail: 'sdd-wave' }).isWave, true)
+  for (const script of ['brief.js', 'branch-review.js', 'sdd-task.js']) assert.ok(!('isWave' in reviewed({ script })))
+  const w = world()
+  w.journal(w.register(w.id(1)), [start(w.id(1), { script: 'sdd-wave.js' })])
+  assert.equal(first(runsFor(w.repo, { data: w.data, isAlive: () => false })).isWave, true)
+})
+
 test('a branch review is marked as one however it ended, or while it has not; no other run is', () => {
   for (const o of [{ outcome: { what: 'complete', ...none, residual: 0 }, next: 'nothing' }, { outcome: { what: 'complete', ...none }, next: 'nothing' }, { outcome: { what: 'stopped', stopPoint: 'fixer', ...none, questions: 1 }, next: 'answer', result: { questions: ['which?'] } }, {}]) {
     assert.equal(reviewed(o).isReview, true, JSON.stringify(o))
@@ -425,4 +434,20 @@ test('a review an older engine called complete is not known to be; one with its 
   assert.match(why(reviewed({ outcome: old, next: 'nothing', script: 'mine.js', trail: 'branch-review' }).what), /could not tell/)
   assert.equal(ok(reviewed({ outcome: { ...old, residual: 0, residualBlocking: 0 }, next: 'nothing' }).what), 'complete')
   assert.equal(ok(reviewed({ outcome: old, next: 'nothing', script: 'sdd-wave.js' }).what), 'complete', 'a wave has no residual and needs none')
+})
+
+test('the commits a review had: the one it was given, the one its result is of, and the one it ended at; no other run has any', () => {
+  const R3 = '3'.repeat(40)
+  const given = (over: object, args?: unknown, ...more: Line[]): unknown => {
+    const w = world()
+    const id = w.id(1)
+    const f = w.register(id)
+    w.journal(f, [start(id, { script: 'branch-review.js' }), ...more, end('returned', { outcome: { what: 'stopped', ...none, ...over }, next: 'adjudicate' })])
+    if (args !== undefined) fs.writeFileSync(path.join(f, 'args.json'), JSON.stringify(args))
+    return first(runsFor(w.repo, { data: w.data, isAlive: NEVER })).commits
+  }
+  assert.deepEqual(given({ head: R2, checkedOut: R3 }, { head: R1.slice(0, 9).toUpperCase() }), { head: R2, all: [R1.slice(0, 9), R2, R3] })
+  assert.deepEqual(given({}, { head: R1 }, { type: 'files_added', from: R1, to: R3, files: [] }), { head: null, all: [R1, R3] }, 'where it was as it ended')
+  assert.deepEqual(given({}), { head: null, all: [] })
+  assert.ok(!('commits' in reviewed({ outcome: { what: 'complete', ...none, head: R1 }, next: 'nothing', script: 'sdd-wave.js' })))
 })

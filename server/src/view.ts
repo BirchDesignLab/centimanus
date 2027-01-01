@@ -197,7 +197,7 @@ export function toRow(s: SessionState, c: ViewContext): Row | null {
     link: d?.link ?? null,
     tokens,
     codex: lane ? { model: s.model, effort: lane.effort, notRunning: laneGone } : null,
-    engine: run ? { script: run.script, how: run.how, next: run.next, what: run.what, stopPoint: run.stopPoint, followed: c.followed?.has(s.id) ?? false, notRunning, task: run.task, seats: run.calls.map((k) => k.label), attempts: run.attempts, cap: run.cap } : null,
+    engine: run ? { script: run.script, how: run.how, next: run.next, what: run.what, stopPoint: run.stopPoint, followed: c.followed?.has(s.id) ?? false, notRunning, task: run.task, seats: run.calls.map((k) => k.label), attempts: run.attempts, cap: run.cap, then: run.then } : null,
   }
 }
 

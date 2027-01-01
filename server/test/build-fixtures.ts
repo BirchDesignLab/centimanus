@@ -16,7 +16,7 @@ import type { HookEvent, RunLeft, SessionState, WorkView } from '../src/types.ts
 export const NOW = Date.UTC(2026, 11, 30, 12, 0)
 export const MIN = 60_000
 
-export const merged = (number: number, branch: string): PullRequest => ({ number, state: 'MERGED', headRefName: branch, baseRefName: 'main', mergedAt: '2026-12-29T10:00:00Z', url: `https://example.test/pull/${number}`, headRefOid: 'a'.repeat(40) })
+export const merged = (number: number, branch: string): PullRequest => ({ number, state: 'MERGED', headRefName: branch, baseRefName: 'main', mergedAt: '2026-12-29T10:00:00Z', isCrossRepository: false, url: `https://example.test/pull/${number}`, headRefOid: 'a'.repeat(40) })
 export const open = (number: number, branch: string): PullRequest => ({ ...merged(number, branch), state: 'OPEN', mergedAt: null })
 export const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true), next: known(null), stopPoint: known(null), ...over })
 export const asking = (runId: string, ...asks: string[]): Run => run(runId, { ended: known(true), how: known('returned'), what: known('stopped'), asks: known(asks), next: known('answer'), stopPoint: known('implementer'), ownerAlive: known(false) })
@@ -36,13 +36,18 @@ export type With = {
   held?: Record<string, string>
   done?: string[]
   rulings?: string[]
+  // By branch, the commit it is at. None: not known.
+  tips?: Record<string, string>
   problem?: string
   version?: number
   plan?: string
+  // Origin's default branch, where it is known, and the program's base where that is not main.
+  into?: string
+  base?: string
 }
 
 export function viewWith(w: With): WorkView {
-  const parsed = parseProgram(JSON.stringify({ version: 1, name: 'site', repo: 'C:/work/example', base: 'main', atOnce: w.atOnce ?? 3, steps: w.steps, ...(w.plan === undefined ? {} : { plan: w.plan }) }))
+  const parsed = parseProgram(JSON.stringify({ version: 1, name: 'site', repo: 'C:/work/example', base: w.base ?? 'main', atOnce: w.atOnce ?? 3, steps: w.steps, ...(w.plan === undefined ? {} : { plan: w.plan }) }))
   if (!parsed.ok) return assert.fail(JSON.stringify(parsed.problems))
   const byBranch = new Map<string, PullRequest[]>()
   if (Array.isArray(w.prs)) for (const p of w.prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p])
@@ -69,6 +74,9 @@ export function viewWith(w: With): WorkView {
     at: NOW,
     runsIn: () => known([]),
     sameFolder: (f) => f.replaceAll('\\', '/').toLowerCase(),
+    coverOf: () => known('whole'),
+    into: w.into === undefined ? notKnown('no git here') : known(w.into),
+    tipOf: (branch) => (w.tips?.[branch] === undefined ? notKnown(`the commit of branch ${branch} is not known`) : known(w.tips[branch])),
   })
 }
 

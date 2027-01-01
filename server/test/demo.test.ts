@@ -114,6 +114,27 @@ async function controls(port: number): Promise<void> {
   const left = (await view('harbor-site', 'checkout')).waiting.items.map((i) => i.step ?? i.ruling)
   assert.ok(!left.includes('try-it') && !left.includes('gift-card-refunds'), left.join())
 
+  // In the middle of a step: a red pull request mended, a branch reviewed, and a wave gone on from with what was to come.
+  const tide = { project: 'tide-log', program: 'first-release' }
+  const now = await view('tide-log', 'first-release')
+  assert.deepEqual(now.steps.map((s) => [s.step, s.mend?.answer ?? null, s.review?.answer ?? null]), [['charts', 'clear', null], ['sync', null, 'clear'], ['export', null, null]])
+  assert.match(now.steps[2]?.eligibility.reason ?? '', /en_demothen00000001 ended without finishing \(capped\)/)
+  const row = ((await (await fetch(`http://127.0.0.1:${port}/api/inbox`)).json()) as { rows: { id: string; engine: { then: string | null } | null }[] }).rows.find((r) => r.id === 'en_demothen00000001')
+  assert.equal(row?.engine?.then, 'pr')
+  const who = (await post('/api/go/look', { what: { step: { ...tide, id: 'sync' }, review: true } })) as { ok: boolean; asks?: string }
+  assert.deepEqual([who.ok, who.asks], [false, 'on'], 'who built it cannot be told here, so the page asks who reviews it')
+  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true, on: 'codex' }, 8, 'pr'], [{ run: 'en_demothen00000001', cap: 4, push: true, of: { ...tide, id: 'export' } }, 12, 'pr']] as const) {
+    const look = await post('/api/go/look', { what })
+    assert.ok(look.ticket, JSON.stringify(look))
+    assert.deepEqual(look.look?.dest?.pull, 'mend' in what ? { number: 21, head: 'a1b2c3d4e5'.repeat(4) } : null)
+    // A wave's pull request has a review before it, a second run: who makes it and its own cap are in the one yes, as in the engine's look.
+    const seats = look.look?.seats.join('\n') ?? ''
+    if ('run' in what) assert.match(seats, /^cap: at most 12 paid attempts in all, 4 of the wave and 8 of the review after it\n.*claude.*\nthen the review of the whole branch, before its pull request into main: Codex reviews, since Claude builds here; cap: 8 paid attempts of its own\n.*codex gpt/s)
+    else assert.doesNotMatch(seats, /then the review/)
+    assert.deepEqual([look.look?.cap, look.look?.then, 'mend' in what === (look.look?.brief ?? '').includes('the evening tide')], [cap, then, true])
+    assert.match((await post('/api/go/start', { key: 'x', ticket: look.ticket })).error ?? '', /not the key/)
+  }
+
   // One yes to two steps: the first may start, the second waits for its merge.
   const yes = await post('/api/ahead/look', { what: { ...kit, steps: [{ id: 'offline-1', on: 'claude', cap: 2, push: true }, { id: 'offline-2', push: true }], cap: 12, hours: 1 } })
   assert.ok(yes.ticket, JSON.stringify(yes))
@@ -140,7 +161,7 @@ async function builds(port: number): Promise<void> {
 
   const list = await get<WorkProgramsAnswer>('/api/work')
   assert.ok(list.known)
-  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 10, null]])
+  assert.deepEqual(list.programs.map((p) => [p.project, p.name, p.steps, p.trouble?.is ?? null]), [['atlas', 'search-index', null, 'unreadable'], ['field-kit', 'long-plan', 22, null], ['field-notes', 'api-docs', 4, null], ['harbor-site', 'checkout', 10, null], ['tide-log', 'first-release', 3, null]])
 
   const kit = await viewOf('field-kit', 'long-plan')
   assert.equal(kit.steps.length, 22)

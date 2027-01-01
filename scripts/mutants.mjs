@@ -16,7 +16,8 @@
 // Speed, without checking less. The workers take mutants from one queue and the lines are printed
 // in list order. A mutant runs only the server test files that reach the reducer, found from the
 // imports at startup; the baseline runs the same ones, and `--full` keeps every file for every mutant
-// (it is the check on the import graph). A mutant's files run one at a time and stop at the first
+// (it is the check on the import graph). A file that loads an installed package (the page's tests draw
+// with vite and react) is left out without `--full`: the CI's mutants job installs none. A mutant's files run one at a time and stop at the first
 // failure (node's runner has no bail option); the file that killed the last mutant goes first.
 //
 // No dependency, in the manner of sdd-kit's mutants.mjs. A `find` must match exactly once; a
@@ -147,6 +148,8 @@ const MUTANTS = [
   ["engine-start-names", "A run is named by its script", "run.script = script || null", "run.script = null"],
   ["engine-start-folder", "A run sits in the folder it works in", "if (text(e.cwd)) s.cwd = text(e.cwd)\n      s.title = script", "s.title = script"],
   ["engine-repo", "The repo a run was checked in is kept", "run.repo = text(e.repo) || null", "run.repo = null"],
+  ["engine-then-pr", "A launch that was to open a pull request is kept as that", "text(bag(e.launch).review) ? 'pr' :", "false ? 'pr' :"],
+  ["engine-then-any", "A launch that was to push or to open one is kept, without which", "bag(e.launch).goesOn === true ? 'not said' : null", "null"],
   ["engine-task-starts", "The task at work is the one a workflow names", "if (label(e.task) !== null) run.task = label(e.task)", "void 0"],
   ["engine-task-ends", "A workflow's end clears the task it named", "if (label(e.task) !== null && label(e.task) === run.task) run.task = null", "void 0"],
   ["engine-task-own-end", "Only the end of the task at work clears it", "if (label(e.task) !== null && label(e.task) === run.task) run.task = null", "run.task = null"],
@@ -286,7 +289,7 @@ for (const m of chosen) {
 }
 
 // One copy per worker of what the tests need: the server, the page's wording helpers (tested from
-// server/test, plain modules), the engine (a test may import it), and the wire with the records it
+// server/test, plain modules), the engine, the conductor, the atlas and the conversations (a test may import them), and the wire with the records it
 // uses (the server starts it as a process).
 const jobs = Math.max(1, Math.min(jobsArg, runnable.length))
 fs.mkdirSync(mutantsDir, { recursive: true })
@@ -294,7 +297,7 @@ for (const d of fs.readdirSync(mutantsDir)) if (/^work(-\d+)?$/.test(d)) fs.rmSy
 const copies = Array.from({ length: jobs }, (_, i) => path.join(mutantsDir, `work-${i}`))
 for (const dir of copies) {
   fs.mkdirSync(dir, { recursive: true })
-  for (const sub of ['server', 'web/src', 'engine', 'wire', 'records']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
+  for (const sub of ['server', 'web/src', 'engine', 'wire', 'records', 'conductor', 'atlas', 'talk']) fs.cpSync(path.join(root, sub), path.join(dir, sub), { recursive: true })
   // The copy has no package.json of its own; without this Node would not treat .ts as modules.
   fs.writeFileSync(path.join(dir, 'package.json'), '{ "type": "module" }\n')
   fs.writeFileSync(path.join(dir, TARGET), source)
@@ -314,8 +317,11 @@ function listFiles(dir, folders, keep) {
   return found.sort()
 }
 
+// A package loaded by its name: from 'vite', import('vite'), or load('vite') as the page's tests have it.
+const PACKAGE = /(?:\bfrom\s*|\bimport\s*\(?\s*|\bload\s*\(\s*)['"](?!node:)@?[a-z][\w./-]*['"]/
+
 /**
- * The test files that reach the reducer: those that import it, or import a module that does, by
+ * The test files that reach the reducer and load no package: those that import it, or import a module that does, by
  * any chain of relative imports (static, dynamic or re-export). Read from the unmutated copy.
  * The files that import it directly come first, the likeliest to fail first.
  */
@@ -332,7 +338,7 @@ function reaching(dir, tests) {
   const seen = new Set([TARGET])
   const queue = [TARGET]
   while (queue.length) for (const f of importers.get(queue.shift()) ?? []) if (!seen.has(f)) (seen.add(f), queue.push(f))
-  const hit = tests.filter((t) => seen.has(t))
+  const hit = tests.filter((t) => seen.has(t) && !PACKAGE.test(fs.readFileSync(path.join(dir, t), 'utf8')))
   const direct = importers.get(TARGET) ?? new Set()
   return [...hit.filter((t) => direct.has(t)), ...hit.filter((t) => !direct.has(t))]
 }
@@ -343,8 +349,7 @@ const chosenTests = full || narrow.length === 0 ? allTests : narrow
 console.log(`${jobs} worker${jobs === 1 ? '' : 's'}, ${chosenTests.length} of ${allTests.length} server test files per mutant${full ? ' (--full)' : ': ' + chosenTests.map((t) => t.replace('server/test/', '')).join(' ')}`)
 
 // The baseline: the test files a mutant is run on, in the first copy. The others do not touch the
-// reducer and the Tests job runs them. One of them needs an npm package, which the CI's mutants job
-// does not install.
+// reducer or need a package, and the Tests job runs them.
 const base = spawnSync(NODE, [...NODE_FLAGS, '--test', '--test-reporter=spec', ...chosenTests], { cwd: copies[0], encoding: 'utf8' })
 if (base.status !== 0) {
   const at = base.stdout.indexOf('failing tests:')

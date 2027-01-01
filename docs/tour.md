@@ -72,7 +72,7 @@ The ask shows a command to copy, since this browser is not paired. In the demo a
 
 ## See what a build waits on
 
-The demo has four made-up builds. Open [the checkout](http://127.0.0.1:7718/#/build/harbor-site/checkout). The sheet says what waits on you and what may start, and draws the steps by what they need. In the paired browser, **Look first** shows a launch and one more click starts it. In the demo a stand-in writes a made-up run of 25 seconds and nothing is paid. The build **search-index** cannot be read, and says why.
+The demo has five made-up builds. Open [the checkout](http://127.0.0.1:7718/#/build/harbor-site/checkout). The sheet says what waits on you and what may start, and draws the steps by what they need. In the paired browser, **Look first** shows a launch and one more click starts it. In the demo a stand-in writes a made-up run of 25 seconds and nothing is paid. The build **search-index** cannot be read, and says why.
 
 ## Say what a screen should be
 

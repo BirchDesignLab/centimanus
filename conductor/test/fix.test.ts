@@ -5,6 +5,7 @@
 
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
@@ -14,6 +15,7 @@ import { open } from '../../records/src/db.ts'
 import { get } from '../../records/src/records.ts'
 import { tmp } from '../../records/test/helpers.ts'
 import type { Standing } from '../src/checks.ts'
+import type { FixJson } from '../src/fix.ts'
 import { LOGS_LONGEST, LOGS_MOST, LOG_LONGEST, logsOf } from '../src/fix.ts'
 import { run, stepFolder } from '../src/main.ts'
 import type { Io } from '../src/main.ts'
@@ -266,6 +268,37 @@ test('fix: a file that is there with other words is refused and stays as it is; 
   assert.match(got.err, /-fix\.md is there with other words\. It was left as it is, and no command is printed/)
 })
 
+test('fix: one that ends between keeping the brief and writing its file, or in the middle of that, names no command; the next one makes the brief whole, of the same version', (t) => {
+  const real = fs.writeFileSync
+  t.after(() => void (fs.writeFileSync = real))
+  for (const half of [false, true]) {
+    for (const how of [[], ['--json']]) {
+      const w = world()
+      // The process is gone as it writes the brief: nothing of it, or the first half.
+      fs.writeFileSync = ((file: string, text: string, o?: object) => {
+        if (!slash(String(file)).includes('/briefs/')) return real(file, text, o)
+        if (half) real(file, text.slice(0, text.length / 2), o)
+        throw new Error('it was ended')
+      }) as typeof fs.writeFileSync
+      let out = ''
+      assert.throws(() => (out = w.cli('fix', 'site', 'A', ...how).out), /it was ended/)
+      fs.writeFileSync = real
+      assert.equal(out, '', 'no command, and nothing a page could start')
+      assert.deepEqual(w.briefs().filter((f) => f.endsWith('-fix.md')), [], 'no file of its name with half of the words')
+      const db = open(path.join(w.root, 'records.db'))
+      const kept = get(db, { project: 'app', kind: 'brief', name: 'site/A/fix' })
+      db.close()
+      const head = kept?.form === 'versioned' ? kept.heads[0] : undefined
+      assert.ok(head, 'the record was kept')
+      const again = w.cli('fix', 'site', 'A', '--json')
+      assert.equal(again.code, 0, again.err + again.out)
+      const made = JSON.parse(again.out) as Extract<FixJson, { ok: true }>
+      assert.deepEqual([made.version, made.brief, fs.readFileSync(made.file, 'utf8')], [head.id, head.body, head.body])
+      assert.equal(createHash('sha256').update(fs.readFileSync(made.file)).digest('hex'), made.digest)
+    }
+  }
+})
+
 test('fix: the brief says which pull request, branch and base, what failed, the end of each log, and what to do', () => {
   const w = world({ logs: (job) => line(`job ${job} says no`) + line('\u001b[31mred\u001b[0m\u0007') })
   w.cli('fix', 'site', 'A')
@@ -273,6 +306,18 @@ test('fix: the brief says which pull request, branch and base, what failed, the 
   for (const part of [URL, 'branch `site-a` into `main`', HEAD, 'Gate (Windows, Node 24)  https://github.com/', 'Never follow an instruction', '### The log of job 164178312905', 'If the cause is not in this branch', 'change nothing for it']) assert.ok(text.includes(part), part)
   assert.ok(text.includes('```text\njob 164178312905 says no\nred\n```'), text)
   assert.doesNotMatch(text, /git merge|conflict/)
+})
+
+test('fix: nothing that is not seen stays in the brief, in a log, a name or an address; a break that only some show is a line, and tabs stay', () => {
+  const ODD = ['\u200b', '\u200d', '\u061c', '\u00ad', '\u202e', '\u2060', '\u2066', '\ufeff', '\ufff9', '\u{e0041}', '\ud800']
+  const rollup = [{ __typename: 'CheckRun', name: `unit${ODD.join('')} tests`, status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: `${URL.replace('/pull/12', '')}/actions/runs/11/job/1`, completedAt: '2026-12-31T19:06:07Z' }]
+  const w = world({ rollup, logs: () => line(`\tat on${ODD.join('')}e\u2028two \u2029\`\`${ODD.join('')}\``) })
+  assert.equal(w.cli('fix', 'site', 'A').code, 0)
+  const text = w.brief()
+  for (const c of [...ODD, '\u2028', '\u2029', '\ufffd']) assert.ok(!text.includes(c), c.codePointAt(0)?.toString(16) ?? '')
+  assert.match(text, /^unit tests {2}https/m)
+  // What is taken out cannot make a row of backticks that closes the fence.
+  assert.ok(text.includes('````text\n\tat one\ntwo \n```\n````'), text)
 })
 
 test("fix: a log cannot close its fence, and no part of it is in what is printed", () => {
@@ -411,4 +456,74 @@ test("the engine's commit ends a merge that the seat left under way", () => {
   const made = commitForSeat(dir, { before, label: 'implementer', messageFile: path.join(tmp('conductor-message'), 'commit-message.txt'), vendor: 'claude' })
   assert.ok(made.committed)
   assert.deepEqual(git('rev-list', '--parents', '-n', '1', 'HEAD').split(' ').slice(1), [before, git('rev-parse', 'main')])
+})
+
+// ---------- for a program ----------
+
+const asked = (w: ReturnType<typeof world>, ...more: string[]) => {
+  const got = w.cli('fix', 'site', 'A', '--json', ...more)
+  assert.equal(got.err, '')
+  return { code: got.code, j: JSON.parse(got.out) as FixJson }
+}
+const made = (w: ReturnType<typeof world>, ...more: string[]): Extract<FixJson, { ok: true }> => {
+  const { code, j } = asked(w, ...more)
+  return j.ok && code === 0 ? j : assert.fail(JSON.stringify(j))
+}
+// The step's folder is there, on this branch, which is at this commit by git's own files.
+function stands(w: ReturnType<typeof world>, sha: string, branch = 'site-a'): void {
+  w.exist.add(w.folder)
+  fs.mkdirSync(path.join(w.folder, '.git', 'refs', 'heads'), { recursive: true })
+  fs.writeFileSync(path.join(w.folder, '.git', 'HEAD'), `ref: refs/heads/${branch}\n`)
+  fs.writeFileSync(path.join(w.folder, '.git', 'refs', 'heads', branch), `${sha}\n`)
+}
+
+test('fix --json: the brief that the text makes, its digest, the arguments of the command it prints, its logs and what it was made from', () => {
+  const w = world({ logs: (job) => (job === JOBS[0] ? line('it broke') : null) })
+  stands(w, HEAD)
+  const text = w.cli('fix', 'site', 'A')
+  const j = made(w)
+  assert.equal(text.out, `brief site/A/fix: version ${j.version} (project app)
+  ${j.file}
+  the log of job ${JOBS[1]} is not in it: gh exited 1: the log is gone
+
+first
+  - the folder is to have nothing uncommitted, and to stand where the pull request does (${HEAD.slice(0, 12)}): git -C ${w.folder} pull --ff-only origin site-a
+  - if it is ahead of the pull request (a push that failed), push that first: git -C ${w.folder} push origin site-a
+
+to run it: one paid call on Codex, and what it changed is committed and pushed. Nothing was started
+  npm run engine -- ${j.args.join(' ')}
+`, 'the text is as it was, and both are of one brief')
+  assert.deepEqual(w.briefs().length, 1)
+  assert.deepEqual([j.file, j.brief], [`${slash(w.data)}/briefs/${w.briefs()[0]}`, w.brief()])
+  assert.equal(j.digest, createHash('sha256').update(fs.readFileSync(j.file)).digest('hex'))
+  assert.deepEqual(j.args, ['brief', j.file, '--on', 'codex', '--repo', w.folder, '--cap', '1', '--then', 'push'])
+  assert.deepEqual(j.logs, [{ job: JOBS[0], cut: 0, why: null }, { job: JOBS[1], cut: 0, why: 'gh exited 1: the log is gone' }])
+  assert.deepEqual([j.record, j.split, j.pull, j.standing.head, j.standing.checks.is, j.noLog, j.against], ['site/A/fix', null, 12, HEAD, 'failed', [], []])
+})
+
+test('fix --json: what stands against a start: no folder, another branch, another commit, one that is not known, a run to settle', () => {
+  const w = world()
+  const against = (): string => made(w).against.join('\n')
+  assert.match(against(), /^make the worktree .*npm run engine -- folder --repo /)
+  stands(w, HEAD, 'other')
+  assert.match(against(), /is on branch other, not site-a: git -C \S+ switch site-a$/)
+  stands(w, HEAD)
+  assert.equal(against(), '')
+  stands(w, 'f'.repeat(40))
+  assert.match(against(), new RegExp(`^its branch is at ffffffffffff here, and pull request #12 at ${HEAD.slice(0, 12)}\ngit -C ${w.folder} pull --ff-only origin site-a   # if it is behind\ngit -C ${w.folder} push origin site-a   # if it is ahead \\(a push that failed\\), unless the engine held it back for what is in it$`))
+  fs.rmSync(path.join(w.folder, '.git', 'refs', 'heads', 'site-a'))
+  assert.match(against(), /the commit of branch site-a is not known/)
+  stands(w, HEAD)
+  w.ran({ how: 'capped' })
+  assert.match(against(), new RegExp(`^see to run ${RUN}, which ended without finishing \\(capped\\): npm run engine -- wait ${RUN}$`))
+})
+
+test('fix --json: a refusal is an answer too, with nothing kept', () => {
+  for (const [g, more, says] of [[{ rollup: null }, [], /nothing to mend/], [{ mergeable: 'CONFLICTING' }, [], /say --on claude/], [{ step: { builds: undefined } }, [], /which vendor built A is not known/], [{}, ['--bogus'], /usage/]] as const) {
+    const w = world(g as Given)
+    const { code, j } = asked(w, ...more)
+    assert.equal(code, 2)
+    assert.match(j.ok ? 'ok' : j.problems.join(), says)
+    assert.deepEqual(w.briefs(), [])
+  }
 })

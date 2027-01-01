@@ -13,10 +13,21 @@
 // only in the way it ended for (`runWaits`): as it is, with an answer to its question, or with a decision on
 // each finding it left. With no problem the page gets a ticket.
 //
+// TWO MORE LOOKS are of a step that began: its red pull request mended, and its branch reviewed. Whether there is
+// that to do is the atlas's word, as a start's is, and the engine's look must be of the very commit that word is
+// of. To mend, the conductor makes the brief and the arguments (mend.ts). Each is for the step, as a start is, so
+// one of them is out at a time. Who reviews is the step's to say, else the engine's, which goes by who built; where it
+// cannot tell, the answer says that the person is to (`asks`), and nobody is chosen for them.
+//
+// WHERE IT GOES is in the look: the step's own pull request that is open, or that none is, by the reading the look itself
+// made (`dest`), and it is held to that at the go. A run that is gone on from with a push has it too, where the page names
+// its step and the atlas has the run there.
+//
 // A GO takes the ticket and nothing else. The arguments and the engine's digest that belong to it stay
 // here, in memory: it is good once, for ten minutes, and gone when the server is. The step or the run is
 // asked about once more, and the engine is started with that digest (`--expect`), so that it starts what was
-// looked at or refuses. Whatever comes of it, nothing here starts it again. A ticket posted a second time,
+// looked at or refuses. So a pull request that is red for another reason, or a branch with a new commit, is
+// looked at anew. Whatever comes of it, nothing here starts it again. A ticket posted a second time,
 // its engine's output under its name, is answered with that run, or that the inbox is the place to look.
 //
 // A START WITHOUT A CLICK is ahead.ts, by one yes for several steps. It has no way of its own to the engine: it is
@@ -43,8 +54,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Engine, Ran, Started } from './child.ts'
 import { ENGINE_RUN_ID } from './engine.ts'
-import type { EngineRun, Go, GoActAnswer, GoDecision, GoLook, GoLookAnswer, GoRefused, GoRun, GoStartAnswer, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer } from './types.ts'
+import type { EngineRun, Go, GoActAnswer, GoDecision, GoDest, GoLook, GoLookAnswer, GoRefused, GoRun, GoStartAnswer, GoStep, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer, WorkReason, WorkStep, WorkView } from './types.ts'
 import { followedBy } from './view.ts'
+import { clean, parsed, plain, tabbed, wordsOf } from './said.ts'
+import type { Json } from './said.ts'
+import { briefFor, isSame, redOf } from './mend.ts'
+import type { Brief, Clear } from './mend.ts'
 import { workName } from './work.ts'
 
 export const TICKET_MS = 10 * 60_000
@@ -68,11 +83,13 @@ const WHO = 'you, on the inbox page'
 // The line in which `clear` says that no process holds the run's folder: `liveness` in engine/src/checkout.ts,
 // to which a test holds it.
 const NOT_RUNNING = /^it is not running: no process holds its checkout /m
+// How the engine says that it cannot tell who built a branch, and so who is to review it: `builderTold` in
+// engine/src/review.ts, to which a test holds it.
+const WHO_BUILT = /^who built this branch cannot be told /m
 
 // ---------- what a page may post ----------
 
 type Input<T> = { input: T } | { error: string }
-type Json = Record<string, unknown>
 
 // The object with these fields and no other, else null.
 export function fields(v: unknown, must: string[], may: string[] = []): Json | null {
@@ -88,6 +105,11 @@ const isRun = (v: unknown): v is string => typeof v === 'string' && ENGINE_RUN_I
 export const NAMES = 'names are 1 to 200 characters, with no control characters, and do not start with "-"'
 const TEXT = `the words are 1 to ${LONGEST_TEXT.toLocaleString('en-US')} characters`
 
+const isStep = (v: unknown): v is GoStep => {
+  const s = fields(v, ['project', 'program', 'id'])
+  return s !== null && [s.project, s.program, s.id].every((n) => workName(n) !== null)
+}
+
 // One length for all of them together: they go on one command line.
 function isDecisions(v: unknown): v is GoDecision[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > MOST_DECISIONS) return false
@@ -101,21 +123,25 @@ export function lookInput(body: unknown): Input<{ key: string; what: GoWhat }> {
   const b = fields(body, ['key', 'what'])
   if (!b || !word(b.key)) return { error: 'the body is { "key", "what" }' }
   const own = { key: b.key }
-  const s = fields(b.what, ['step'], ['on', 'cap', 'push', 'after'])
-  const r = fields(b.what, ['run'], ['cap', 'answer', 'decisions'])
-  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? } or { "run", "cap"? } with "answer", "decisions" or neither' }
+  const s = fields(b.what, ['step'], ['on', 'cap', 'push', 'after', 'mend', 'review'])
+  const r = fields(b.what, ['run'], ['cap', 'answer', 'decisions', 'push', 'of'])
+  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? }, { "step", "mend", "on"? }, { "step", "review", "on"? } or { "run", "cap"?, "push"?, "of"? } with "answer", "decisions" or neither' }
   if (!isCap((s ?? r)?.cap)) return { error: '"cap" is a whole number of 1 or more' }
   if (r) {
     if (!isRun(r.run)) return { error: '"run" is the id of an engine run' }
     if ('answer' in r && !words(r.answer)) return { error: `"answer": ${TEXT}` }
     if ('decisions' in r && !isDecisions(r.decisions)) return { error: `"decisions" is 1 to ${MOST_DECISIONS} of { "item", "decision", "reason" }, each item once and each decision fix, stands or verified, of at most ${LONGEST_TEXT.toLocaleString('en-US')} characters together` }
+    if ('push' in r && r.push !== true) return { error: '"push" is true, or is left out' }
+    if ('of' in r && !isStep(r.of)) return { error: `"of" is { "project", "program", "id" }: ${NAMES}` }
     return { input: { ...own, what: r as GoWhat } }
   }
-  const step = fields(s?.step, ['project', 'program', 'id'])
-  if (!step || [step.project, step.program, step.id].some((n) => workName(n) === null)) return { error: `"step" is { "project", "program", "id" }: ${NAMES}` }
+  if (!isStep(s?.step)) return { error: `"step" is { "project", "program", "id" }: ${NAMES}` }
   if (s?.on !== undefined && s.on !== 'claude' && s.on !== 'codex') return { error: '"on" is claude or codex' }
   if (s?.push !== undefined && typeof s.push !== 'boolean') return { error: '"push" is true or false' }
   if (s?.after !== undefined && !isRun(s.after)) return { error: '"after" is the id of an engine run' }
+  const other = (may: string[]): boolean => Object.keys(s as Json).some((k) => k !== 'step' && !may.includes(k))
+  if (s && 'mend' in s && (s.mend !== true || other(['mend', 'on']))) return { error: '"mend" is true, with nothing but "step" and "on"' }
+  if (s && 'review' in s && (s.review !== true || other(['review', 'on']))) return { error: '"review" is true, with nothing but "step" and "on"' }
   return { input: { ...own, what: s as GoWhat } }
 }
 
@@ -163,6 +189,9 @@ function wayOf(e: EngineRun): { way: keyof typeof WAYS } | { none: string } {
   return e.stopPoint.startsWith('fixer-r') ? { none: 'takes its answer in a file' } : { way: 'answer' }
 }
 
+// The scripts of a run whose `continue` takes `--then` (aheadOf, engine/src/main.ts).
+const TAKES_THEN = ['sdd-wave.js', 'branch-review.js']
+
 /** Null when this run may be gone on from in this way, else why not. */
 export function runWaits(states: Iterable<SessionState>, what: GoRun): string | null {
   const { run } = what
@@ -174,30 +203,28 @@ export function runWaits(states: Iterable<SessionState>, what: GoRun): string | 
   if ('none' in own) return `run ${run} ${own.none}`
   if (own.way !== ('answer' in what ? 'answer' : 'decisions' in what ? 'decisions' : 'as it is')) return `run ${run} ${WAYS[own.way]}, and in no other way`
   if (s.engine.how === 'capped' && what.cap === undefined) return `run ${run} used its whole cap: say how many paid calls it may make now`
+  if (what.push && !TAKES_THEN.includes(s.engine.script ?? '')) return `run ${run} is no wave and no review of a branch, so nothing is pushed after it from here: its branch is pushed by hand`
   if (followedBy(all).has(run)) return `a later run has gone on in the checkout of run ${run}`
   return null
 }
 
-// ---------- the engine's words ----------
-
-// As plain text: line breaks stay, every other control character goes. Of a long text `plain` keeps the end.
-// eslint-disable-next-line no-control-regex
-const clean = (text: string): string => text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim()
-const plain = (text: string): string => clean(text).slice(-2000)
-
-// Why a question to the engine gave no answer, in its own words when it had any.
-export const wordsOf = (r: Ran, what: string): string => (r.timedOut ? `${what} took too long and was ended` : plain(r.stderr) || plain(r.stdout) || `${what} ended with ${r.code === null ? 'no code' : `code ${r.code}`} and said nothing`)
-
-export const parsed = (text: string): Json | null => {
-  try {
-    const v: unknown = JSON.parse(text)
-    return v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Json) : null
-  } catch {
-    return null
+// Where what is pushed for this step goes, by this reading. The engine updates a pull request that is open from this very
+// repository and looks past a fork's (`openOf`, engine/src/review.ts).
+function destOf({ base, into }: WorkView, s: WorkStep): GoDest {
+  const { pulls } = s.evidence
+  const all = pulls.known ? pulls.value.filter((p) => p.branch === s.branch && p.state === 'OPEN' && p.fork !== true) : null
+  const openInto = (branch: string): GoDest['pull'] => {
+    const open = all?.filter((p) => p.base === branch)
+    const own = open?.find((p) => p.fork === false)
+    return own ? { number: own.number, head: own.head } : open?.length === 0 ? null : undefined
   }
+  const [pull, other] = [openInto(base), into === null || into === base ? undefined : openInto(into)]
+  return { base, into, ...(pull === undefined ? {} : { pull }), ...(other === undefined ? {} : { other }) }
 }
 
-function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: string; name: string | null } | null {
+// ---------- the engine's words ----------
+
+function readLook(stdout: string): { look: Omit<GoLook, 'folder' | 'dest'>; digest: string; name: string | null } | null {
   const j = parsed(stdout)
   if (!j) return null
   const text = (v: unknown): v is string => typeof v === 'string'
@@ -253,8 +280,8 @@ export interface GoOptions {
   data: string
   db: string
   engine: Engine
-  // The conductor's `done` and `rule`.
-  conduct: (args: string[]) => Promise<Ran>
+  // The conductor's `done`, `rule` and `fix`.
+  conduct: (args: string[], timeoutMs?: number) => Promise<Ran>
   key: KeyCheck
   work: { anew(project: string, name: string): Promise<WorkProgramAnswer>; forget(): void }
   // `waits`: null when the run may be gone on from in this way, else why not. `over`: it said that it ended.
@@ -266,10 +293,14 @@ export interface GoOptions {
   waitMs?: number
 }
 
-// What a ticket stands for. `own`: the step's launch as the atlas gave it, to be the same at the go.
-type Ticket = { at: number; target: string; what: GoWhat; own: string | null; args: string[]; digest: string }
+// What a ticket stands for. `own`: the step's launch as the atlas gave it, or what is to be mended or reviewed, and where
+// it goes, to be the same at the go; `brief` too. `dest`: where a run that is gone on from goes, as far as that was known.
+type Ticket = { at: number; target: string; what: GoWhat; own: string | null; args: string[]; digest: string; brief: Brief | null; dest: GoDest | null }
+// What the atlas says may be done for a step. `head`: the commit it says that of, null where it names none.
+type Now = { launch: WorkLaunch; own: string; head: string | null; mend: Clear | null; dest: GoDest }
 
-const targetOf = (w: GoWhat): string => JSON.stringify('run' in w ? ['run', w.run] : ['step', w.step.project, w.step.program, w.step.id])
+const runTarget = (run: string): string => JSON.stringify(['run', run])
+const targetOf = (w: GoWhat): string => ('run' in w ? runTarget(w.run) : JSON.stringify(['step', w.step.project, w.step.program, w.step.id]))
 export const hashOf = (ticket: string): string => crypto.createHash('sha256').update(ticket, 'utf8').digest('hex').slice(0, 32)
 export const refused = (error: string): GoRefused => ({ ok: false, error, key: false })
 const WAIT = 'another one is on its way: wait until it is over, then try again'
@@ -374,8 +405,9 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     }
   }
 
-  // The step's launch, when its start is clear now, or when nothing but `after`, its dead newest run, is against it.
-  async function clearNow({ step, after }: Extract<GoWhat, { step: unknown }>, ask?: Beside['ask']): Promise<{ launch: WorkLaunch } | { error: string }> {
+  // The step's launch, when its start is clear now, or when nothing but `after`, its dead newest run, is against it;
+  // or what is to be mended or reviewed, when that is.
+  async function clearNow({ step, on, after, mend, review }: Extract<GoWhat, { step: unknown }>, ask?: Beside['ask']): Promise<Now | { error: string }> {
     const a = await o.work.anew(step.project, step.program)
     const no = ask?.(a) ?? null
     if (no !== null) return { error: no }
@@ -384,9 +416,36 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     const s = a.view.steps.find((x) => x.step === step.id)
     if (!s) return { error: `the program has no step ${step.id}` }
     const { dispatch: d } = s
-    const why = d.reasons.map((r) => `${r.source}: ${r.text}`).join('; ')
-    if (after !== undefined) return d.answer === 'withheld' && d.again?.run === after ? { launch: d.again.launch } : { error: `this step is not one to start again after run ${after}: ${why || 'it is clear to start as it is'}` }
-    return d.answer === 'clear' ? { launch: d.launch } : { error: `this step is not clear to start: ${why}` }
+    const said = (all: WorkReason[]): string => all.map((r) => `${r.source}: ${r.text}`).join('; ')
+    const dest = destOf(a.view, s)
+    const clear = (launch: WorkLaunch, own: unknown, more: Partial<Now> = {}): Now => ({ launch, own: JSON.stringify([own, dest]), head: null, mend: null, dest, ...more })
+    // One that is gone on from here may have no run yet that the atlas sees.
+    if (s.evidence.runs.known && s.evidence.runs.value.some((r) => isOut(runTarget(r.run)) || onItsWay(runTarget(r.run)))) return { error: ON_ITS_WAY }
+    if (mend) {
+      const m = s.mend
+      if (m?.answer !== 'clear') return { error: `this step is not one to mend now: ${m ? said(m.reasons) : s.eligibility.reason}` }
+      return clear({ args: [], missing: m.on === null ? [{ what: '--on', hole: '' }] : [], then: 'push', place: m.place }, [m.on, m.run, m.place, redOf(m.pull, m.standing)], { head: m.standing.head, mend: m })
+    }
+    if (review) {
+      const r = s.review
+      if (r?.answer !== 'clear') return { error: `this step's branch is not one to review now: ${r ? said(r.reasons) : s.eligibility.reason}` }
+      // Who reviews is the engine's to work out, and the person's only where the step leaves it open.
+      const missing = on !== undefined && r.on === null ? [...r.launch.missing, { what: '--on', hole: '' }] : r.launch.missing
+      return clear({ ...r.launch, missing }, r, { head: r.head })
+    }
+    const why = said(d.reasons)
+    const start = (launch: WorkLaunch): Now => clear(launch, launch)
+    if (after !== undefined) return d.answer === 'withheld' && d.again?.run === after ? start(d.again.launch) : { error: `this step is not one to start again after run ${after}: ${why || 'it is clear to start as it is'}` }
+    return d.answer === 'clear' ? start(d.launch) : { error: `this step is not clear to start: ${why}` }
+  }
+
+  // Where a run that is gone on from with a push goes, read now; null where its step was not named or is not known to have it.
+  async function destNow(what: GoRun): Promise<GoDest | null> {
+    if (!what.push || !what.of) return null
+    const { project, program, id } = what.of
+    const a = await o.work.anew(project, program)
+    const s = a.known && !a.failed ? a.view.steps.find((x) => x.step === id) : undefined
+    return a.known && s?.evidence.runs.known && s.evidence.runs.value.some((r) => r.run === what.run) ? destOf(a.view, s) : null
   }
 
   // The step's own arguments with what the page fills in, or why they do not make a start.
@@ -414,21 +473,26 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     let folder: GoLook['folder'] = null
     let own: string | null = null
     let brought: string[] = []
+    let brief: Brief | null = null
+    let dest: GoDest | null = null
+    let of: { head: string; branch: string } | null = null
     if ('run' in what) {
       const why = o.runs.waits(what)
       if (why !== null) return refused(why)
       const l = await o.runs.left(what)
       if ('why' in l) return refused(l.why)
       own = l.left
+      dest = await destNow(what)
       const said = 'answer' in what ? ['--answer', what.answer] : 'decisions' in what ? what.decisions.flatMap((d) => ['--decide', `${d.item}=${d.decision}:${d.reason}`]) : []
-      args = ['continue', what.run, ...said, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)])]
+      args = ['continue', what.run, ...said, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)]), ...(what.push ? ['--then', 'pr'] : [])]
     } else {
       const clear = await clearNow(what, ask)
       if ('error' in clear) return refused(clear.error)
       const got = filled(clear.launch, what)
       if ('error' in got) return refused(got.error)
       args = noWait ? got.args.filter((a) => a !== '--wait') : got.args
-      own = JSON.stringify(clear.launch)
+      own = clear.own
+      dest = clear.dest
       const { repo, branch, base, at } = clear.launch.place
       const made = await o.engine.ask(['folder', '--repo', repo, '--branch', branch, '--base', base, '--at', at], FOLDER_MS)
       if (made.code !== 0) return refused(wordsOf(made, 'making the folder'))
@@ -436,17 +500,26 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
       if (!f || typeof f.made !== 'boolean') return refused("the engine's answer about the folder could not be read")
       brought = [...(what.after === undefined ? [] : [`run ${what.after} died: this starts its step again from the beginning. A command it started may still work in the folder, and what it writes there would be committed as the new run's: look for it first`]), ...broughtNotes(f.brought)]
       folder = { made: f.made, from: typeof f.from === 'string' ? f.from : null }
+      if (clear.head !== null) of = { head: clear.head, branch }
+      if (clear.mend) {
+        const made = await briefFor(o.conduct, { program: what.step.program, id: what.step.id }, inIt({ project: what.step.project }), clear.mend, clear.mend.on ?? (what.on as string))
+        if ('error' in made) return refused(made.error)
+        brief = made
+        args = made.args
+        brought.push(...made.notes)
+      }
     }
     const shown = await o.engine.ask([...args, '--show'], SHOW_MS)
-    if (shown.code !== 0) return refused(wordsOf(shown, 'the look'))
+    if (shown.code !== 0) return { ...refused(wordsOf(shown, 'the look')), ...('review' in what && WHO_BUILT.test(shown.stderr) ? { asks: 'on' } : {}) }
     const got = readLook(shown.stdout)
     if (!got) return refused("the engine's look could not be read")
-    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder }
+    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder, ...(brief ? { brief: tabbed(brief.text) } : {}), ...(dest ? { dest } : {}) }
     if (look.problems.length > 0) return { ok: true, look, ticket: null }
+    if (of && (look.head !== of.head || look.branch !== of.branch)) return refused(`the folder is at ${look.head?.slice(0, 12) ?? 'no commit'} on ${look.branch ?? 'no branch'}, and this is of ${of.head.slice(0, 12)} on ${of.branch}: look once more`)
     // A wave has the time in the name it is given when the step names none: under another it is another launch.
     if (args[0] === 'wave' && got.name !== null) args = [...args, '--name', got.name]
     const ticket = crypto.randomBytes(24).toString('base64url')
-    tickets.set(hashOf(ticket), { at: now(), target, what, own, args, digest: got.digest })
+    tickets.set(hashOf(ticket), { at: now(), target, what, own, args, digest: got.digest, brief, dest })
     for (const k of tickets.keys()) {
       if (tickets.size <= MAX_TICKETS) break
       tickets.delete(k)
@@ -488,6 +561,8 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     if (!t || now() - t.at >= TICKET_MS) return not('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
     if (isOut(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
     if ('run' in t.what) {
+      // The slow one first. Where it was not known, the look said no more than what the engine does either way.
+      if ((t.dest?.pull !== undefined || t.dest?.other !== undefined) && JSON.stringify(await destNow(t.what)) !== JSON.stringify(t.dest)) return not('where its branch goes is not as it was looked at, or is not known now. Look once more')
       const l = await o.runs.left(t.what)
       if ('why' in l) return not(l.why)
       if (l.left !== t.own) return not('what the run left was changed since it was looked at. Look once more')
@@ -496,7 +571,8 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     } else {
       const clear = await clearNow(t.what, beside.ask)
       if ('error' in clear) return not(clear.error)
-      if (JSON.stringify(clear.launch) !== t.own) return not('the step was changed since it was looked at. Look once more')
+      if (clear.own !== t.own) return not('the step was changed since it was looked at. Look once more')
+      if (t.brief && !isSame(t.brief)) return not('the brief was changed since it was looked at. Look once more')
     }
     prune()
     fs.mkdirSync(dir, { recursive: true })
@@ -558,7 +634,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
       o.work.forget()
     }
   }
-  const inIt = (i: InProgram): string[] => ['--project', i.project, '--db', o.db, '--who', WHO]
+  const inIt = (i: Pick<InProgram, 'project'>): string[] => ['--project', i.project, '--db', o.db, '--who', WHO]
 
   return {
     way: { held: (kind, key, act, known) => held(kind, key, act, undefined, known), turn, filled, lookAt, startOf, begun: () => [...begun.values()] },

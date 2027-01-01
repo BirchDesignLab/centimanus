@@ -6,13 +6,13 @@
 
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
-import type { LeftItem, RowEngine, WorkView } from '../../../server/src/types.ts'
+import type { GoStep, LeftItem, RowEngine, WorkView } from '../../../server/src/types.ts'
 import { goClear, goStop, isPaired, onPairing, sayDone, sayRule } from '../api.ts'
 import { PairingForm } from '../Wire.tsx'
 import { doAct, goOn, lookAt, readLeft, type, useBox, useLefts, useRefusedKey } from './goStore.ts'
 import type { Box } from './goStore.ts'
-import { answerAsked, busyWords, decisionsAsked, goWords, leftWords, lookRows, offers, onAsked, stepAsked } from './goWords.ts'
-import type { Fill, Stop } from './goWords.ts'
+import { answerAsked, busyWords, decisionsAsked, elsewhere, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, pushed, reviewAsked, stepAsked, thenAsked, vendorName } from './goWords.ts'
+import type { Fill, Rest, Stop } from './goWords.ts'
 import './build.css'
 
 /** The controls where this browser is paired, else how to pair it. */
@@ -48,10 +48,12 @@ const Said = ({ box }: { box: Box }) => (
   </>
 )
 
-// What a look came to, and the button that starts it. Problems take the button's place.
+// What a look came to, and the button that starts it. Problems take the button's place. Where it goes is what the look
+// found, not what this page was drawn with.
 function Confirm({ id, box, act, onStarted }: { id: string; box: Box; act: string; onStarted: () => void }) {
   if (!box.seen) return null
   const { look, ticket } = box.seen
+  const away = elsewhere(look)
   return (
     <div className="go__confirm">
       <h3>{look.title}</h3>
@@ -69,6 +71,13 @@ function Confirm({ id, box, act, onStarted }: { id: string; box: Box; act: strin
           </div>
         ))}
       </dl>
+      {look.brief !== undefined && (
+        <details>
+          <summary>The whole brief, with the logs that are in it</summary>
+          <pre>{look.brief}</pre>
+        </details>
+      )}
+      {away && <p className="build__ask">{away}</p>}
       {look.problems.length > 0 ? (
         <div className="go__error" role="alert">
           It cannot start:
@@ -93,6 +102,16 @@ const CapField = ({ id, box, label }: { id: string; box: Box; label: string }) =
     <input className="wire__input go__cap" inputMode="numeric" autoComplete="off" value={box.cap} readOnly={box.busy !== null} onChange={(e) => type(id, { cap: e.target.value })} />
   </label>
 )
+const Who = ({ id, box, label }: { id: string; box: Box; label: string }) => (
+  <label className="go__field">
+    {label}
+    <select className="wire__input" value={box.on} disabled={box.busy !== null} onChange={(e) => type(id, { on: e.target.value as Box['on'] })}>
+      <option value="">say who</option>
+      <option value="claude">Claude</option>
+      <option value="codex">Codex</option>
+    </select>
+  </label>
+)
 const LookFirst = ({ id, box, again, asked, step }: { id: string; box: Box; again: boolean; asked: () => Parameters<typeof lookAt>[1]; step: boolean }) => (
   <>
     <button type="button" className="btn" disabled={box.busy !== null} onClick={() => void lookAt(id, asked())}>
@@ -107,11 +126,12 @@ const LookFirst = ({ id, box, again, asked, step }: { id: string; box: Box; agai
 )
 
 type At = { project: string; program: string }
-const stepKey = (at: At, step: string): string => JSON.stringify(['step', at.project, at.program, step])
+type Act = 'step' | 'mend' | 'review'
+const stepKey = (at: At, step: string, act: Act = 'step'): string => JSON.stringify([act, at.project, at.program, step])
 
-/** Whether a start of this step was sent off from here and there is something to say of it. */
-export function useSentOff(at: At, step: string): boolean {
-  const { busy, error, run } = useBox(stepKey(at, step))
+/** Whether a start of this step, its mending or its review was sent off from here and there is something to say of it. */
+export function useSentOff(at: At, step: string, act: Act = 'step'): boolean {
+  const { busy, error, run } = useBox(stepKey(at, step, act))
   return busy !== null || error !== null || run !== null
 }
 
@@ -126,21 +146,12 @@ export function StartStep({ at, step, fill, after = null, onChanged }: { at: At;
       {fill && !fill.not && (
         <>
           <div className="go__fields">
-            {fill.on && (
-              <label className="go__field">
-                Who works on it
-                <select className="wire__input" value={box.on} disabled={box.busy !== null} onChange={(e) => type(id, { on: e.target.value as Box['on'] })}>
-                  <option value="">say who</option>
-                  <option value="claude">Claude</option>
-                  <option value="codex">Codex</option>
-                </select>
-              </label>
-            )}
+            {fill.on && <Who id={id} box={box} label="Who works on it" />}
             {fill.cap && <CapField id={id} box={box} label="Paid calls, at most" />}
           </div>
           {fill.push && (
             <label className="go__check">
-              <input type="checkbox" checked={box.push} disabled={box.busy !== null} onChange={(e) => type(id, { push: e.target.checked })} />
+              <input type="checkbox" checked={box.push === true} disabled={box.busy !== null} onChange={(e) => type(id, { push: e.target.checked })} />
               When it is complete, push it and open a pull request
             </label>
           )}
@@ -149,6 +160,60 @@ export function StartStep({ at, step, fill, after = null, onChanged }: { at: At;
       )}
       {!fill && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
       {fill && <Confirm id={id} box={box} act={after ? 'Start again' : 'Start'} onStarted={onChanged} />}
+      <Said box={box} />
+    </section>
+  )
+}
+
+/** The step's red pull request mended. `mend`: null once it is no longer to be done, and only what came of it is said. */
+export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; mend: Rest['mend']; onChanged: () => void }) {
+  const id = stepKey(at, step, 'mend')
+  const box = useBox(id)
+  return (
+    <section className="go" aria-label="Mend it">
+      {mend && (
+        <>
+          <p className="build__text">
+            {mend.standing.conflicts === 'yes' ? 'Claude settles its conflicts' : mend.on ? `${vendorName(mend.on)}, which built it, mends it` : 'One brief mends it'} in the step's folder, in one paid call. What it changed is {pushed('push', box.seen?.look.dest ?? { pull: { number: mend.pull, head: null } })}.
+          </p>
+          {mend.on === null && (
+            <div className="go__fields">
+              <Who id={id} box={box} label="Who mends it" />
+            </div>
+          )}
+          <LookFirst id={id} box={box} again={box.seen !== null} step asked={() => mendAsked({ ...at, id: step }, mend.on === null, box)} />
+          <Confirm id={id} box={box} act="Mend it" onStarted={onChanged} />
+        </>
+      )}
+      {!mend && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
+      <Said box={box} />
+    </section>
+  )
+}
+
+/** The branch of a complete wave reviewed. `review`: null once it is no longer to be done. */
+export function ReviewStep({ at, step, review, onChanged }: { at: At; step: string; review: Rest['review']; onChanged: () => void }) {
+  const id = stepKey(at, step, 'review')
+  const box = useBox(id)
+  const asks = box.asks && review?.on === null
+  return (
+    <section className="go" aria-label="Review the branch">
+      {review && (
+        <>
+          <p className="build__text">Its wave is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is {pushed('pr', box.seen?.look.dest ?? { pull: review.pull })}.</p>
+          {asks && (
+            <>
+              <p className="build__text">Who built this branch cannot be told from its runs.{review.builds && ` By the program, ${vendorName(review.builds)} builds this step.`} The one that does not review makes the fixes.</p>
+              <div className="go__fields">
+                <Who id={id} box={box} label="Who reviews it" />
+              </div>
+            </>
+          )}
+          <LookFirst id={id} box={box} again={box.seen !== null || asks} step asked={() => reviewAsked({ ...at, id: step }, asks, box)} />
+          <Confirm id={id} box={box} act="Review the branch" onStarted={onChanged} />
+        </>
+      )}
+      {!review && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
       <Said box={box} />
     </section>
   )
@@ -218,15 +283,18 @@ const Findings = ({ of }: { of: LeftItem[] }) => (
 
 const ACTS = { answer: 'Answer and go on', decide: 'Decide and go on', review: 'Review again', cap: 'Go on', on: 'Go on' }
 
-/** What a paired browser does about a run that is over: goes on from it in the way it ended for, or sees to one that died. `left`: what is left of its cap, or null when it is not known. */
-export function GoOnRun({ run, stop, left, onChanged }: { run: string; stop: Stop; left: number | null; onChanged: () => void }) {
+/** What a paired browser does about a run that is over: goes on from it in the way it ended for, or sees to one that died. `left`: what is left of its cap, or null when it is not known. `row`: the run as the inbox has it. `of`: the step it is a run of, where it is seen in its build. */
+export function GoOnRun({ run, stop, left, row, of = null, onChanged }: { run: string; stop: Stop; left: number | null; row: RowEngine | null | undefined; of?: GoStep | null; onChanged: () => void }) {
   const id = runKey(run)
   const box = useBox(id)
   const found = useLefts().get(run) ?? null
   if (stop.kind === 'gone') return <ClearRun run={run} onChanged={onChanged} />
   if (stop.kind === 'none') return null
   const items = stop.kind === 'decide' && found?.known ? found.decide : []
-  const asked = () => (stop.kind === 'answer' ? answerAsked(run, box) : stop.kind === 'decide' ? decisionsAsked(run, items.map((f) => f.id), box) : onAsked(run, box, stop.kind === 'cap'))
+  const later = laterOf(row)
+  const push = later.asks && (box.push ?? later.ticked)
+  const how = () => (stop.kind === 'answer' ? answerAsked(run, box) : stop.kind === 'decide' ? decisionsAsked(run, items.map((f) => f.id), box) : onAsked(run, box, stop.kind === 'cap'))
+  const asked = () => thenAsked(how(), push, of)
   const busy = box.busy !== null
   if (box.run)
     return (
@@ -257,6 +325,14 @@ export function GoOnRun({ run, stop, left, onChanged }: { run: string; stop: Sto
         <CapField id={id} box={box} label="Paid calls, at most" />
       </div>
       <p className="build__note">{leftWords(stop.kind === 'cap' ? 0 : left)}</p>
+      {later.asks && (
+        <label className="go__check">
+          <input type="checkbox" checked={push} disabled={busy} onChange={(e) => type(id, { push: e.target.checked })} />
+          {later.label}
+        </label>
+      )}
+      <p className="build__note">{later.says}</p>
+      {later.by && <code className="go__command">{later.by}</code>}
       <LookFirst id={id} box={box} again={box.seen !== null} step={false} asked={asked} />
       <Confirm id={id} box={box} act={ACTS[stop.kind]} onStarted={onChanged} />
       <Said box={box} />

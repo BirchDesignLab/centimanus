@@ -94,7 +94,7 @@ test('a look makes the folder and asks the engine, and the ticket starts that ve
   const l = await b.look()
   assert.ok(l.ok && l.ticket)
   const { digest: _d, name: _n, ...said } = LOOK
-  assert.deepEqual(l.look, { ...said, folder: { made: true, from: 'origin/main' } }, 'the digest stays here')
+  assert.deepEqual(l.look, { ...said, folder: { made: true, from: 'origin/main' }, dest: { base: 'main', into: null, pull: null } }, 'the digest stays here')
   const own = ['brief', 'C:/briefs/a.md', '--on', 'codex', '--repo', 'C:/work/example-b-a', '--cap', '3']
   assert.deepEqual(b.calls(), [['folder', '--repo', 'C:/work/example', '--branch', 'b-a', '--base', 'main', '--at', 'C:/work/example-b-a'], [...own, '--show']])
   assert.equal(b.seen.reads, 1)
@@ -880,7 +880,7 @@ test('a body is one of the forms, each field of its kind, and nothing else', () 
   for (const what of [{ step }, { step, on: 'codex', cap: 1, push: false }, { run: RUN, answer: 'x'.repeat(8000) }, { run: RUN, answer: 'y', cap: 4 }, { run: RUN }]) assert.deepEqual(lookInput({ key: KEY, what }), { input: { key: KEY, what } })
   const bad = [null, {}, [], 'x', { step, run: RUN, answer: 'x' }, { step: null }, { step: { ...step, id: '' } }, { step: { ...step, id: '--all' } }, { step: { ...step, project: 'a\u0000b' } }, { step: { ...step, more: 1 } }, { step: { project: 'p', program: 'q' } }]
   const more = [{ step, on: 'gemini' }, { step, on: ['codex'] }, { step, cap: 0 }, { step, cap: 1.5 }, { step, cap: '3' }, { step, cap: -1 }, { step, cap: 1e300 }, { step, push: 'yes' }, { step, then: 'pr' }, { step, args: ['--go'] }]
-  const runs = [{ run: RUN, answer: '' }, { run: RUN, answer: ' \n' }, { run: RUN, answer: 'x'.repeat(8001) }, { run: RUN, answer: 'a\u0000' }, { run: '../x', answer: 'x' }, { run: '--answer', answer: 'x' }, { run: RUN, answer: 'x', push: true }, { run: RUN, answer: 'x', cap: 0 }]
+  const runs = [{ run: RUN, answer: '' }, { run: RUN, answer: ' \n' }, { run: RUN, answer: 'x'.repeat(8001) }, { run: RUN, answer: 'a\u0000' }, { run: '../x', answer: 'x' }, { run: '--answer', answer: 'x' }, { run: RUN, answer: 'x', push: false }, { run: RUN, answer: 'x', cap: 0 }]
   for (const what of [...bad, ...more, ...runs]) assert.ok('error' in lookInput({ key: KEY, what }), JSON.stringify(what)?.slice(0, 80))
   for (const body of [null, [], {}, { what: { step } }, { key: '', what: { step } }, { key: 7, what: { step } }, { key: 'k'.repeat(300), what: { step } }, { key: KEY, what: { step }, args: [] }]) assert.ok('error' in lookInput(body), JSON.stringify(body))
 

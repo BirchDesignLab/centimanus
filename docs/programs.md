@@ -77,7 +77,7 @@ Checks fail and branches drift. `status` then does not ask for the merge. It say
 npm run conduct -- fix <program> <step>
 ```
 
-That reads the end of each failed job's log, keeps a brief that says what went wrong and what to do, and prints the paid `engine brief` command with what to do first. It starts nothing. For conflicts, name Claude: `--on claude`. [What it reads and what goes into the brief](../conductor/README.md#a-pull-request-that-cannot-be-merged).
+That reads the end of each failed job's log, keeps a brief that says what went wrong and what to do, and prints the paid `engine brief` command with what to do first. It starts nothing. For conflicts, name Claude: `--on claude`. A [paired browser](../web/README.md#builds) has **Mend it** on the step: it shows that brief and its cost before it starts it. [What it reads and what goes into the brief](../conductor/README.md#a-pull-request-that-cannot-be-merged).
 
 ## Let two writers disagree
 

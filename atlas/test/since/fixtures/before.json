@@ -5,6 +5,8 @@
   "project": "lab",
   "program": "first",
   "version": 1,
+  "base": "main",
+  "into": null,
   "at": 1796904000000,
   "oldAfter": 86400000,
   "sources": [
@@ -118,7 +120,8 @@
         "state": "MERGED",
         "base": "main",
         "head": "3333333333333333333333333333333333333333",
-        "mergedAt": "2026-12-09T10:00:00Z"
+        "mergedAt": "2026-12-09T10:00:00Z",
+        "fork": false
        }
       ]
      },
@@ -149,7 +152,9 @@
        "text": "done: pull request #1 is merged into main"
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "writers",
@@ -253,7 +258,8 @@
         "state": "OPEN",
         "base": "main",
         "head": "1111111111111111111111111111111111111111",
-        "mergedAt": null
+        "mergedAt": null,
+        "fork": false
        }
       ]
      },
@@ -303,7 +309,9 @@
        ]
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "receipt",
@@ -432,7 +440,9 @@
        "at": "C:/work/lab-receipt"
       }
      }
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "docs",
@@ -556,7 +566,9 @@
        "at": "C:/work/lab-docs"
       }
      }
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "release",
@@ -632,7 +644,9 @@
        "text": "it is the developer's own to do, and is never dispatched"
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "format",
@@ -744,7 +758,9 @@
        "text": "waits: the ruling \"one-format\" has not been made"
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    }
   ],
   "waiting": {
