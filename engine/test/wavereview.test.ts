@@ -14,6 +14,7 @@ import { briefCommand, continueCommand, ownerOf, reviewCommand, seams, waveComma
 import { runsDir } from '../src/paths.ts'
 import { KEPT_PLAN } from '../src/preflight.ts'
 import type { FakeReply } from '../src/seats/fake.ts'
+import { limitsFile } from '../src/seats/room.ts'
 import type { SeatRequest } from '../src/seats/types.ts'
 import type { Look } from '../src/show.ts'
 import { stopRun } from '../src/stop.ts'
@@ -166,11 +167,23 @@ test('what would stop the review later is a problem now, and a start with one pa
   assert.ok(waits.notes.some((n) => /has no room now, and waits for it once the wave is complete/.test(n)), waits.notes.join('\n'))
   // As a field it is said of the review's vendor too: that has a seat.
   for (const l of [seen, waits]) assert.deepEqual(l.room.map((v) => [v.vendor, v.ok]), [['claude', true], ['codex', false]])
-  // And as the note says it: with less left than one call is allowed, too.
+})
+
+test("the room of a look is the review's too, as its note says it, and a fallback of the wave is none of the review's", async () => {
+  const s = setup()
+  // With less left than one call is allowed.
   seams.codexLimits = () => limits(Date.now(), 81, 10)
   const tight = await look(s, waveCommand, [...s.argv, '--builds', 'claude-only'])
   assert.ok(tight.notes.some((n) => /has no room now, and is refused if it has none once the wave is complete/.test(n)), tight.notes.join('\n'))
   assert.deepEqual(tight.room.map((v) => [v.vendor, v.ok, v.why]), [['claude', true, null], ['codex', false, "Codex's five-hour window is at 81 percent, and a call is allowed 20 points"]])
+  // One vendor with a seat in both: the wave could go to its fallback, and its review has none, so it is a no.
+  fs.writeFileSync(limitsFile(s.data), JSON.stringify({ codex: { weeklyReserve: 20 } }))
+  seams.codexLimits = () => limits(Date.now(), 10, 85)
+  const both = await look(s, waveCommand, [...s.argv, '--fallback', '--review', 'codex'])
+  assert.deepEqual(both.room.filter((v) => v.vendor === 'codex').map((v) => [v.ok, v.why]), [[false, "Codex's weekly window is at 85 percent, and a call is allowed 20 points"]])
+  // Alone it has room by its fallback, where the reset is further off than this run would wait.
+  const alone = async (...more: string[]) => (await look(s, waveCommand, [...s.argv.filter((a, i) => a !== '--then' && s.argv[i - 1] !== '--then'), '--fallback', ...more])).room.find((v) => v.vendor === 'codex')?.ok
+  assert.deepEqual([await alone(), await alone('--hold-max-min', '35000')], [true, false])
 })
 
 test('a start whose review is not the one that was looked at is refused: its script, plan, vendor, cap and destination', async () => {

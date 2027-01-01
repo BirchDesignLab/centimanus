@@ -1207,8 +1207,10 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const after = p.limits.claude.budget.pingAfterMin
   // By the time the start may be made, not only by now: what was not said here is not to be paid there.
   const ping = p.spec.guard.ping && (c.claude || fallsToPing(p.spec.seatMap)) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
-  const roomIn = (map: SeatMap) => (v: Vendor) => [v, roomForCall(v, isLive(v) ? codexNow() : had, map, p.spec.guard.data, now, HOLD_MAX_MS)] as const
-  const rooms = new Map([...(review ? vendorsIn(review.seatMap).map(roomIn(review.seatMap)) : []), ...vendorsIn(c.seatMap).filter((v) => c[v]).map(roomIn(c.seatMap))])
+  const roomIn = (map: SeatMap) => (v: Vendor) => [v, roomForCall(v, isLive(v) ? codexNow() : had, map, p.spec.guard.data, now, p.spec.holdMaxMs ?? HOLD_MAX_MS)] as const
+  const its = vendorsIn(c.seatMap).filter((v) => c[v]).map(roomIn(c.seatMap))
+  // A vendor with a seat in both has room only where it has for both: the run may go to a fallback, a review has none.
+  const rooms = new Map([...its, ...(review ? vendorsIn(review.seatMap).map(roomIn(review.seatMap)).filter(([v, m]) => !m.ok || !its.some(([o]) => o === v)) : [])])
   const out: Look = {
     // By this launch's own call alone: what is said of the runs after it is no word on this one.
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
