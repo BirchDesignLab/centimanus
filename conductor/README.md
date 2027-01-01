@@ -288,6 +288,8 @@ A check can fail by chance, so run it again first. For conflicts there is only t
 
 `fix` writes the brief and starts nothing. The brief says which pull request, branch and base, what failed, and what to do: find the cause, mend it on this branch, and change nothing when the cause is not in it. For conflicts: merge the base in, never rebase. A seat that cannot tell which side is meant takes the merge back before it asks, since the engine commits what a seat leaves, with the conflict markers in it. The end of each failed job's log goes with it (`gh run view --job <id> --log-failed`), up to 8 of them, 12,000 characters each and 40,000 in all. What was cut, or could not be read, is said. A log is somebody else's text: it stands in a fence that it cannot close, marked as data, and no part of it goes into a command.
 
+With `--json` it prints one object and no text: the record and its `version`, the brief's `file`, its words and their sha-256 (`digest`), the engine's arguments as a list (`args`), which logs are in it (`logs`, each with what was cut or why it is not there, and `noLog`), the `standing` it was made from, and `against`, what stands against a start now with the free command that settles each. That holds one thing more than the text, which leaves it to you: whether the step's folder is at the very commit of the pull request. It is read from git's own files (`src/tip.ts`, no git is started), and where they do not say it, that is against it too. A refusal is `{ "ok": false, "problems": [...] }` with exit 2. The inbox page is what asks for it.
+
 The command is that of a session step with this brief: one call, `--then push`, in the step's folder, on the vendor that the step's `on` or `builds` names. Where it names none, say `--on`. **Conflicts go to Claude alone**: git keeps a merge under way in its own folder, where a Codex seat cannot write from a worktree, so for a step that Codex built say `--on claude`. For who has only Codex, the refusal also prints the three `git` commands that do it by hand. Before the command stands what you do first: make the folder if it is gone, switch it to the branch if it is on another, bring it to where the pull request stands, with nothing uncommitted, and where it is ahead (a fix that was committed and not pushed) push that instead of paying again.
 
 ## What if
@@ -427,7 +429,8 @@ The conductor records programs, plans, briefs, completions and rulings through r
 | `conductor/src/planfile.ts` | Reads a plan as text: its task headings, the table under Steps, the steps the rows say, and a draft of the table. Pure. |
 | `conductor/src/make.ts` | What `add` and `plan` share: their arguments, the checks of a printed command's words, and reads of the records. |
 | `conductor/src/checks.ts` | What the checks of an open pull request came to and whether it has conflicts, from what `gh` gave; the run and the job in a check's address. Pure. |
-| `conductor/src/fix.ts` | `conduct fix`: the failed jobs' logs, the brief that mends a pull request, and its command. |
+| `conductor/src/fix.ts` | `conduct fix`: the failed jobs' logs, the brief that mends a pull request, and its command, as text or as one object. |
+| `conductor/src/tip.ts` | The commit a branch stands at, from git's own files. |
 | `conductor/src/program.ts` | Reads and checks a program as text; puts steps in an order that respects needs and finds the longest chain. Pure. |
 | `conductor/src/state.ts` | The reducer: each step's state, the queue of what waits on the developer, and which steps may start. Pure. |
 | `conductor/src/facts.ts` | Reads pull requests and their checks through `gh`, and rulings and dones from the records. Read only. |

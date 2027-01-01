@@ -245,9 +245,11 @@ export const reviewCommand = (step: Step, program: Program): string => printed(r
 
 /**
  * What opens the pull request of a commit that a review approved, by hand and free: the two that the engine prints
- * for it (`byHand`, engine/src/review.ts), into the program's base.
+ * for it (`byHand`, engine/src/review.ts), into the program's base. The engine may have held that push back for what
+ * is in it, so the look through what would go out stands first.
  */
-export const openLines = (program: Program, branch: string, sha: string): string[] => [
+export const openLines = (step: Step, program: Program, branch: string, sha: string): string[] => [
+  `${printed([{ value: 'outgoing' }, { flag: '--repo', value: stepFolder(step, program) }])}   # first: whether a name that may not go out is in it`,
   `git -C ${quote(repoFolder(program.repo), 'the repository')} push --no-follow-tags --recurse-submodules=no origin ${quote(`${sha}:refs/heads/${branch}`, 'the commit and the branch')}`,
   oneLine(`gh pr create --base ${quote(program.base, 'the base')} --head ${quote(branch, 'the branch')}   # in ${repoFolder(program.repo)}`),
 ]

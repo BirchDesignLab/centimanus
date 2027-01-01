@@ -44,6 +44,17 @@ Beside the steps, `version` is the id of the program's record, so another one is
 
 From them comes one answer, `dispatch`. It is `clear` only when the step is ready, nobody is offered it or holds it, and everything that says so is known. Otherwise it is `withheld`, with every reason and its source, and no command. A clear one has the command as text (`command`) and as what a program starts with no shell between (`launch`): the engine's arguments as a list, what the step leaves for the developer to say (`missing`), its `then`, and the folder it is worked in (`place`: repo, branch, base, at). Two people who read `clear` at the same moment can both start, since it takes no claim: write the assignment first, then start. A withheld one has `again` (the run, and the `launch` the step would have) when all that is against it is that its newest run died, and that run was no review and every earlier one is known not to be complete: finished work is not paid for twice. What that run left is looked at before anybody starts it.
 
+### Mended and reviewed
+
+Two things can be next for a step that began, and each has an answer of its own beside `dispatch` (`src/work/rest.ts`). Null where there is nothing of the kind to do, else `clear` or `withheld` with every reason.
+
+| field | is there where | withheld while |
+| --- | --- | --- |
+| `mend` | its pull request is red and no run of it is out. Clear, it has the pull request, its `standing`, the step's newest `run`, the `place`, and `on`: Claude with conflicts, else the vendor that built it, or null where that is not said | somebody holds the step or was offered it, its newest run stopped or died (settle that first), what its runs came to is not known, or GitHub did not say the head |
+| `review` | a wave is complete, with no pull request or a red one. Clear, it has the `command`, its `launch`, and `head`, the commit that would be reviewed | somebody holds it, the branch's commit is not known, or the newest review had that very commit: it approved (then only the pull request is missing, and `commands` are the free ones), or what it left is to be settled. One that died is made again |
+
+The commit of a branch is read from git's own files in the program's `repo`. Both are paid runs that somebody starts: nothing here does.
+
 ### What waits on the developer
 
 `waiting` is the conductor's own queue (`queue` in `conductor/src/state.ts`), in its order. The text form ends with it, as `conduct status` has it.

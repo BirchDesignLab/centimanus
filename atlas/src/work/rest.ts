@@ -79,7 +79,7 @@ export function reviewOf({ step, program, state, runs, against, place, tip }: Of
     const commits = seen.commits ?? { head: null, all: [] }
     if (got.is === 'not known') return no([says(`what review ${seen.runId} came to is not known`)])
     if (got.is === 'approved' && commits.head === null) return no([says(`which commit review ${seen.runId} approved is not known`)])
-    if (got.is === 'approved' && same(commits.head as string, head)) return no([says(`review ${seen.runId} approved ${head.slice(0, 12)}, where the branch is${noPull ? ': what is missing is its pull request, which is free' : ''}`)], noPull ? openLines(program, place.branch, head) : [])
+    if (got.is === 'approved' && same(commits.head as string, head)) return no([says(`review ${seen.runId} approved ${head.slice(0, 12)}, where the branch is${noPull ? ': what is missing is its pull request, which is free' : ''}`)], noPull ? openLines(step, program, place.branch, head) : [])
     if (got.is !== 'approved' && !(seen.ended.known && !seen.ended.value)) {
       if (commits.all.length === 0) return no([says(`which commit review ${seen.runId} read is not known`)])
       if (commits.all.some((c) => same(c, head))) return no([says(`the branch is at ${head.slice(0, 12)}, which review ${seen.runId} had: ${got.is === 'not approved' ? 'settle what it left first. With a new commit the branch is reviewed anew' : 'go on from that one'}`)])

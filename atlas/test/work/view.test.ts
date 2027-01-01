@@ -698,7 +698,7 @@ test('a commit that a review approved is not reviewed again: what opens its pull
   const runs = { A: known([review('en_2'), over('en_1')]) }
   const r = A({ runs }).review
   assert.match(said(r), /^review en_2 approved a{12}, where the branch is: what is missing is its pull request, which is free$/)
-  assert.deepEqual(r?.answer === 'withheld' && r.commands, [`git -C C:/work/example push --no-follow-tags --recurse-submodules=no origin ${REV}:refs/heads/site-a`, 'gh pr create --base main --head site-a   # in C:/work/example'])
+  assert.deepEqual(r?.answer === 'withheld' && r.commands, ['npm run engine -- outgoing --repo C:/work/example-site-a   # first: whether a name that may not go out is in it', `git -C C:/work/example push --no-follow-tags --recurse-submodules=no origin ${REV}:refs/heads/site-a`, 'gh pr create --base main --head site-a   # in C:/work/example'])
   const open = A({ ...RED, runs }).review
   assert.deepEqual([said(open), open?.answer === 'withheld' && open.commands], [`review en_2 approved ${REV.slice(0, 12)}, where the branch is`, []], 'nor over a pull request that is red for it')
   assert.match(said(A({ runs: { A: known([review('en_2', { commits: { head: null, all: [REV] } }), over('en_1')]) } }).review), /which commit review en_2 approved is not known/)

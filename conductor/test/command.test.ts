@@ -154,9 +154,10 @@ test("the review of a wave's branch: its own arguments and cap, with its pull re
 })
 
 test('the pull request of an approved commit, by hand: the push and the base as the engine prints them', () => {
-  const [, program] = COMPLETE[0] as [Step, Program]
+  const [step, program] = COMPLETE[0] as [Step, Program]
   const sha = 'a'.repeat(40)
-  const [push, pull] = openLines(program, 'w', sha)
+  const [look, push, pull] = openLines(step, program, 'w', sha)
+  assert.match(look ?? '', /^npm run engine -- outgoing --repo "C:\/my repos\/app-w" {3}# first: /)
   const [itsPush, itsPull] = byHand({ sha, branch: 'w', onto: 'main', then: 'pr', pushed: false })
   assert.equal(push?.replace(' -C "C:/my repos/app"', ''), itsPush)
   assert.equal(pull, `${itsPull}   # in C:/my repos/app`)
