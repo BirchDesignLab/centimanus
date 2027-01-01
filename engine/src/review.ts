@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { Prior } from './continue.ts'
-import { JOURNAL_FILE, hashOf, readJournal } from './journal.ts'
+import { JOURNAL_FILE, hashOf, readJournalChecked } from './journal.ts'
 import type { Line } from './journal.ts'
 import { runFolderNow } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
@@ -310,23 +310,26 @@ function builtNothing(lines: Line[], l: Line): boolean {
 // Which vendors built the commits of base..head, with the runs that say so. `whole`: every one of those
 // commits is of a run whose builders are known. A run that goes on from another, and found a tree that was not
 // clean as its first call began, commits what the one before left: whoever built there built its commits too, as
-// far back as that goes.
+// far back as that goes. A journal with a line that cannot be read, or is not there, names those it has, and `whole`
+// is false: the line may be of another one.
 export function buildersOf(data: string, repo: string, base: string, head: string): { by: Map<string, string[]>; whole: boolean } {
   const list = (range: string): string[] => git(repo, ['rev-list', range]).out.split('\n').filter(Boolean)
   const open = new Set(list(`${base}..${head}`))
   const left = new Set(open)
   const by = new Map<string, string[]>()
-  let broken = false // a run that one goes on from cannot be read
-  const linesOf = (runId: string): Line[] | null => {
+  let broken = false // a run that counts cannot be read, or not all of it
+  const linesOf = (runId: string): { lines: Line[]; torn: boolean } | null => {
     try {
       const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), `${runId}.json`), 'utf8')) as { runDir: string }
-      return readJournal(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
+      const { lines, damaged, missing } = readJournalChecked(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
+      return { lines, torn: damaged + missing > 0 }
     } catch {
       return null
     }
   }
   // [vendor, run] of each that built what this run committed. `on`: the runs on the way to it.
-  const built = (runId: string, lines: Line[], on: string[] = []): Array<[string, string]> => {
+  const built = (runId: string, { lines, torn }: { lines: Line[]; torn: boolean }, on: string[] = []): Array<[string, string]> => {
+    if (torn) broken = true
     const start = lines.find((l) => l.type === 'run_start')
     const calls = lines.filter((l) => l.type === 'agent_reserved')
     const brief = isBriefScript(String(start?.script))
@@ -345,12 +348,12 @@ export function buildersOf(data: string, repo: string, base: string, head: strin
   }
   for (const f of files) {
     const runId = f.slice(0, -'.json'.length)
-    const lines = linesOf(runId)
-    if (!lines) continue // it says nothing, so its commits are of nobody known
-    const added = lines.findLast((l) => l.type === 'files_added')
+    const read = linesOf(runId)
+    if (!read) continue // it says nothing, so its commits are of nobody known
+    const added = read.lines.findLast((l) => l.type === 'files_added')
     const [from, to] = [added?.from, added?.to]
     if (typeof from !== 'string' || typeof to !== 'string' || from === to || !open.has(to)) continue
-    const who = built(runId, lines)
+    const who = built(runId, read)
     if (!who.length) continue
     for (const [seat, run] of who) by.set(seat, [...new Set([...(by.get(seat) ?? []), run])])
     for (const sha of list(`${from}..${to}`)) left.delete(sha)

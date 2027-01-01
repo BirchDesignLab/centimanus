@@ -201,6 +201,16 @@ test('the same over a run between them that built nothing; and where one on the 
   const file = path.join(runsDir(s.data), `${one}.json`)
   fs.renameSync(file, `${file}.gone`)
   await assert.rejects(review(s), /not every commit of it is of a run kept here/)
+  // A line of it that cannot be read, or is not there, may be the one that says who built.
+  fs.renameSync(`${file}.gone`, file)
+  await assert.rejects(review(s), /more than one built it/)
+  const journal = path.join((JSON.parse(fs.readFileSync(file, 'utf8')) as { runDir: string }).runDir, 'journal.jsonl')
+  const whole = fs.readFileSync(journal, 'utf8')
+  const line = whole.split('\n').find((l) => l.includes('"agent_reserved"') && l.includes('"implementer"')) as string
+  for (const torn of ['{"seq":', null]) {
+    fs.writeFileSync(journal, torn === null ? whole.replace(`${line}\n`, '') : whole.replace(line, torn))
+    await assert.rejects(review(s), /not every commit of it is of a run kept here/)
+  }
 })
 
 test('a run before that left nothing in the tree is no builder: what Codex made after it, Claude reviews', async () => {
