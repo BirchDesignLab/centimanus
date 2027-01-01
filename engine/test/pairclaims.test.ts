@@ -10,7 +10,7 @@ import { clearCommand, seams } from '../src/main.ts'
 import { run } from '../src/runtime.ts'
 import type { Own, RunEnd, StepEnd } from '../src/runtime.ts'
 import { fakeSeat } from '../src/seats/fake.ts'
-import { builds, labels, pair, world } from './pair-rig.ts'
+import { builds, headIn, keptClean, labels, notLeft, pair, world } from './pair-rig.ts'
 import type { Ran } from './pair-rig.ts'
 import { guard, sh } from './helpers.ts'
 
@@ -94,4 +94,32 @@ test('where somebody holds the second folder that a pair made, the pair stops an
   assert.deepEqual([r.result.stopPoint, labels(r)], ['readings', []])
   assert.match(String(r.result.problem), /owned by somebody$/)
   assert.match(r.logs, /is there and is not held by this run, so it is left as it is/)
+})
+
+test("the step's branch is moved only while it is the one checked out: another name, also at the same commit, ends the step with both names", async () => {
+  const w = world()
+  const heads = (): string[] => ['step', 'other'].map((b) => sh(w.dir, 'rev-parse', b))
+  const r = await pair({ w, plays: { implementer: (q, n) => {
+    sh(w.dir, 'checkout', '-q', '-b', 'other')
+    return builds()(q, n)
+  } } })
+  assert.equal(r.result.stopPoint, 'build')
+  assert.match(String(r.result.problem), /slugs is on other and not on step: nothing was moved there$/)
+  assert.deepEqual(heads(), [w.head, w.head])
+  assert.match(notLeft(r), /is on other and was on step/)
+  sh(w.dir, 'checkout', '-q', 'step')
+  assert.equal(notLeft(r), '')
+
+  // The same as the checks are committed.
+  const next = await pair({ after: r, own: (own) => ({ ...own, step: async (name, input, c) => {
+    if (name === 'commit the checks') sh(w.dir, 'checkout', '-q', '-B', 'other')
+    return own.step(name, input, c)
+  } }) })
+  assert.match(String(next.result.problem), /^the checks could not be committed: \S+slugs is on other and not on step: nothing was moved there$/)
+  const built = headIn(next.args.folder)
+  assert.deepEqual(heads(), [built, built])
+  keptClean(next)
+  sh(w.dir, 'checkout', '-q', 'step')
+  const last = await pair({ after: next })
+  assert.deepEqual([last.result.status, labels(last), heads()], ['complete', [], [last.result.head, built]])
 })

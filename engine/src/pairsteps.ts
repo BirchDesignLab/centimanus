@@ -138,6 +138,12 @@ export function pairSteps(o: StepsOptions): Own {
     if (why) throw new Error(`${why}. Once that folder is as git knows it, this can be gone on from`)
     ours = true
   }
+  // Asked right before the step's branch is moved: git moves whichever is checked out.
+  const onItsBranch = (): void => {
+    const was = readJournal(fs.readFileSync(path.join(o.runDir, JOURNAL_FILE), 'utf8')).find((l) => l.type === 'preflight_ok')?.branch
+    const on = asked(step, 'branch', '--show-current')
+    if (on !== was) throw new Error(`${step} is on ${on || 'no branch'} and not on ${String(was)}: nothing was moved there`)
+  }
   const giveBack = (name: string): Draft => {
     const d = putAway(step, name)
     ours = false
@@ -286,6 +292,7 @@ export function pairSteps(o: StepsOptions): Own {
       const now = asked(step, 'rev-parse', 'HEAD')
       if (now !== head) {
         if (now !== input.head) throw new Error(`the step's branch is at ${now.slice(0, 12)} and not at ${input.head.slice(0, 12)}: somebody else committed there`)
+        onItsBranch()
         asked(step, 'merge', '--ff-only', '--quiet', head)
       }
       return known({ head, files: ofBuild(input.head, head) })
@@ -387,6 +394,7 @@ export function pairSteps(o: StepsOptions): Own {
     // The project's hooks are not passed by. Where one rewrote the checks they are run once more as they were committed.
     async 'commit the checks'(input: { seal: Sealed; checks: Check[]; head: string }, c) {
       if (headOf(step) !== input.head) throw new Error(`the step's branch is not at ${input.head.slice(0, 12)} any more`)
+      onItsBranch()
       const names = input.seal.files.map((f) => f.path)
       const messageFile = path.join(own('commit'), MESSAGE_FILE)
       fs.mkdirSync(path.dirname(messageFile), { recursive: true })
@@ -397,6 +405,7 @@ export function pairSteps(o: StepsOptions): Own {
         asked(step, 'add', '--', ...names)
         const staged = asked(step, 'diff', '--cached', '--name-only', '--no-renames', '-z').split('\0').filter(Boolean)
         if ([...staged].sort().join('\0') !== [...names].sort().join('\0')) throw new Error(`git would commit other files than the checks: ${staged.join(', ')}`)
+        onItsBranch()
         asked(step, 'commit', '--quiet', '-F', messageFile)
       } finally {
         giveBack('left')
@@ -414,7 +423,10 @@ export function pairSteps(o: StepsOptions): Own {
       const unknown = b?.unknown ?? (j && unknownOf(j)) ?? null
       if (unknown === null) return known({ head, rewritten, off: b?.built ? [`${b.built}${b.printed}`] : j?.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word}: ${(t.said ?? '').split('\n', 1)[0]}`) })
       // Only the sealed checks are in it, so it is taken back, and this step can be done again.
-      if (unended === null) asked(step, 'reset', '--quiet', '--keep', input.head)
+      if (unended === null) {
+        onItsBranch()
+        asked(step, 'reset', '--quiet', '--keep', input.head)
+      }
       return end({ rewritten }, `what they come to as a commit hook left them is not known: ${unknown}`, unended)
     },
 
