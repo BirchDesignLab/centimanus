@@ -7,7 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
 import { tmp } from '../../records/test/helpers.ts'
-import { tipOf } from '../src/tip.ts'
+import { defaultOf, tipOf } from '../src/tip.ts'
 
 function repository() {
   const root = tmp('conductor-tip')
@@ -50,4 +50,15 @@ test('whatever cannot be read is not known: no checkout, no such branch, a name 
   for (const name of ['../../HEAD', 'a/../main', '', 'a\\b']) assert.match(why(r.repo, name), /no branch of such a name/)
   fs.writeFileSync(path.join(r.repo, '.git', 'refs', 'heads', 'main'), 'ref: refs/heads/other\n')
   assert.match(why(r.repo, 'main'), /names no commit/)
+})
+
+test("origin's default branch, as a clone has it and a worktree of it sees it; where nothing says it, it is not known", () => {
+  const r = repository()
+  r.commit('one')
+  assert.equal(defaultOf(r.repo).known, false)
+  r.git('update-ref', 'refs/remotes/origin/release/next', 'HEAD')
+  r.git('symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/release/next')
+  r.git('worktree', 'add', '-q', '-b', 'site/a', path.join(r.root, 'app-site-a'))
+  for (const at of [r.repo, path.join(r.root, 'app-site-a')]) assert.deepEqual(defaultOf(at), { known: true, value: 'release/next' })
+  assert.equal(defaultOf(path.join(r.root, 'nowhere')).known, false)
 })

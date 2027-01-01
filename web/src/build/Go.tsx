@@ -11,8 +11,8 @@ import { goClear, goStop, isPaired, onPairing, sayDone, sayRule } from '../api.t
 import { PairingForm } from '../Wire.tsx'
 import { doAct, goOn, lookAt, readLeft, type, useBox, useLefts, useRefusedKey } from './goStore.ts'
 import type { Box } from './goStore.ts'
-import { answerAsked, busyWords, decisionsAsked, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, reviewAsked, stepAsked, thenAsked, vendorName } from './goWords.ts'
-import type { Fill, Rest, Stop } from './goWords.ts'
+import { answerAsked, busyWords, decisionsAsked, elsewhere, goWords, laterOf, leftWords, lookRows, mendAsked, offers, onAsked, reviewAsked, stepAsked, thenAsked, vendorName } from './goWords.ts'
+import type { Dest, Fill, Rest, Stop } from './goWords.ts'
 import './build.css'
 
 /** The controls where this browser is paired, else how to pair it. */
@@ -48,10 +48,12 @@ const Said = ({ box }: { box: Box }) => (
   </>
 )
 
-// What a look came to, and the button that starts it. Problems take the button's place.
-function Confirm({ id, box, act, onStarted }: { id: string; box: Box; act: string; onStarted: () => void }) {
+// What a look came to, and the button that starts it. Problems take the button's place. `dest`: null for a run that is
+// not seen in its build, of which no base is known.
+function Confirm({ id, box, act, dest, onStarted }: { id: string; box: Box; act: string; dest: Dest | null; onStarted: () => void }) {
   if (!box.seen) return null
   const { look, ticket } = box.seen
+  const away = elsewhere(look.then, dest)
   return (
     <div className="go__confirm">
       <h3>{look.title}</h3>
@@ -75,6 +77,7 @@ function Confirm({ id, box, act, onStarted }: { id: string; box: Box; act: strin
           <pre>{look.brief}</pre>
         </details>
       )}
+      {away && <p className="build__ask">{away}</p>}
       {look.problems.length > 0 ? (
         <div className="go__error" role="alert">
           It cannot start:
@@ -133,7 +136,7 @@ export function useSentOff(at: At, step: string, act: Act = 'step'): boolean {
 }
 
 /** `after`: the step's newest run, which died, when this starts it again. */
-export function StartStep({ at, step, fill, after = null, onChanged }: { at: At; step: string; fill: Fill | null; after?: string | null; onChanged: () => void }) {
+export function StartStep({ at, step, fill, after = null, dest, onChanged }: { at: At; step: string; fill: Fill | null; after?: string | null; dest: Dest; onChanged: () => void }) {
   const id = stepKey(at, step)
   const box = useBox(id)
   return (
@@ -156,7 +159,7 @@ export function StartStep({ at, step, fill, after = null, onChanged }: { at: At;
         </>
       )}
       {!fill && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
-      {fill && <Confirm id={id} box={box} act={after ? 'Start again' : 'Start'} onStarted={onChanged} />}
+      {fill && <Confirm id={id} box={box} act={after ? 'Start again' : 'Start'} dest={dest} onStarted={onChanged} />}
       <Said box={box} />
     </section>
   )
@@ -179,7 +182,7 @@ export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; 
             </div>
           )}
           <LookFirst id={id} box={box} again={box.seen !== null} step asked={() => mendAsked({ ...at, id: step }, mend.on === null, box)} />
-          <Confirm id={id} box={box} act="Mend it" onStarted={onChanged} />
+          <Confirm id={id} box={box} act="Mend it" dest={null} onStarted={onChanged} />
         </>
       )}
       {!mend && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
@@ -189,7 +192,7 @@ export function MendStep({ at, step, mend, onChanged }: { at: At; step: string; 
 }
 
 /** The branch of a complete wave reviewed. `review`: null once it is no longer to be done. */
-export function ReviewStep({ at, step, review, onChanged }: { at: At; step: string; review: Rest['review']; onChanged: () => void }) {
+export function ReviewStep({ at, step, review, dest, onChanged }: { at: At; step: string; review: Rest['review']; dest: Dest; onChanged: () => void }) {
   const id = stepKey(at, step, 'review')
   const box = useBox(id)
   const asks = box.asks && review?.on === null
@@ -207,7 +210,7 @@ export function ReviewStep({ at, step, review, onChanged }: { at: At; step: stri
             </>
           )}
           <LookFirst id={id} box={box} again={box.seen !== null || asks} step asked={() => reviewAsked({ ...at, id: step }, asks, box)} />
-          <Confirm id={id} box={box} act="Review the branch" onStarted={onChanged} />
+          <Confirm id={id} box={box} act="Review the branch" dest={dest} onStarted={onChanged} />
         </>
       )}
       {!review && box.busy && <p className="build__note">{busyWords(box.busy, true)}</p>}
@@ -280,8 +283,8 @@ const Findings = ({ of }: { of: LeftItem[] }) => (
 
 const ACTS = { answer: 'Answer and go on', decide: 'Decide and go on', review: 'Review again', cap: 'Go on', on: 'Go on' }
 
-/** What a paired browser does about a run that is over: goes on from it in the way it ended for, or sees to one that died. `left`: what is left of its cap, or null when it is not known. `row`: the run as the inbox has it. */
-export function GoOnRun({ run, stop, left, row, onChanged }: { run: string; stop: Stop; left: number | null; row: RowEngine | null | undefined; onChanged: () => void }) {
+/** What a paired browser does about a run that is over: goes on from it in the way it ended for, or sees to one that died. `left`: what is left of its cap, or null when it is not known. `row`: the run as the inbox has it. `dest`: as the build has it, where it is seen in one. */
+export function GoOnRun({ run, stop, left, row, dest = null, onChanged }: { run: string; stop: Stop; left: number | null; row: RowEngine | null | undefined; dest?: Dest | null; onChanged: () => void }) {
   const id = runKey(run)
   const box = useBox(id)
   const found = useLefts().get(run) ?? null
@@ -331,7 +334,7 @@ export function GoOnRun({ run, stop, left, row, onChanged }: { run: string; stop
       <p className="build__note">{later.says}</p>
       {later.by && <code className="go__command">{later.by}</code>}
       <LookFirst id={id} box={box} again={box.seen !== null} step={false} asked={asked} />
-      <Confirm id={id} box={box} act={ACTS[stop.kind]} onStarted={onChanged} />
+      <Confirm id={id} box={box} act={ACTS[stop.kind]} dest={dest} onStarted={onChanged} />
       <Said box={box} />
     </section>
   )

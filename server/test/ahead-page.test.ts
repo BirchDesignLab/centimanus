@@ -197,6 +197,19 @@ test('a look shows each step with who is paid, its cap and what is pushed, the e
   assert.doesNotMatch(drawn, /the-ticket|k{32}/)
 })
 
+test("before the yes it is said where the pull requests go, where that is not the program's base", async (t) => {
+  const shown = async (more: Partial<With>, then: 'pr' | null = 'pr'): Promise<string> => {
+    const b = await browser(t, { answer: () => ({ ...SEEN, look: { ...LOOK, steps: [covers('b', { then })] } }) })
+    b.store.typeAhead(ID, FILLED)
+    b.store.openAhead(ID, true)
+    await ask(b)
+    return b.draw(viewWith({ ...SITE, ...more }))
+  }
+  const other = { base: 'develop', into: 'main', prs: [] }
+  assert.match(await shown(other), /The pull request of each goes into main, which is origin&#x27;s default branch, and not into develop\. A step waits for one that is merged into develop, so the go-ahead gets no further by it\..*<button type="button"[^>]*>Go ahead/s)
+  for (const d of [await shown({}), await shown({ into: 'main' }), await shown({ ...other, into: undefined }), await shown(other, null)]) assert.doesNotMatch(d, /origin&#x27;s default branch/)
+})
+
 test('before the yes it is said what a small call is and how many may come, and what is copied and linked into each folder, with where that is named', async (t) => {
   const shown = async (...steps: AheadCovers[]): Promise<string> => {
     const b = await browser(t, { answer: () => ({ ...SEEN, look: { ...LOOK, steps } }) })

@@ -12,7 +12,7 @@ import type { Env as ConductorEnv } from '../../../conductor/src/main.ts'
 import { parseProgram } from '../../../conductor/src/program.ts'
 import type { Program } from '../../../conductor/src/program.ts'
 import { runsFor, sameFolder } from '../../../conductor/src/runs.ts'
-import { coverOf, tipOf } from '../../../conductor/src/tip.ts'
+import { coverOf, defaultOf, tipOf } from '../../../conductor/src/tip.ts'
 import type { Parsed } from '../../../records/src/main.ts'
 import { get, history, list } from '../../../records/src/records.ts'
 import { ASSIGNMENT_KIND, statementOf } from './assignments.ts'
@@ -109,6 +109,7 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
     runsIn: (folder) => runsFor(folder, { data: env.data, isAlive: env.alive }),
     sameFolder,
     tipOf: (branch) => tipOf(program.repo, branch),
+    into: defaultOf(program.repo),
     coverOf: (branch, a) => coverOf(program.repo, branch, program.base, a),
   })
 }

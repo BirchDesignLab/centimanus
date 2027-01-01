@@ -175,6 +175,21 @@ export function decisionsAsked(run: string, items: string[], t: Typed): Asked {
 
 // ---------- the confirm ----------
 
+/** Where a pull request goes that the engine opens, by the build. `pull`: the step's own, where one is open. */
+export type Dest = { base: string; into: string | null; pull: number | null }
+/**
+ * That it goes into another branch than the one the step waits for: the engine opens it into origin's default branch.
+ * Null where it does not, where nothing is opened, and where origin's default is not known: what the engine says of it
+ * in the look is then all there is.
+ */
+export function elsewhere(then: string | null, dest: Dest | null): string | null {
+  if (then !== 'pr' || !dest || dest.into === null || dest.into === dest.base) return null
+  const { base, into, pull } = dest
+  return pull === null
+    ? `The pull request goes into ${into}, which is origin's default branch, and not into ${base}. This step waits for one that is merged into ${base}, so it still waits after that one.`
+    : `The push updates pull request #${pull} into ${base}, and a second one is opened into ${into}, which is origin's default branch. This step waits for the one into ${base}.`
+}
+
 /** The button that starts it: the act and the most it may pay for. */
 export const goWords = (look: GoLook, act: string): string => `${act}, at most ${paidCalls(look.cap)}`
 

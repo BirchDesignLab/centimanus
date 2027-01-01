@@ -851,6 +851,10 @@ export interface WorkSource {
 export interface WorkView {
   project: string
   program: string
+  // The branch that the steps' pull requests are to be merged into, and the one that the engine opens them into: origin's
+  // default, null where that is not known.
+  base: string
+  into: string | null
   // The id of the program's record: another one is another version of the program.
   version: number
   at: number

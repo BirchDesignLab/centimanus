@@ -8,7 +8,7 @@ import type { RowEngine, RunLeft, WorkStep, WorkView, WorkWaiting } from '../../
 import { DoneStep, GoOnRun, MendStep, Own, ReviewStep, RuleOn, StartStep, StopRun, StopSaid, useSentOff, WentOn } from './Go.tsx'
 import { useLefts } from './goStore.ts'
 import { diedStop, fillOf, leftOf, offers, restOf, stopOf } from './goWords.ts'
-import type { Stop } from './goWords.ts'
+import type { Dest, Stop } from './goWords.ts'
 import { commandLine, itemKey, itemTargets, itemTitle, linkOf, needsWords, offerOf, readWords, redWords, stepName, thenWords, waitingCommands, whoLines, withheld } from './words.ts'
 import type { Stale } from './words.ts'
 
@@ -39,6 +39,9 @@ function Command({ text }: { text: string }) {
 /** The inbox's rows by id, with the engine's part of those that are a run of it. */
 export type Rows = ReadonlyMap<string, RowEngine | null>
 
+// Where a pull request of this step would go, and the one it has open.
+const destOf = ({ base, into }: WorkView, s: WorkStep | undefined): Dest => ({ base, into, pull: s?.eligibility.kind === 'in review' ? s.eligibility.pr.number : null })
+
 // The stop of the run that waits. That it died is the atlas's word, whatever the inbox has heard of it.
 function stopOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows): { run: string; stop: Stop } | null {
   if (w.kind !== 'answer' || w.runId === null || stale || waitingCommands(view, w, stale).why !== null) return null
@@ -55,7 +58,7 @@ function actOn(view: WorkView, w: WorkWaiting, stale: Stale | null, rows: Rows, 
   if (w.kind === 'ruling' && w.ruling !== null) return <RuleOn key={itemKey(w)} at={at} ruling={w.ruling} onChanged={onChanged} />
   if (w.kind === 'you' && w.step !== null) return <DoneStep key={itemKey(w)} at={at} step={w.step} onChanged={onChanged} />
   const s = stopOn(view, w, stale, rows)
-  return s && offers(s.stop, lefts.get(s.run) ?? null) ? <GoOnRun key={itemKey(w)} run={s.run} stop={s.stop} left={leftOf(rows.get(s.run))} row={rows.get(s.run)} onChanged={onChanged} /> : null
+  return s && offers(s.stop, lefts.get(s.run) ?? null) ? <GoOnRun key={itemKey(w)} run={s.run} stop={s.stop} left={leftOf(rows.get(s.run))} row={rows.get(s.run)} dest={destOf(view, view.steps.find((x) => x.step === w.step))} onChanged={onChanged} /> : null
 }
 
 function SaidOn({ view, w, stale, rows }: { view: WorkView; w: WorkWaiting; stale: Stale | null; rows: Rows }) {
@@ -75,7 +78,7 @@ function useRest(view: WorkView, s: WorkStep | undefined, stale: Stale | null, o
     acts: (mends || reviews) && (
       <>
         {mends && <MendStep at={at} step={step} mend={mend} onChanged={onChanged} />}
-        {reviews && <ReviewStep at={at} step={step} review={review} onChanged={onChanged} />}
+        {reviews && <ReviewStep at={at} step={step} review={review} dest={destOf(view, s)} onChanged={onChanged} />}
       </>
     ),
     under: (
@@ -287,7 +290,7 @@ function OneStep({ view, s, stale, now, rows, onChanged }: { view: WorkView; s: 
           {live.map((r) => (
             <StopRun key={r.run} run={r.run} onChanged={onChanged} />
           ))}
-          {starts && <StartStep at={at} step={s.step} fill={start} after={again?.run ?? null} onChanged={onChanged} />}
+          {starts && <StartStep at={at} step={s.step} fill={start} after={again?.run ?? null} dest={destOf(view, s)} onChanged={onChanged} />}
           {rest.acts}
         </Own>
       )}

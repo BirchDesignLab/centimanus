@@ -55,7 +55,7 @@ const held = (o: { step?: string; ago?: number; request?: string; by?: string; m
   return [say('lead', `offer ${request}; to: ${by}`, o), say(by, `accept ${request}${o.more ?? ''}`, o)]
 }
 
-type With = { prs?: PullRequest[] | string; standings?: [number, Standing][]; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>>; tip?: string; cover?: 'whole' | 'part' | null }
+type With = { prs?: PullRequest[] | string; standings?: [number, Standing][]; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>>; tip?: string; cover?: 'whole' | 'part' | null; into?: string }
 // A folder as the tests write it: C:/work/... whatever drive or slash path.resolve gives it.
 const plain = (folder: string): string => path.resolve(folder).replace(/\\/g, '/').toLowerCase()
 function look(w: With = {}): View {
@@ -78,6 +78,7 @@ function look(w: With = {}): View {
     at: NOW,
     runsIn: (folder) => Object.entries(w.in ?? {}).find(([f]) => plain(f) === plain(folder))?.[1] ?? known([]),
     sameFolder: plain,
+    into: w.into === undefined ? notKnown('no git here') : known(w.into),
     coverOf: () => (w.cover === null ? notKnown('whether it read all of it is not known') : known(w.cover ?? 'whole')),
     tipOf: (branch) => (w.tip === undefined ? notKnown(`the commit of ${branch} is not known`) : known(w.tip)),
   })
@@ -680,6 +681,11 @@ test("a complete wave's branch may be reviewed: none came of it, or none of the 
   assert.equal(as({ runs: { A: known([run('en_2', { isReview: true, ownerAlive: known(false) }), built]) } }), 'clear', 'one that died is made again')
   const at = A({ ...RED, standings: red({ head: NEXT }), tip: NEXT, runs: { A: known([over('en_3'), review('en_2'), built]) } }).review
   assert.deepEqual(at?.answer === 'clear' && at.pull, { number: 7, head: NEXT }, 'also with a pull request that is red')
+})
+
+test("the view says which branch the program's pull requests are to go into, and which one origin opens them into, where that is known", () => {
+  const of = (w: With): unknown => [look(w).base, look(w).into]
+  assert.deepEqual([of({}), of({ into: 'main' }), of({ into: 'main', program: program({ base: 'develop' }) })], [['main', null], ['main', 'main'], ['develop', 'main']])
 })
 
 test('a wave is complete by the newest run of it: a brief after one that stopped half way does not make it so, and one that is not settled holds the review back', () => {

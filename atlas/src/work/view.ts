@@ -114,6 +114,10 @@ export type View = {
   program: string
   // The id of the program's record: another one is another version of the program.
   version: number
+  // The branch that the steps' pull requests are to be merged into, and the one that the engine opens them into:
+  // origin's default, null where that is not known.
+  base: string
+  into: string | null
   at: number
   oldAfter: number
   sources: Read[]
@@ -147,6 +151,8 @@ export type Input = {
   sameFolder: (folder: string) => string
   // The commit a branch of the program's repository is at.
   tipOf: (branch: string) => Known<string>
+  // Origin's default branch.
+  into: Known<string>
   // Whether a review of a branch read all that its pull request would hold, or a part of it.
   coverOf: (branch: string, a: Approval) => Known<'whole' | 'part'>
 }
@@ -434,7 +440,7 @@ export function viewOf(i: Input): View {
     { source: 'engine runs', at: i.read.runs, known: unseen === undefined, cut: false, ...(unseen === undefined ? {} : { why: `${unseen.step}: ${unseen.process.text}` }) },
   ]
   const waiting: Queue = { items: queue(states, program).map((w) => waitingOf(w, program, flagsOf(project, i.db ?? null))), unsure: [...problems, ...unseenBy(states)] }
-  return { project, program: program.name, version: i.version, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
+  return { project, program: program.name, version: i.version, base: program.base, into: i.into.known ? i.into.value : null, at, oldAfter, sources, problems, atOnce: program.atOnce, room, free, steps: views, waiting }
 }
 
 // ---------- for the navigation ----------

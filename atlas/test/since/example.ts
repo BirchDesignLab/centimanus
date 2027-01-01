@@ -60,7 +60,7 @@ export function work(o: Facts = {}): View {
     project: mine, program: parsed.program, version: 1, problem: null, at,
     facts: { prs: prs === null ? notKnown('gh is not signed in') : known({ byBranch, truncated: o.cut === true, complete: new Set() }), rulings: known(rulings), done: known([]), runs: new Map(Object.entries(runs).filter(([k]) => !k.includes('/'))) },
     statements: said === null ? notKnown('the records cannot be opened') : known(statements),
-    read: { records: at, pulls: at, runs: at }, runsIn: inFolder, sameFolder: (f) => f, tipOf: () => notKnown('no git here'), coverOf: () => notKnown('no git here'),
+    read: { records: at, pulls: at, runs: at }, runsIn: inFolder, sameFolder: (f) => f, tipOf: () => notKnown('no git here'), coverOf: () => notKnown('no git here'), into: notKnown('no git here'),
   })
 }
 

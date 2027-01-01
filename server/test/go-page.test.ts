@@ -13,7 +13,7 @@ import type { Run } from '../../conductor/src/runs.ts'
 import type { GoLook, RoomReport, RowEngine, RunLeft, SessionState, WorkView } from '../src/types.ts'
 import { buildDetail, toRow } from '../src/view.ts'
 import { itemKey } from '../../web/src/build/words.ts'
-import { asking, ENDINGS, failing, MIN, NOW, ranTo, run, step, stood, viewWith } from './build-fixtures.ts'
+import { asking, ENDINGS, failing, MIN, NOW, open, ranTo, run, step, stood, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
 
 const WEB = path.resolve(import.meta.dirname, '..', '..', 'web')
@@ -439,6 +439,30 @@ test('who reviews is asked on the page once the engine cannot tell who built, wi
   assert.match(await b.detail(UNREVIEWED), /Who reviews it<select[^>]*>.*<option value="claude" selected="">/s, 'the choice stays')
   await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true, on: 'claude' } })
   assert.match(await b.detail(UNREVIEWED), />Review the branch, at most 8 paid calls</)
+})
+
+test("a pull request that goes into another branch than the program's base is said above each button that opens one, and nowhere else", async (t) => {
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr' }, ticket: 'the-ticket' }) })
+  const OTHER = { base: 'develop', into: 'main' }
+  const says = /The pull request goes into main, which is origin&#x27;s default branch, and not into develop\. This step waits for one that is merged into develop, so it still waits after that one\..*<button type="button" class="btn btn--plate"/s
+  await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
+  await b.store.lookAt(box('step'), WHAT)
+  await b.store.lookAt(JSON.stringify(['run', RUN]), { what: { run: RUN, cap: 3, push: true } })
+  const going: With = { steps: [WAVE], runs: { a: [over({ isWave: true, how: known('capped'), what: known(null), next: known(null) })] } }
+  const rows = new Map([[RUN, { ...ASKS, script: 'sdd-wave.js', how: 'capped', then: 'pr' as const }]])
+  for (const [name, of] of [['a review', (w: Partial<With>) => b.detail({ ...UNREVIEWED, ...w })], ['a start', (w: Partial<With>) => b.detail({ ...CLEAR, ...w })], ['a going on', (w: Partial<With>) => b.detail({ ...going, ...w }, 'step:a', null, rows)]] as const) {
+    assert.match(await of(OTHER), says, name)
+    for (const w of [{}, { base: 'develop' }, { into: 'main' }]) assert.doesNotMatch(await of(w), /origin&#x27;s default branch/, name)
+  }
+  // Over one that is open, a second one is opened.
+  const red: With = { ...UNREVIEWED, prs: [{ ...open(7, 'b-a'), baseRefName: 'develop' }], standings: { 7: RED } }
+  assert.match(await b.detail({ ...red, ...OTHER }), /The push updates pull request #7 into develop, and a second one is opened into main, which is origin&#x27;s default branch\. This step waits for the one into develop\./)
+  // With nothing pushed, or no pull request, there is nothing to say.
+  for (const then of [null, 'push']) {
+    const c = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then }, ticket: 'the-ticket' }) })
+    await c.store.lookAt(box('step'), WHAT)
+    assert.doesNotMatch(await c.detail({ ...CLEAR, ...OTHER }), /origin&#x27;s default branch/)
+  }
 })
 
 test('neither is offered from an older reading, for a step somebody holds, or beside a run that stopped; the reason is there', async (t) => {
