@@ -813,11 +813,19 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
 // A run with the seats that were agreed to, for one that follows it. An engine before #102 kept a fallback of
 // Claude's that a seat map named and never went by it: it is left out, unless --fallback is given again. A run
 // that goes by it says so in its launch (`claudeFalls`).
+// `again`: --fallback was given. The map is kept as it is, so the flag is taken where it has a fallback for every
+// vendor with a seat, and refused where it has none to go by.
 function asAgreed(p: Prior, again: boolean): { p: Prior; taken: string | null; says: string[] } {
-  if (!p.seatMap?.claude?.fallback || p.launch?.claudeFalls === true) return { p, taken: null, says: [] }
-  if (again) return { p, taken: '--fallback', says: [] }
-  const { fallback: _not, ...claude } = p.seatMap.claude
-  return { p: { ...p, seatMap: { ...p.seatMap, claude } }, taken: null, says: [`run ${p.runId} names a fallback for Claude's seats and was made when none was gone by: it is left out. To go by it, give --fallback to continue`] }
+  const map = p.seatMap
+  if (!map) return { p, taken: null, says: [] }
+  if (again) {
+    const none = vendorsIn({ ...map, calls: {} }).filter((v) => !fallbackOf(map, v)).map((v) => `${VENDORS[v].name}'s`)
+    if (none.length) throw new Error(`run ${p.runId}'s seat map names no fallback for ${none.join(' or ')} seats, and a run that goes on keeps the map it was made with, so --fallback is not taken here: start a new wave or brief with it`)
+    return { p, taken: '--fallback', says: [] }
+  }
+  if (!map.claude?.fallback || p.launch?.claudeFalls === true) return { p, taken: null, says: [] }
+  const { fallback: _not, ...claude } = map.claude
+  return { p: { ...p, seatMap: { ...map, claude } }, taken: null, says: [`run ${p.runId} names a fallback for Claude's seats and was made when none was gone by: it is left out. To go by it, give --fallback to continue`] }
 }
 
 // What the run that goes on from another is launched with. `given`: run's own options, named again.
@@ -825,7 +833,7 @@ async function onFrom(runId: string, answers: string[], given: string[], retry?:
   if (given.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
   const prior = readPrior(dataDir(), runId)
   if ('refused' in prior) throw new Error(prior.refused)
-  const { p, taken, says: left } = asAgreed(prior, given.includes('--fallback'))
+  const { p, taken, says: left } = asAgreed(prior, given.includes('--fallback') && !given.includes('--seats'))
   const rest = given.filter((a) => a !== taken)
 
   // The options the run before was started with, then the ones named here, which win.

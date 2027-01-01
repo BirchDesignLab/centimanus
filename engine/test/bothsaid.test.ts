@@ -14,17 +14,19 @@ import { reduce } from '../../server/src/reduce.ts'
 import type { SessionState } from '../../server/src/types.ts'
 import { keepClaudeLimits } from '../src/budget.ts'
 import { JOURNAL_FILE } from '../src/journal.ts'
-import { seams } from '../src/main.ts'
+import { continueCommand, seams, waveCommand } from '../src/main.ts'
 import { goOnAfter } from '../src/preflight.ts'
 import { launchReasons } from '../src/runtime.ts'
 import type { SeatMap, SeatRule } from '../src/runtime.ts'
 import type { Limits } from '../src/seats/room.ts'
 import { VENDORS } from '../src/seats/vendors.ts'
 import { endedSays } from '../src/wait.ts'
-import { BOTH, CODEX, HOUR, OPUS, WALL, check, farOff, free, start } from './both-rig.ts'
+import { BOTH, CODEX, HOUR, OPUS, WALL, check, farOff, free, start, waveOf } from './both-rig.ts'
 import type { Ran } from './both-rig.ts'
 import { limits, repo, signedIn } from './helpers.ts'
 import type { Repo } from './helpers.ts'
+import { runs, text } from './review-rig.ts'
+import type { Setup } from './review-rig.ts'
 
 beforeEach(() => {
   for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
@@ -166,4 +168,39 @@ test('a seat that does not exist is refused in every rule of a map, a fallback\'
     assert.equal(c.reasons.filter((x) => x === said).length, 1, `${rule}, ${full ? 'full' : 'free'}: ${c.reasons.join('\n')}`)
     assert.ok(launchReasons({ script: import.meta.filename, cap: 1, seatMap: map, seats: { claude: {}, codex: {} } as never }).includes(said), rule)
   }
+})
+
+// ---------- --fallback given to continue ----------
+// A wave with no review, capped in its first task. `flag`: whether it was started with --fallback.
+async function capped(flag: boolean): Promise<{ s: Setup; id: string }> {
+  const s = waveOf('claude', true)
+  const argv = s.argv.filter((a) => a !== '--then' && a !== 'pr' && (flag || a !== '--fallback')).map((a, i, all) => (all[i - 1] === '--cap' ? '1' : a))
+  assert.equal(await waveCommand(argv), 1, text(s))
+  const [first] = runs(s)
+  assert.equal(first?.p.how, 'capped')
+  return { s, id: String(first?.p.runId) }
+}
+
+test('--fallback given again to a run that already goes by its fallbacks is taken and changes nothing', async () => {
+  const { s, id } = await capped(true)
+  const look = async (...more: string[]): Promise<{ seats: string[]; notes: string[]; digest: string }> => {
+    s.said.length = 0
+    assert.equal(await continueCommand([id, '--cap', '9', ...more, '--show']), 0, text(s))
+    return JSON.parse(s.said.find((l) => l.startsWith('{')) as string)
+  }
+  const [without, again] = [await look(), await look('--fallback')]
+  assert.deepEqual([again.seats, again.notes, again.digest], [without.seats, without.notes, without.digest])
+  assert.match(again.seats.join('\n'), /^with the fallback, when Claude has no room/m)
+})
+
+test('--fallback given to a run whose map has none for a vendor with a seat is refused, and says why: it keeps its map, and a new wave takes the flag', async () => {
+  const { s, id } = await capped(false)
+  await assert.rejects(continueCommand([id, '--cap', '9', '--fallback']), new RegExp(`^Error: run ${id}'s seat map names no fallback for Claude's or Codex's seats, and a run that goes on keeps the map it was made with, so --fallback is not taken here: start a new wave or brief with it$`))
+  // One of an engine from before #102 has Codex's alone.
+  const old = await capped(true)
+  const file = path.join(String(runs(old.s)[0]?.p.runDir), 'seats.json')
+  const { claude: _claude, ...map } = JSON.parse(fs.readFileSync(file, 'utf8')) as SeatMap
+  fs.writeFileSync(file, JSON.stringify(map))
+  await assert.rejects(continueCommand([old.id, '--cap', '9', '--fallback']), /names no fallback for Claude's seats, and a run that goes on keeps the map/)
+  assert.deepEqual([s.codex.calls.length, old.s.codex.calls.length], [0, 0])
 })
