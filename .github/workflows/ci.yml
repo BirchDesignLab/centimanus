@@ -58,7 +58,7 @@ jobs:
       # A shard that failed does not stop the others: each says what it found.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 14
     steps:
@@ -93,7 +93,7 @@ jobs:
       # A shard that failed does not stop the others: each says what it found.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     runs-on: windows-latest
     timeout-minutes: 14
     steps:
