@@ -103,20 +103,20 @@
       "id": "S14",
       "title": "Start and answer from the page",
       "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back. A plan that goes in from the page says what is started later, and its look reads a file of this machine: neither is for who holds no key, and what is kept is what was seen. A go-ahead starts several by one yes: one more than it covers, over its cap, after its end or past something that is the person's to decide is the same.",
-      "files": ["server/src/child.ts", "server/src/go.ts", "server/src/left.ts", "server/src/plan-in.ts", "web/src/build/goStore.ts", "web/src/build/planStore.ts", "server/src/ahead.ts", "web/src/build/aheadStore.ts"],
-      "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/left.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts", "server/test/plan-in.test.ts", "server/test/plan-page.test.ts", "server/test/ahead.test.ts", "server/test/ahead-page.test.ts", "server/test/ahead-reads.test.ts", "server/test/ahead-servers.test.ts"]
+      "files": ["server/src/child.ts", "server/src/go.ts", "server/src/left.ts", "server/src/plan-in.ts", "web/src/build/goStore.ts", "web/src/build/planStore.ts", "server/src/ahead.ts", "web/src/build/aheadStore.ts", "server/src/mend.ts"],
+      "proofs": ["server/test/child.test.ts", "server/test/go.test.ts", "server/test/left.test.ts", "server/test/http-go.test.ts", "server/test/go-page.test.ts", "server/test/plan-in.test.ts", "server/test/plan-page.test.ts", "server/test/ahead.test.ts", "server/test/ahead-page.test.ts", "server/test/ahead-reads.test.ts", "server/test/ahead-servers.test.ts", "server/test/go-rest.test.ts"]
     },
     {
       "id": "S15",
       "title": "The brief that mends a pull request",
       "why": "It puts what other people and programs wrote, the end of a failed job's log, before a seat that writes, and the command printed with it pushes what the seat did. A log that gets out of its fence, or into a command, gives orders in the developer's name; a merge left half settled is committed with its markers.",
-      "files": ["conductor/src/fix.ts"],
-      "proofs": ["conductor/test/fix.test.ts"]
+      "files": ["conductor/src/fix.ts", "conductor/src/tip.ts"],
+      "proofs": ["conductor/test/fix.test.ts", "conductor/test/tip.test.ts"]
     }
   ],
   "watched": ["engine/src/**", "server/src/**", "scripts/hooks.mjs", "scripts/test-short-temp.mjs", "scripts/ci/*.mjs", ".github/workflows/**", ".github/actions/**", "records/src/**", "conductor/src/**", "wire/src/**", "compare/src/**", "check/src/**", "atlas/src/**", "talk/src/**"],
   "notSensitive": [
-    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts",
+    "server/src/run.ts", "server/src/runs.ts", "server/src/engine-run.ts", "server/src/cost.ts", "server/src/prices.ts", "server/src/usage.ts", "server/src/digest.ts", "server/src/describe.ts", "server/src/text.ts", "server/src/view.ts", "server/src/reads.ts", "server/src/config.ts", "server/src/types.ts", "server/src/repo.ts", "server/src/said.ts",
     "server/src/reduce.ts",
     "engine/src/load.ts", "engine/src/seats/fake.ts", "engine/src/seats/types.ts", "engine/src/seats/heartbeat.ts", "engine/src/wait.ts",
     "records/src/where.ts", "records/src/env.ts", "server/src/env.ts", "records/src/import.ts", "records/src/scratch.ts", "records/src/main.ts",
@@ -124,7 +124,7 @@
     "wire/src/main.ts",
     "compare/src/main.ts", "compare/src/recipe.ts", "compare/src/where.ts",
     "atlas/src/ids.ts", "atlas/src/main.ts",
-    "atlas/src/work/assignments.ts", "atlas/src/work/command.ts", "atlas/src/work/programs.ts", "atlas/src/work/readonly.ts", "atlas/src/work/text.ts", "atlas/src/work/view.ts",
+    "atlas/src/work/assignments.ts", "atlas/src/work/command.ts", "atlas/src/work/programs.ts", "atlas/src/work/readonly.ts", "atlas/src/work/rest.ts", "atlas/src/work/text.ts", "atlas/src/work/view.ts",
     "atlas/src/nav/history.ts", "atlas/src/nav/index.ts", "atlas/src/nav/listing.ts", "atlas/src/nav/place.ts", "atlas/src/nav/text.ts", "talk/src/offline.ts", "talk/src/provider.ts", "talk/src/rows.ts",
     "scripts/ci/*.test.mjs", "scripts/ci/rules.mjs", "scripts/ci/report.mjs", "scripts/ci/lib.mjs", "scripts/ci/weigh.mjs"
   ],
@@ -132,6 +132,7 @@
     "server/src/reduce.ts": "Held by its mutants (npm run mutants), not by review depth.",
     "engine/src/seats/heartbeat.ts": "Counts the tools in a seat's stream for a printed heartbeat; writes, starts and pays for nothing, and the journal never sees it. Wrong is a miscounted line on the terminal, seen at once.",
     "engine/src/wait.ts": "Reads a run's journal and asks its owner's pipe; starts, ends, writes and pays for nothing. Wrong is a wait that returns early or late, seen at once.",
+    "server/src/said.ts": "Pure: a child's output as plain text or as an object. Wrong is a wrong line on a screen, or an answer that cannot be read, which starts nothing.",
     "server/src/repo.ts": "Reads a folder's own .git entry, kept five minutes; anything unreadable is nothing known. Wrong is a wrong project name on a row.",
     "server/src/run.ts": "The run picture and the books: wrong is visible on sight and costs nothing.",
     "scripts/ci/rules.mjs": "House rules: a wrong rule fails loudly.",

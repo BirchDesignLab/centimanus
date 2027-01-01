@@ -135,7 +135,7 @@ test('a review whose result could not be read asks for the developer and says so
   assert.deepEqual([s.status, s.need?.headline], ['waiting', 'Not approved: a fresh review is needed'])
   assert.ok(s.need?.detail.startsWith(problem))
   // An inbox that kept rows made by older rules would not show it: the version says to make them again.
-  assert.equal(REDUCER_VERSION, 10)
+  assert.equal(REDUCER_VERSION, 11)
 })
 
 test('an approval without its artifact is never shown as complete: it asks for a fresh review and says the reason', () => {
@@ -277,4 +277,12 @@ test("the developer's marks work on a run as on any row", () => {
   // A new line brings a forgotten run back.
   const forgotten = reduce(run(start), { hook_event_name: 'Inbox.Forget', session_id: RUN }, T0 + 9000)
   assert.equal(reduce(forgotten, { hook_event_name: 'Engine.log', session_id: RUN } as HookEvent, T0 + 9500).forgottenAt, 0)
+})
+
+test('what a launch was to do once complete is kept: a pull request where a review was to come first, else only that there was something', () => {
+  // `launch` as engine/src/main.ts writes it.
+  const then = (launch?: unknown): unknown => run(['run_start', { ...start[1], ...(launch === undefined ? {} : { launch }) }]).engine?.then
+  assert.equal(then({ plan: 'p.md', goesOn: true, review: 'npm run engine -- review --repo r' }), 'pr')
+  assert.equal(then({ plan: 'p.md', goesOn: true }), 'not said')
+  for (const none of [undefined, null, {}, { goesOn: false }, { review: '' }, { review: 7 }, 'x']) assert.equal(then(none), null, JSON.stringify(none))
 })

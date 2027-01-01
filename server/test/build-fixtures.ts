@@ -36,6 +36,8 @@ export type With = {
   held?: Record<string, string>
   done?: string[]
   rulings?: string[]
+  // By branch, the commit it is at. None: not known.
+  tips?: Record<string, string>
   problem?: string
   version?: number
   plan?: string
@@ -69,6 +71,7 @@ export function viewWith(w: With): WorkView {
     at: NOW,
     runsIn: () => known([]),
     sameFolder: (f) => f.replaceAll('\\', '/').toLowerCase(),
+    tipOf: (branch) => (w.tips?.[branch] === undefined ? notKnown(`the commit of branch ${branch} is not known`) : known(w.tips[branch])),
   })
 }
 

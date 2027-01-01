@@ -63,6 +63,9 @@ export interface EngineRun {
   script: string | null // the script's file name
   repo: string | null
   cap: number | null
+  // What its launch was to do once it is complete: push its branch and open a pull request, or one of push and
+  // pull request of which the engine keeps not which. Null: nothing, or that is not known.
+  then: 'pr' | 'not said' | null
   attempts: number // paid attempts reserved
   // How the run ended, in the engine's word, or null while it has not.
   how: 'returned' | 'threw' | 'precondition' | 'capped' | 'interrupted' | null
@@ -205,6 +208,7 @@ export interface RowEngine {
   seats: string[]
   attempts: number
   cap: number | null
+  then: EngineRun['then']
 }
 
 export interface Inbox {
@@ -819,6 +823,10 @@ export interface WorkStep {
   freshness: { records: number; pulls: number; runs: number; statements: WorkTold[] }
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
+  // Its pull request mended, where that is red. `on`: who does it, null where the person is to say. `run`: the step's newest run.
+  mend: { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: WorkStanding; run: string | null; place: WorkLaunch['place'] } | { answer: 'withheld'; reasons: WorkReason[] } | null
+  // Its branch reviewed, where a wave is complete. `head`: the commit that is read. `commands`: what opens the pull request of one that is approved.
+  review: { answer: 'clear'; command: string; launch: WorkLaunch; head: string; run: string } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
 }
 // One thing that waits on the developer. `red`: a pull request that cannot be merged as it stands. `commands` are the lines `conduct status` prints for it.
 export interface WorkWaiting {
@@ -892,11 +900,13 @@ export interface GoDecision {
 }
 // How a run is gone on from: as it is, with an answer to its question, or with a decision on each finding
 // it left. Which of them is the run's own is `runWaits` in go.ts.
-export type GoRun = { run: string; cap?: number } | { run: string; answer: string; cap?: number } | { run: string; decisions: GoDecision[]; cap?: number }
+// `push`: when it is complete, push its branch and open a pull request: of a wave, once a review approves it.
+export type GoRun = { run: string; cap?: number; push?: true } | { run: string; answer: string; cap?: number; push?: true } | { run: string; decisions: GoDecision[]; cap?: number; push?: true }
 // What is to be looked at: a step to start, or a run to go on from. `on` and `cap` only where the step names
 // none; `push`: when it is complete, push it and open a pull request; `after`: the step's newest run, which
-// died, when the step is to be started again.
-export type GoWhat = { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string } | GoRun
+// died, when the step is to be started again. `mend`, with `on` at most: the step's red pull request is mended.
+// `review`, with nothing else: its branch is reviewed.
+export type GoWhat = { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string; mend?: true; review?: true } | GoRun
 
 // The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was
 // made for it, and from what; null for a run, which goes on where it was.
@@ -916,6 +926,8 @@ export interface GoLook {
   // Whether each vendor with a seat has room now, whatever `wait` says. `until`: when its window opens, if known.
   room: { vendor: 'claude' | 'codex'; ok: boolean; why: string | null; until: number | null }[]
   folder: { made: boolean; from: string | null } | null
+  // The whole brief, where it was made for this look: with the logs that are in it, which are somebody else's words.
+  brief?: string
 }
 
 // `key`: it was the pairing key that was refused.

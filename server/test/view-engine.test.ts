@@ -42,7 +42,7 @@ test('a run before its first seat is a working row of its own, whatever the desk
   assert.equal(row?.headline, 'Starting')
   assert.equal(row?.title, 'sdd-task.js')
   assert.equal(row?.project, 'lab')
-  assert.deepEqual(row?.engine, { script: 'sdd-task.js', how: null, next: null, what: null, stopPoint: null, followed: false, notRunning: false, task: null, seats: [], attempts: 0, cap: 12 })
+  assert.deepEqual(row?.engine, { script: 'sdd-task.js', how: null, next: null, what: null, stopPoint: null, followed: false, notRunning: false, task: null, seats: [], attempts: 0, cap: 12, then: null })
   // An ordinary session the desktop app does not know has no row once it is not working.
   const plain = hooks('aaa', T0, { hook_event_name: 'UserPromptSubmit', prompt: 'x' }, { hook_event_name: 'Stop' }, { hook_event_name: 'SessionEnd' })
   assert.equal(toRow(plain, ctx(plain.lastEventAt + 60_000)), null)

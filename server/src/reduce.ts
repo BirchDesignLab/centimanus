@@ -8,7 +8,8 @@ import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } fr
 // 9: Codex threads opened by hand have rules of their own, and a lane says whether its turn is open.
 // 10: a branch review's outcomes (12-23-26): findings left to adjudicate, an approval without its artifact,
 //     a stray artifact; and a next this inbox does not know asks for the developer.
-export const REDUCER_VERSION = 10
+// 11: what a run's launch was to do once it is complete is kept.
+export const REDUCER_VERSION = 11
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -284,7 +285,7 @@ function turnEnd(message: string, at: number): Need {
 // work from its start to its end, and its end says how it ended and, when a reader knew the
 // script, what that means and what to do next. Nothing here is taken from an agent's words.
 
-const freshRun = (): EngineRun => ({ script: null, repo: null, cap: null, attempts: 0, how: null, what: null, next: null, stopPoint: null, stoppedTask: null, task: null, calls: [], sessions: [] })
+const freshRun = (): EngineRun => ({ script: null, repo: null, cap: null, then: null, attempts: 0, how: null, what: null, next: null, stopPoint: null, stoppedTask: null, task: null, calls: [], sessions: [] })
 const label = (v: unknown): string | null => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : null)
 const bag = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -313,6 +314,8 @@ function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
       const script = text(e.script).split(/[\\/]/).pop() ?? ''
       run.script = script || null
       run.cap = typeof e.cap === 'number' ? e.cap : null
+      // `launch` as engine/src/main.ts writes it: `review` is there with --then pr alone, `goesOn` with any --then.
+      run.then = text(bag(e.launch).review) ? 'pr' : bag(e.launch).goesOn === true ? 'not said' : null
       if (text(e.cwd)) s.cwd = text(e.cwd)
       s.title = script || 'An engine run'
       s.status = 'working'

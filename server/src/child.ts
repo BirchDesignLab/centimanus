@@ -102,8 +102,8 @@ export function engineChild(data: string, standIn?: string): Engine {
   }
 }
 
-/** The conductor's `done` and `rule`: free, and they write to the records file they are given. */
+/** The conductor's commands that are free (`done`, `rule`, `plan`, `fix`): they write to the records file they are given. */
 export const conductorChild =
   (data: string, timeoutMs = 20_000) =>
-  (args: string[]): Promise<Ran> =>
-    ask(CONDUCTOR_ENTRY, args, { ...process.env, CENTIMANUS_DATA: data }, timeoutMs)
+  (args: string[], ms = timeoutMs): Promise<Ran> =>
+    ask(CONDUCTOR_ENTRY, args, { ...process.env, CENTIMANUS_DATA: data }, ms)

@@ -27,8 +27,8 @@ test('the shapes in types.ts are the atlas\'s own', () => {
   assert.deepEqual([view, programs, row, extra, other], [true, true, true, false, false])
 })
 
-test("a look is the engine's own, without what stays on the server and with the folder that was made for it", () => {
-  const look: Same<Omit<GoLook, 'folder'>, Omit<Look, 'digest' | 'name'>> = true
+test("a look is the engine's own, without what stays on the server and with the folder and the brief that were made for it", () => {
+  const look: Same<Omit<GoLook, 'folder' | 'brief'>, Omit<Look, 'digest' | 'name'>> = true
   assert.equal(look, true)
 })
 
