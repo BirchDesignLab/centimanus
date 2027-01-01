@@ -341,8 +341,8 @@ export function pairSteps(o: StepsOptions): Own {
       const counts = own('counts')
       const r = await inBuild(input.seal, input.checks, c, counts)
       const files = ofBuild(baseOf(), input.head).map((f) => path.join(build, f))
-      const ran = functionRan(counts, files)
-      const loaded = loadedIn(counts, files).map((f) => path.relative(build, f).split(path.sep).join('/'))
+      const named = (all: string[]): string[] => all.map((f) => path.relative(build, f).split(path.sep).join('/'))
+      const [ran, loaded] = [named(functionRan(counts, files)), named(loadedIn(counts, files))]
       fs.rmSync(counts, { recursive: true, force: true })
       const off = r.told.filter((t) => t.word !== 'pass')
       const failed = r.built !== null ? `${r.built}${r.printed}` : off.length ? off.map((t) => `${t.id} ${t.word}`).join(', ') : null
@@ -353,7 +353,7 @@ export function pairSteps(o: StepsOptions): Own {
       return end({ told: r.told, loaded, ran }, unknown, r.unended)
     },
 
-    async plant(input: { fault: Fault; seal: Sealed; checks: Check[]; head: string; base: Told[]; loaded: string[]; ran: boolean }, c) {
+    async plant(input: { fault: Fault; seal: Sealed; checks: Check[]; head: string; base: Told[]; loaded: string[]; ran: string[] }, c) {
       atBuilt(input.head)
       const { fault } = input
       const not = (why: string): StepEnd => end({ word: 'not counted', by: [], fell: [], why }, null, null)
@@ -396,7 +396,9 @@ export function pairSteps(o: StepsOptions): Own {
         fs.rmSync(note)
       })
       const line = lineRan(counts, { file, text: wrong, from: at + from, to: at + replace.length - tail, before: input.loaded.includes(fault.file) })
-      const onlyLoads = input.ran && !functionRan(counts, files.map((f) => path.join(build, f)))
+      // Of that very file, and of all that was built where no function of that one ever ran.
+      const its = input.ran.includes(fault.file)
+      const onlyLoads = input.ran.length && !functionRan(counts, its ? [file] : files.map((f) => path.join(build, f))).length ? (its ? fault.file : 'what was built') : null
       fs.rmSync(counts, { recursive: true, force: true })
       atBuilt(input.head)
       if (!fs.readFileSync(file).equals(bytes)) throw new Error(`${fault.file} in ${build} is not as it was built any more`)

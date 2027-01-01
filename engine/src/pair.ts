@@ -263,14 +263,14 @@ export type Came = { word: 'caught' | 'caught elsewhere' | 'not caught' | 'not c
  *  its own assertion, and the line it changed is known to have run. Where that cannot be told, another check of
  *  that one's file must still pass that was red before anything was built: what it needs is loaded then. A file
  *  that only broke as it was loaded fails checks too, and shows nothing: then all of them say what they said on the
- *  base, or no function of the build's files ran (`onlyLoads`). `line`: as ran.ts tells it. */
-export function cameTo(o: { demand: string; built: string | null; told: Told[]; base: Told[]; line: LineRan; onlyLoads: boolean }): Came {
+ *  base, or no function of it ran that did before (`onlyLoads`: of what). `line`: as ran.ts tells it. */
+export function cameTo(o: { demand: string; built: string | null; told: Told[]; base: Told[]; line: LineRan; onlyLoads: string | null }): Came {
   const no = (why: string): Came => ({ word: 'not counted', by: [], why })
   if (o.built !== null) return no(`it did not build: ${o.built}`)
   if (o.told.every((t) => t.word === 'pass')) return { word: 'not caught', by: [], why: 'every check passed with it in' }
   const before = new Map(o.base.map((t) => [t.id, t]))
   if (o.told.every((t) => t.word !== 'pass' && t.word === before.get(t.id)?.word && t.said === before.get(t.id)?.said)) return no('it only broke what is loaded: no check passed with it in, and each said word for word what it said before anything was built')
-  if (o.onlyLoads) return no('it only broke the file as it loads: on the build as it is a function of what was built ran, and with it in none did')
+  if (o.onlyLoads !== null) return no(`it only broke the file as it loads: on the build as it is a function of ${o.onlyLoads} ran, and with it in none did`)
   const failed = o.told.filter((t) => t.word === 'failed')
   if (!failed.length) return no('no check failed at its own assertion: what did not pass broke off')
   if (o.line === 'did not run') return no('the line it changed did not run')

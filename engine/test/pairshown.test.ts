@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
-import { GOOD, builds, faults, opened, pair, plants, put, world, writes } from './pair-rig.ts'
+import { BUILD, GOOD, builds, checksText, faults, opened, pair, plants, put, world, writes } from './pair-rig.ts'
+import type { Play } from './pair-rig.ts'
 import { sh } from './helpers.ts'
 
 // Its check for D1 asks for no more than that it is there, and the build is wrong.
@@ -35,8 +36,27 @@ test('a fault that only breaks the file as it loads is no catch, for a file that
   sh(w.dir, 'add', '.')
   sh(w.dir, 'commit', '-q', '-m', 'the old one')
   const there = await pair({ w, plays: { checks: writes(THERE), implementer: builds(WRONG), ...faults(LOADS, {}) } })
-  assert.equal(plants(there)[0], 'plant F1: not counted: it only broke the file as it loads: on the build as it is a function of what was built ran, and with it in none did')
+  assert.equal(plants(there)[0], 'plant F1: not counted: it only broke the file as it loads: on the build as it is a function of src/slug.mjs ran, and with it in none did')
   assert.equal(there.result.status, 'parked')
+})
+
+test('a fault that breaks one file as it loads is no catch, though a function of another file of the build still runs', async () => {
+  // Each thing is in a file of its own, and who checks loads them one by one.
+  const two: Play = (q, n) => {
+    put(q.cwd, 'src/join.mjs', "export const join = (text) => text.toLowerCase().split(' ').join('-')\n")
+    put(q.cwd, 'src/empty.mjs', "export const empty = (text) => {\n  if (text === '') throw new Error('empty')\n}\n")
+    return builds("export async function slug(text) {\n  const { empty } = await import('./empty.mjs')\n  empty(text)\n  const { join } = await import('./join.mjs')\n  return join(text)\n}\n")(q, n)
+  }
+  const r = await pair({ plays: { checks: writes(checksText().replace('return slug(text)', 'return await slug(text)')), implementer: two, ...faults(
+    { file: 'src/join.mjs', find: 'export const join', replace: 'const dash = DASH\nexport const join' },
+    // The same text again, in other line ends: nothing is changed.
+    { file: 'src/empty.mjs', find: '(text) => {\n  if', replace: '(text) => {\r\n  if' },
+  ) } })
+  assert.deepEqual(plants(r), [
+    'plant F1: not counted: it only broke the file as it loads: on the build as it is a function of src/join.mjs ran, and with it in none did',
+    'plant F2: not counted: it changes nothing',
+  ])
+  assert.deepEqual([r.result.status, (r.result.parked as string[]).length, r.of('step_process').filter((l) => l.command === BUILD).length], ['parked', 2, 4])
 })
 
 test('a builder that lists the worktrees, and writes its own tests with the same imports, has not come across the checks', async () => {

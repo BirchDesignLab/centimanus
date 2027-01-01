@@ -36,7 +36,8 @@ const HOLDS: Record<string, string[]> = {
   'system-err': [],
 }
 // What a runner may say of a test that ran and has no failure. Another word beside no failure is not a pass.
-const RAN = ['run', 'completed', 'passed', 'pass', 'success', 'ok']
+const PASSED = ['passed', 'pass', 'success', 'ok']
+const RAN = ['run', 'completed', ...PASSED]
 
 const NAMED: Record<string, string> = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'" }
 function decode(text: string): string {
@@ -82,8 +83,10 @@ export function readJunit(whole: string, among = false): Entry[] {
   let entry: Entry | null = null
   // What the open test says of itself that is no pass. It must then show a failure, or that it was skipped.
   let odd: string | null = null
+  let passed: string | null = null // and what it says that is one: it may then show none
   const testOver = (): void => {
     if (entry && odd !== null && !entry.skipped && !entry.faults.length) no(`a test in it says ${JSON.stringify(odd.slice(0, 40))} and shows no failure`)
+    if (entry?.faults.length && passed !== null) no(`a test in it says ${JSON.stringify(passed)} and shows a failure`)
     entry = null
   }
   let root = false
@@ -120,7 +123,9 @@ export function readJunit(whole: string, among = false): Entry[] {
         const name = has.get('name')
         if (name === undefined) return no('a test in it has no name')
         entry = { name, classname: has.get('classname') ?? null, file: has.get('file') ?? null, suite: inside?.name ?? null, skipped: false, faults: [] }
-        odd = [has.get('status'), has.get('result')].find((w) => w !== undefined && !RAN.includes(w.toLowerCase())) ?? has.get('failure') ?? null
+        const says = [has.get('status'), has.get('result')].filter((w) => w !== undefined)
+        odd = says.find((w) => !RAN.includes(w.toLowerCase())) ?? has.get('failure') ?? null
+        passed = says.find((w) => PASSED.includes(w.toLowerCase())) ?? null
         out.push(entry)
       } else if (tag === 'skipped' && entry) entry.skipped = true
       else if ((tag === 'failure' || tag === 'error') && entry) entry.faults.push({ error: tag === 'error', message: has.get('message') ?? null })

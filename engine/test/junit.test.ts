@@ -74,6 +74,13 @@ test('a test that says of itself that it did not pass, and shows no failure, is 
   assert.equal(readJunit(one('<failure message="x"/>', ' failure="x"')).length, 1)
 })
 
+test('a test that says of itself that it passed, and shows a failure, tells neither', () => {
+  for (const attributes of [' status="passed"', ' status="run" result="Success"', ' result="ok" status="failed"', ' status="pass"']) for (const fault of ['<failure message="D1.1: x"/>', '<error message="x"/>']) refuses(one(fault, attributes), /says "\w+" and shows a failure/)
+  // That it ran says nothing of how it ended.
+  for (const attributes of [' status="run"', ' status="run" result="completed"', ' status="failed"']) assert.equal(readJunit(one('<failure message="x"/>', attributes))[0]?.faults.length, 1)
+  assert.equal(readJunit(one('', ' status="passed"'))[0]?.faults.length, 0)
+})
+
 test('a very deep report is refused, and a very long one is read in its time', () => {
   refuses('<testsuites>' + '<testsuite>'.repeat(100_000), /too deep/)
   assert.equal(readJunit('<testsuites>' + '<testsuite>'.repeat(40) + '<testcase name="a"/>' + '</testsuite>'.repeat(40) + '</testsuites>').length, 1)

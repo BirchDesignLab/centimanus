@@ -16,7 +16,7 @@ import { tmp } from './helpers.ts'
 // ---------- what one comes to ----------
 const told = (id: string, word: Told['word'], file = 'a', said: string | null = null): Told => ({ id, word, said, file })
 const RED = [told('D1.1', 'failed', 'a', 'not there'), told('D1.2', 'failed', 'a', 'not there'), told('D2.1', 'failed', 'b', 'not there')]
-const came = (o: Partial<Parameters<typeof cameTo>[0]>) => cameTo({ demand: 'D1', built: null, told: [], base: RED, line: 'ran', onlyLoads: false, ...o })
+const came = (o: Partial<Parameters<typeof cameTo>[0]>) => cameTo({ demand: 'D1', built: null, told: [], base: RED, line: 'ran', onlyLoads: null, ...o })
 
 test('a fault counts as caught only when it built, a check failed at its own assertion and the line it changed ran', () => {
   const rows: Array<[string, Parameters<typeof came>[0], string, string[]]> = [
@@ -33,8 +33,8 @@ test('a fault counts as caught only when it built, a check failed at its own ass
     ['no check passes and each says what it said before the build', { told: RED }, 'not counted', []],
     ['one of them says something else', { told: [told('D1.1', 'failed', 'a', 'got a_b'), ...RED.slice(1)] }, 'caught', ['D1.1', 'D1.2']],
     ['one of them passes', { told: [told('D1.1', 'failed', 'a', 'not there'), told('D1.2', 'pass'), told('D2.1', 'pass', 'b')] }, 'caught', ['D1.1']],
-    ['no function of the build ran with it in', { told: [told('D1.1', 'failed', 'a', 'got a_b'), told('D2.1', 'pass')], onlyLoads: true }, 'not counted', []],
-    ['the same, and every check passes', { told: [told('D1.1', 'pass'), told('D2.1', 'pass')], onlyLoads: true }, 'not caught', []],
+    ['no function of the build ran with it in', { told: [told('D1.1', 'failed', 'a', 'got a_b'), told('D2.1', 'pass')], onlyLoads: 'a' }, 'not counted', []],
+    ['the same, and every check passes', { told: [told('D1.1', 'pass'), told('D2.1', 'pass')], onlyLoads: 'a' }, 'not caught', []],
   ]
   for (const [what, o, word, by] of rows) assert.deepEqual([came(o).word, came(o).by], [word, by], what)
   // What a check said of it is in the reason, so that an error and a wrong result are told apart.
@@ -47,7 +47,7 @@ test('a function that ran is told from a file that was only loaded', () => {
     const [file, counts] = [path.join(dir, name), path.join(dir, `${name}-counts`)]
     fs.writeFileSync(file, text)
     spawnSync(process.execPath, [file], { env: { ...process.env, NODE_V8_COVERAGE: counts } })
-    return functionRan(counts, [file])
+    return functionRan(counts, [file]).length > 0
   }
   assert.deepEqual([
     ran('a.mjs', 'export const f = (x) => x\n'), ran('b.mjs', 'export const f = (x) => x\nf(1)\n'), ran('c.cjs', 'exports.f = function () {}\n'),
