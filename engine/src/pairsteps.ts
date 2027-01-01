@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { bring, linkOn, linksIn, targetOf } from './bring.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
@@ -489,7 +490,7 @@ const isTest = (file: string): boolean => /(?:^|\/)(?:tests?|specs?|__tests__)\/
 // An error of the program's own can name both.
 function hideIn(said: string, folder: string, files: SealedFile[]): string {
   let out = said
-  for (const dir of new Set([folder, realOf(folder)])) {
+  for (const dir of new Set([folder, realOf(folder)].flatMap((d) => [d, pathToFileURL(d).pathname]))) {
     const parts = dir.split(/[\\/]+/).map((p) => p.replace(/[\\^$.*+?()[\]{}|/-]/g, '\\$&'))
     out = out.replace(new RegExp(`(?:file:/*)?${parts.join('[\\\\/]+')}[\\\\/]*`, 'gi'), '')
   }

@@ -34,8 +34,8 @@ const LONG = 'This made-up project turns any title into the last part of an addr
 // It is in a folder of its own, so that the second one lies beside it there. `linked`: the step is worked in a
 // worktree of it.
 export type World = { dir: string; main: string; head: string; data: string }
-export function world(linked = false): World {
-  const main = path.join(tmp('engine-pair-'), 'slugs')
+export function world(linked = false, under = 'engine-pair-'): World {
+  const main = path.join(tmp(under), 'slugs')
   fs.mkdirSync(main)
   sh(main, 'init', '-q', '-b', 'main', '.')
   for (const [k, v] of [['user.name', 'test'], ['user.email', 'test@example.invalid'], ['core.autocrlf', 'false']] as const) sh(main, 'config', k, v)

@@ -369,3 +369,26 @@ test('--wait goes through a wave to its run on its own, without taking the next 
   assert.ok(o.rest.includes('--wait'))
 })
 
+// ---------- the second folder of a pair ----------
+test('the line that removes the second folder is not printed while a link in it leads out of it, but for one the engine made', () => {
+  const [repo, folder, packages] = [tmp('engine-repo-'), tmp('engine-second-'), tmp('engine-outside-')]
+  const junction = (to: string, at: string): void => fs.symlinkSync(to, at, 'junction')
+  fs.writeFileSync(path.join(packages, 'one.txt'), 'one')
+  fs.mkdirSync(path.join(folder, 'src'))
+  junction(path.join(folder, 'src'), path.join(folder, 'inside'))
+  junction(packages, path.join(folder, 'cache'))
+  const p = {
+    runId: 'en_x', runDir: repo, cwd: repo, how: 'returned', root: 'pair', outcome: { what: 'complete' }, next: 'nothing', failed: 0, result: {},
+    args: { folder, made: 'centimanus/build-x' }, results: new Map<string, unknown>([['a', null], ['b', { folder, linked: ['cache'] }]]),
+  } as unknown as Prior
+  assert.match(whatNow(p).join('\n'), /worktree remove /)
+  fs.mkdirSync(path.join(folder, 'lib'))
+  junction(packages, path.join(folder, 'lib', 'node_modules'))
+  for (const outcome of [{ what: 'complete' }, { what: 'parked' }, { what: 'stopped' }]) {
+    const said = whatNow({ ...p, outcome }).join('\n')
+    assert.ok(!said.includes('worktree remove'), said)
+    assert.ok(said.includes(`lib/node_modules leads to ${packages}`) && !said.includes('cache leads') && !said.includes('inside leads'), said)
+    assert.match(said, /take (?:it|them) off first/)
+  }
+  assert.deepEqual(fs.readdirSync(packages), ['one.txt'])
+})

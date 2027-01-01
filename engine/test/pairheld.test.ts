@@ -87,7 +87,8 @@ test("a commit of somebody else's on the step's branch is not built over, and no
 
 test("a check that breaks off with its own file's name in its error tells the builder neither the name nor the place", async () => {
   const names: Play = writes(checksText().replace('  assert.equal(joinedWithADash,', "  if (joinedWithADash === 'hello+world') throw new Error(`lost in ${import.meta.url} and ${import.meta.filename}`)\n  assert.equal(joinedWithADash,"))
-  const r = await pair({ plays: { checks: names, implementer: builds(GOOD.replace("join('-')", "join('+')")), fixer: () => ({ fail: 'enough' }) } })
+  // With a space in the folder's name, which an address of a file has in another form.
+  const r = await pair({ w: world(false, 'engine pair '), plays: { checks: names, implementer: builds(GOOD.replace("join('-')", "join('+')")), fixer: () => ({ fail: 'enough' }) } })
   const told = r.calls.at(-1)?.prompt ?? ''
   assert.match(told, /- D1\.1 broke off before its own assertion\. .*lost in the check and the check/)
   for (const secret of ['slug.pair', path.basename(r.w.dir) + path.sep, r.w.dir]) assert.ok(!told.includes(secret), `${secret} in ${told.slice(-400)}`)

@@ -1,14 +1,12 @@
 // What is not a pair's own: a person's changes in the step's folder, whatever is behind a link, and work that is paid
-// for and in no commit yet (pairsteps.ts, bring.ts, wave.ts). Real git and real `node --test`, stand-ins for both
+// for and in no commit yet (pairsteps.ts, bring.ts). Real git and real `node --test`, stand-ins for both
 // vendors. What is behind a link here is always another temporary folder.
 
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import type { Prior } from '../src/continue.ts'
 import { notAsLeft } from '../src/pairsteps.ts'
-import { whatNow } from '../src/wave.ts'
 import { GOOD, TEST, builds, headIn, keptClean, labels, pair, put, world, writes } from './pair-rig.ts'
 import type { Play, Ran } from './pair-rig.ts'
 import { sh, tmp } from './helpers.ts'
@@ -141,28 +139,7 @@ test('a file that cannot be taken out of a folder is said, with where its copy i
   assert.equal(read(r.runDir, 'left-1', 'open.xlsx'), 'a sheet')
 })
 
-test('the line that removes the second folder is not printed while a link in it leads out of it, but for one the engine made', () => {
-  const [repo, folder, packages] = [tmp('engine-repo-'), tmp('engine-second-'), outside()]
-  put(folder, 'src/a.mjs', 'a')
-  link(path.join(folder, 'src'), path.join(folder, 'inside'))
-  link(packages, path.join(folder, 'cache'))
-  const p = {
-    runId: 'en_x', runDir: repo, cwd: repo, how: 'returned', root: 'pair', outcome: { what: 'complete' }, next: 'nothing', failed: 0, result: {},
-    args: { folder, made: 'centimanus/build-x' }, results: new Map<string, unknown>([['a', null], ['b', { folder, linked: ['cache'] }]]),
-  } as unknown as Prior
-  assert.match(whatNow(p).join('\n'), /worktree remove /)
-  fs.mkdirSync(path.join(folder, 'lib'))
-  link(packages, path.join(folder, 'lib', 'node_modules'))
-  for (const outcome of [{ what: 'complete' }, { what: 'parked' }, { what: 'stopped' }]) {
-    const said = whatNow({ ...p, outcome }).join('\n')
-    assert.ok(!said.includes('worktree remove'), said)
-    assert.ok(said.includes(`lib/node_modules leads to ${packages}`) && !said.includes('cache leads') && !said.includes('inside leads'), said)
-    assert.match(said, /take (?:it|them) off first/)
-  }
-  assert.deepEqual(whole(packages), ['one.txt', 'sub', 'sub/two.txt'])
-})
-
-test('a check that was never in git and a head that is the same: nothing of a pair that goes well is left in the folder or unsaid', async () => {
+test('what who writes the checks left is in the log too, with where it is', async () => {
   const r = await pair({ plays: { checks: writes() } })
   assert.equal(r.result.head, headIn(r.w.dir))
   assert.match(r.logs, new RegExp(`the step's folder had changes that are in no commit\\. They are in \\S+draft-1 now, and it is as git knows it: ${TEST.replaceAll('.', '\\.')}`))
