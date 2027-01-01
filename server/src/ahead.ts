@@ -217,7 +217,7 @@ export interface AheadGo {
 // and the runs that its start comes to.
 type Yes = { version: number; files: Map<string, { digest: string; must: Omit<Must, 'well'> }> }
 type Ticket = Yes & { at: number; what: AheadWhat; look: AheadLook }
-type Launched = { step: string | null; run: string | null; out: boolean; opens: number | null; failed: boolean }
+type Launched = { step: string | null; run: string | null; out: boolean; opens: number | null }
 // A go-ahead at work. `again`: something happened while it looked, so it looks once more. `late`: a pull request is not
 // seen yet, by when the last engine that was to open one ended, and how often it has looked again for it.
 type Live = { s: Ahead; yes: Yes; looking: boolean; again: boolean; late: { end: number; tries: number } | null }
@@ -393,11 +393,11 @@ export function createAhead(o: AheadOptions): AheadGo {
   // The launches for a step of this build: its own, and for any other step those the person began here by hand. `opens`: since when its
   // engine has ended well, where it was to open a pull request. A run gone on from is a step's by the atlas alone.
   const launches = (s: Ahead): Launched[] => [
-    ...s.started.map((r) => ({ step: r.step, run: r.run, out: r.out, opens: coversIn(s, r.step).then === 'pr' ? r.ended : null, failed: false })),
-    ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program || s.started.some((r) => r.step === b.step?.id)) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null, failed: b.ended !== null && b.ended.code !== 0 }])),
+    ...s.started.map((r) => ({ step: r.step, run: r.run, out: r.ended === null, opens: coversIn(s, r.step).then === 'pr' ? r.ended : null })),
+    ...o.way.begun().flatMap((b) => (b.step && (b.step.project !== s.project || b.step.program !== s.program || s.started.some((r) => r.step === b.step?.id)) ? [] : [{ step: b.step?.id ?? null, run: b.run, out: b.ended === null, opens: b.then === 'pr' && b.ended?.code === 0 ? b.ended.at : null }])),
   ]
-  // `before`: the launches as this read of the atlas began. One that ended while it was read counts as out for it:
-  // the runs are read first and GitHub is asked after, so the two halves need not go together.
+  // `before`: the launches as this read of the atlas began. Where one has ended since, well or not, what it came to
+  // may not be in it, or only in part: the runs are read first and GitHub is asked after. So it is read once more.
   function judge(g: Live, a: WorkProgramAnswer, before: Launched[]): Turn {
     const { s, yes, late: was } = g
     g.late = null
@@ -406,12 +406,14 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (isTheirs(keptOrNull(), s)) return { is: 'stop', step: null, why: 'another inbox on this machine has begun a go-ahead since' }
     if (a.view.version !== yes.version) return { is: 'stop', step: null, why: 'the program was written anew since your yes' }
     const steps = s.look.steps.map((x) => x.step)
-    // One begun by hand that ended badly while this was read: what it came to is not in it, so it is read once more.
-    const failed = launches(s).find((l) => l.failed && l.step !== null && steps.includes(l.step) && before.some((b) => b.out && b.step === l.step && b.run === l.run))
-    if (failed) return (g.again = true), { is: 'not known', why: `${failed.step}: its run ended as this was read` }
     s.left = steps.filter((id) => a.view.steps.find((x) => x.step === id)?.eligibility.kind !== 'done')
+    const stepOf = (l: Launched): string | undefined => l.step ?? a.view.steps.find(({ evidence: { runs } }) => runs.known && runs.value.some((r) => r.run === l.run))?.step
+    // One of which the atlas does not know the step yet may be of these.
+    const mayBeOurs = (step: string | undefined): boolean => step === undefined || steps.includes(step)
+    const ended = launches(s).find((l) => !l.out && mayBeOurs(stepOf(l)) && !before.some((b) => !b.out && b.step === l.step && b.run === l.run))
+    if (ended) return (g.again = true), late ? { is: 'time' } : { is: 'not known', why: `${stepOf(ended) ?? `run ${ended.run}`}: its run ended as this was read` }
     const all = [...before, ...launches(s)].flatMap((l) => {
-      const step = l.step ?? a.view.steps.find(({ evidence: { runs } }) => runs.known && runs.value.some((r) => r.run === l.run))?.step
+      const step = stepOf(l)
       return step === undefined ? [] : [{ ...l, step }]
     })
     const young = all.filter((l) => steps.includes(l.step) && l.opens !== null && now() >= l.opens && now() < l.opens + GRACE_MS && noPull(a.view, l.step))
@@ -423,6 +425,9 @@ export function createAhead(o: AheadOptions): AheadGo {
     if (late && t.is !== 'stop' && t.is !== 'done') return { is: 'time' }
     if (t.is !== 'start') return t
     if (s.started.some((r) => r.step === t.step)) return { is: 'stop', step: t.step, why: `${t.step}: it was started once by this go-ahead, and now reads as never started` }
+    // A run that has just ended counts whole until what it paid is read, and that is no reason to stop.
+    const reads = s.started.find((r) => r.out && r.ended !== null)
+    if (reads) return { is: 'not known', why: `${reads.step}: what its run paid is being read` }
     const { most } = coversIn(s, t.step)
     const has = Math.max(0, s.look.cap - used(s.started))
     return most <= has ? t : { is: 'stop', step: t.step, why: `${t.step} is next and can take ${most} paid calls, and ${has} of the ${s.look.cap} are left` }
@@ -494,9 +499,10 @@ export function createAhead(o: AheadOptions): AheadGo {
   async function over(g: Live, r: AheadStarted, e: { pid: number; exited: Promise<number | null> }): Promise<void> {
     const { s, yes } = g
     const code = await e.exited
+    r.ended = now()
     if (code !== 0) end(s, 'stop', `${r.step}: ${r.run === null ? 'its engine' : `run ${r.run}`} did not come to complete`, r.step)
     const paid = r.run === null ? null : await paidBy(o.data, { pid: e.pid, at: r.at, run: r.run }, { ...(yes.files.get(r.step) as { must: Omit<Must, 'well'> }).must, well: code === 0 })
-    Object.assign(r, { out: false, ended: now() })
+    r.out = false
     if (paid) r.spent = paid.calls + Math.min(coversIn(s, r.step).small, paid.runs)
     changed(s)
     if (code === 0) void tick(g)

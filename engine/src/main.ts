@@ -259,9 +259,9 @@ import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
-import { fallbackOf, pathsOf, roomNow, treeOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, pathsOf, roomForCall, treeOf, vendorsIn } from './preflight.ts'
 import { lookNow } from './post.ts'
-import { look, ruleFor, run } from './runtime.ts'
+import { HOLD_MAX_MS, look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
 import { commitModeOf, isBriefScript, readOnlyBrief, webBrief } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
@@ -1207,7 +1207,8 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const after = p.limits.claude.budget.pingAfterMin
   // By the time the start may be made, not only by now: what was not said here is not to be paid there.
   const ping = p.spec.guard.ping && (c.claude || fallsToPing(p.spec.seatMap)) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
-  const rooms = new Map([...(review ? vendorsIn(review.seatMap).map((v) => [v, roomNow(v, isLive(v) ? codexNow() : had, review.seatMap, p.spec.guard.data, now)] as const) : []), ...vendorsIn(c.seatMap).flatMap((v) => (c[v] ? [[v, c[v]] as const] : []))])
+  const roomIn = (map: SeatMap) => (v: Vendor) => [v, roomForCall(v, isLive(v) ? codexNow() : had, map, p.spec.guard.data, now, HOLD_MAX_MS)] as const
+  const rooms = new Map([...(review ? vendorsIn(review.seatMap).map(roomIn(review.seatMap)) : []), ...vendorsIn(c.seatMap).filter((v) => c[v]).map(roomIn(c.seatMap))])
   const out: Look = {
     // By this launch's own call alone: what is said of the runs after it is no word on this one.
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,

@@ -166,6 +166,11 @@ test('what would stop the review later is a problem now, and a start with one pa
   assert.ok(waits.notes.some((n) => /has no room now, and waits for it once the wave is complete/.test(n)), waits.notes.join('\n'))
   // As a field it is said of the review's vendor too: that has a seat.
   for (const l of [seen, waits]) assert.deepEqual(l.room.map((v) => [v.vendor, v.ok]), [['claude', true], ['codex', false]])
+  // And as the note says it: with less left than one call is allowed, too.
+  seams.codexLimits = () => limits(Date.now(), 81, 10)
+  const tight = await look(s, waveCommand, [...s.argv, '--builds', 'claude-only'])
+  assert.ok(tight.notes.some((n) => /has no room now, and is refused if it has none once the wave is complete/.test(n)), tight.notes.join('\n'))
+  assert.deepEqual(tight.room.map((v) => [v.vendor, v.ok, v.why]), [['claude', true, null], ['codex', false, "Codex's five-hour window is at 81 percent, and a call is allowed 20 points"]])
 })
 
 test('a start whose review is not the one that was looked at is refused: its script, plan, vendor, cap and destination', async () => {

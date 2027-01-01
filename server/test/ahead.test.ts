@@ -778,6 +778,76 @@ test('a run that did not come to complete ends it before what that paid is read:
   ended(r, 'stop', /did not come to complete$/, 'a')
 })
 
+// The last read before the start of b already has what the run of a came to, and its engine ends well as that is out.
+for (const [who, by] of [['its own run', 'own'], ['a run begun by hand', 'hand']] as const) for (const [what, red] of [['its review is not known', false], ['its pull request is red', true]] as const) {
+  test(`${who} ends well while the last read before another start is out, and ${what}: that start is not made, also while what was paid is read`, async (t) => {
+    const r = rig(t, { steps: [step('a'), step('b')], cap: 3 })
+    let ticket: string | undefined
+    if (by === 'hand') {
+      const l = await r.go.look({ key: KEY, what: { step: { project: 'example', program: 'site', id: 'a' } } })
+      ;({ ticket } = await r.looked())
+      assert.ok(l.ok && l.ticket && (await r.go.start({ key: KEY, ticket: l.ticket })).ok)
+    }
+    r.world.ask = (args) => {
+      if (args.at(-1) === '--show' && args.some((x) => x.endsWith('example-b-b'))) {
+        r.world.runs.a = [other('en_revw00000001', { isReview: true, what: red ? known('complete') : { known: false, why: 'its result is torn' } })]
+        r.world.prs = [open(9, 'b-a')]
+        r.world.standings = red ? { 9: failing(['server tests']) } : {}
+      }
+      return null
+    }
+    const real = fs.promises.readFile
+    let read = (): void => {}
+    const held = new Promise<void>((res) => (read = res))
+    await atTheLast(r, async () => {
+      const [a] = r.outs
+      assert.ok(a)
+      r.pay(a.run, 2)
+      t.mock.method(fs.promises, 'readFile', async (...args: Parameters<typeof real>) => (await held, real(...args)))
+      a.exit(0)
+      await new Promise((res) => setImmediate(res))
+    }, ticket)
+    assert.equal(r.seen.starts.length, 1, 'only a was started')
+    read()
+    await r.settled()
+    assert.equal(r.seen.starts.length, 1, 'and so it stays')
+    if (red) return ended(r, 'stop', /^pull request #9 for a cannot be merged: .*its checks failed/, 'a')
+    assert.deepEqual([r.state().live, r.state().unknown?.why], [true, 'a: pull request #9 is open, and whether its newest review approved it is not known'])
+  })
+}
+
+test('a run that ends well counts whole until what it paid is read, and the next one that would fit after is not refused for it', async (t) => {
+  const r = rig(t, { steps: [step('a'), step('b')], cap: 3 })
+  const { ticket } = await r.looked({ cap: 5 })
+  const real = fs.promises.readFile
+  let read = (): void => {}
+  const held = new Promise<void>((res) => (read = res))
+  let go = (): void => {}
+  let there = false
+  r.world.ask = (args) => {
+    if (args.at(-1) !== '--show' || !args.some((x) => x.endsWith('example-b-a'))) return null
+    // From here on every read of the atlas is held once a is at work.
+    r.world.read = () => (r.outs.length === 0 || there ? undefined : ((there = true), new Promise((res) => (go = res))))
+    return null
+  }
+  assert.ok((await r.ahead.start({ key: KEY, ticket })).ok)
+  await r.until('no read with a at work', () => there)
+  const [a] = r.outs
+  assert.ok(a)
+  r.pay(a.run, 1)
+  r.world.runs.a = [other(a.run, { what: known('complete') })]
+  r.world.prs = [open(9, 'b-a')]
+  t.mock.method(fs.promises, 'readFile', async (...args: Parameters<typeof real>) => (await held, real(...args)))
+  a.exit(0)
+  await new Promise((res) => setImmediate(res))
+  go()
+  await new Promise((res) => setTimeout(res, 50))
+  assert.deepEqual([r.state().live, r.started(), r.state().unknown?.why], [true, ['a'], 'a: what its run paid is being read'])
+  read()
+  await r.until('b was not started', () => r.started().length === 2)
+  assert.deepEqual([r.started(), r.state().started[0]?.spent], [['a', 'b'], 1])
+})
+
 test('after its time nothing is started, what runs is left to finish, and the time is by the clock at the go', async (t) => {
   const r = rig(t)
   const { look, ticket } = await r.looked({ hours: 2 })

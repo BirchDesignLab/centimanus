@@ -148,8 +148,9 @@ export type Look = {
   problems: string[]
   notes: string[]
   notChecked: string[]
-  // Whether each vendor with a seat, in the run or in the review after it, has room now, by the check of a launch
-  // and whatever --wait says. `until`: when its window resets, in ms, where that is known.
+  // Whether each vendor with a seat, in the run or in the review after it, has room now: by the check of a launch,
+  // whatever --wait says, and with what one call is allowed left, so that the first call does not wait. `until`: when
+  // its window resets, in ms, where that is known.
   room: Array<{ vendor: Vendor; ok: boolean; why: string | null; until: number | null }>
 }
 

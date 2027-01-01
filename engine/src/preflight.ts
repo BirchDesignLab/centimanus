@@ -16,7 +16,7 @@ import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveC
 import { git, landing, nearest, realOf, within } from './paths.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
-import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
+import { ROOM_DEFAULTS, admit, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignIn, SignInOptions } from './seats/room.ts'
 import { MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
@@ -404,6 +404,18 @@ export function roomNow(vendor: Vendor, limits: Limits | null, map: SeatMap, dat
   const f = inForce(readLimits(limitsFile(data))[vendor], s)
   const origin = { vendor, from: f.from }
   return isLive(vendor) ? codexRoom(limits, now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, origin) : claudeRoom(limits, now, f.budget, origin)
+}
+
+// The same for one call of that launch, which the run asks before each: what a call is allowed is left too. Else it
+// would start and then wait. The calls that are out now are not counted, since they come back. Where the reset is
+// further off than a run waits, a vendor's seats go to the fallback that the map names, so that is no reason.
+export function roomForCall(vendor: Vendor, limits: Limits | null, map: SeatMap, data: string, now: number, longest: number): Room {
+  const room = roomNow(vendor, limits, map, data, now)
+  if (!room.ok) return room
+  const f = inForce(readLimits(limitsFile(data))[vendor], map[vendor])
+  const a = admit(VENDORS[vendor].name, limits, 0, now, f.budget, { vendor, from: f.from })
+  if (a.ok || (a.until !== null && a.until - now > longest && fallbackOf(map, vendor))) return room
+  return { ...room, ok: false, why: a.why, plain: a.plain, fix: a.fix, ...(a.until === null ? {} : { until: a.until }) }
 }
 
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {

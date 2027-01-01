@@ -137,10 +137,24 @@ test('whether each vendor with a seat has room now is a field of the look, with 
   assert.deepEqual((await lookAt(c, briefCommand, [...on, '--fallback'])).room, [{ vendor: 'claude', ok: true, why: null, until: null }])
   keepClaudeLimits(c.r.data, full())
   assert.deepEqual((await lookAt(c, briefCommand, [...flags(c), '--wait'])).room, [{ ...none, vendor: 'claude', why: "Claude's five-hour window is at 99 percent, over 90" }])
-  // What the machine's own setting allows is what holds.
-  fs.writeFileSync(limitsFile(c.r.data), JSON.stringify({ codex: { fiveHourMax: 100 } }))
+  // What the machine's own settings allow is what holds.
+  fs.writeFileSync(limitsFile(c.r.data), JSON.stringify({ codex: { fiveHourMax: 100, reserve: 1 } }))
   assert.deepEqual((await lookAt(c, briefCommand, on)).room, [{ vendor: 'codex', ok: true, why: null, until: null }])
   assert.deepEqual((await lookAt(world({ codex: () => null }), briefCommand, on)).room, [{ vendor: 'codex', ok: false, why: 'Codex has written no figures for its limits on this machine', until: null }])
+})
+
+test('a vendor under its limit has no room in the look where less is left than one call is allowed: a start would go, and its first call would wait', async () => {
+  const at = Date.now()
+  const on = (c: ReturnType<typeof world>) => [c.brief, '--repo', c.r.dir, '--cap', '3', '--on', 'codex']
+  const tight = world({ codex: () => limits(at, 81, 10) })
+  const seen = await lookAt(tight, briefCommand, on(tight))
+  assert.deepEqual([seen.problems, seen.room.map((v) => [v.vendor, v.ok, v.why])], [[], [['codex', false, "Codex's five-hour window is at 81 percent, and a call is allowed 20 points"]]])
+  assert.ok((seen.room[0]?.until as number) > at)
+  // It opens later than a run waits: with a fallback its first call goes there.
+  const week = world({ codex: () => limits(at, 10, 85) })
+  fs.writeFileSync(limitsFile(week.r.data), JSON.stringify({ codex: { weeklyReserve: 20 } }))
+  assert.deepEqual((await lookAt(week, briefCommand, on(week))).room.map((v) => [v.vendor, v.ok]), [['codex', false]])
+  assert.deepEqual((await lookAt(week, briefCommand, [...on(week), '--fallback'])).room.map((v) => [v.vendor, v.ok]), [['codex', true]])
 })
 
 test('a checkout that does not ignore its run folders is no problem, since the start adds the rule: the look only says so', async () => {

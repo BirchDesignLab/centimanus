@@ -147,10 +147,10 @@
     "repo": "<repo>",
     "branch": "main",
     "head": "<head>",
-    "cap": 3,
     "follows": null,
     "then": null,
     "wait": false,
+    "cap": 3,
     "seats": [
      "seats: the brief's own seat map; cap: 3 paid attempts",
      "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
@@ -162,7 +162,15 @@
      "Codex's five-hour window is at 95 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96). It resets at <time>: add --wait to start now and let the first Codex call wait for it"
     ],
     "notes": [],
-    "notChecked": []
+    "notChecked": [],
+    "room": [
+     {
+      "vendor": "codex",
+      "ok": false,
+      "why": "Codex's five-hour window is at 95 percent, over 90",
+      "until": "<time>"
+     }
+    ]
    }
   ],
   "programs": []
@@ -177,10 +185,10 @@
     "repo": "<repo>",
     "branch": "main",
     "head": "<head>",
-    "cap": 3,
     "follows": null,
     "then": null,
     "wait": false,
+    "cap": 3,
     "seats": [
      "seats: the brief's own seat map; cap: 3 paid attempts",
      "limits in force: Claude five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
@@ -190,6 +198,14 @@
     "notes": [],
     "notChecked": [
      "Nothing is known of Claude's windows: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show"
+    ],
+    "room": [
+     {
+      "vendor": "claude",
+      "ok": true,
+      "why": null,
+      "until": null
+     }
     ]
    }
   ],
