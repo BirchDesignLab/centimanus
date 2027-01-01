@@ -11,6 +11,7 @@ import { createReads } from '../src/reads.ts'
 import { cutRun, RUN_SLICE_MS } from '../src/run.ts'
 import { createRuns, summary } from '../src/runs.ts'
 import { Store } from '../src/store.ts'
+import type { Spec } from './engine-runs-fixture.ts'
 import { agentOf, asStoodAt, BUILDER, CHECKER, CLAUDE, CLAUDE_USAGE, CODEX_USAGE, journalOf, launchRun, s, T, W0, waveRun } from './engine-runs-fixture.ts'
 
 test("a retry's stream belongs only to the attempt that started in the shared folder", () => {
@@ -455,4 +456,56 @@ test("a cut before the run's end has the calls' points and not the run's own fig
   }
   assert.equal(cutRun(run, s(94)).books?.vendors.find((v) => v.vendor === 'codex')?.run, null)
   assert.deepEqual(cutRun(run, s(95)).books?.vendors.find((v) => v.vendor === 'codex')?.run, { fiveHour: 7, weekly: 1, readings: 3, reset: true })
+})
+
+// Task 1 of the run endings (12-31): the lines are the engine's own (engine/src/runtime.ts RunEnd, the writes
+// of run_end and agent_end).
+const endedWith = (close: Record<string, unknown>, agent: Record<string, unknown> = { ok: true }) => {
+  const lines: Spec[] = [
+    { at: W0, type: 'run_start', runId: 'en_x', script: 'x.js', cap: 4, pid: 1 },
+    { at: s(1), type: 'agent_reserved', key: 'a', trail: 'x', label: 'builder', phase: 'P', seat: 'claude', attempt: 1, outDir: 'C:/run/agents/01' },
+    { at: s(1), type: 'agent_start', key: 'a', attempt: 1, pid: 2 },
+    { at: s(2), type: 'agent_end', key: 'a', attempt: 1, ms: 1000, usageKnown: false, ...agent },
+    { at: s(3), type: 'run_end', ...close },
+  ]
+  return { lines, run: buildEngineRun({ id: 'en_x', journal: journalOf(lines), outputs: {}, goneAt: null, now: s(10) }) }
+}
+
+test("a run's status follows how it ended, and one ended in a way not known, or none, is failed", () => {
+  // The old fallback said completed for these: an end that cannot be read is not a success.
+  const want: Array<[Record<string, unknown>, string]> = [
+    [{ how: 'returned' }, 'completed'],
+    [{ how: 'threw' }, 'failed'],
+    [{ how: 'precondition' }, 'failed'],
+    [{ how: 'capped' }, 'failed'],
+    [{ how: 'interrupted' }, 'killed'],
+    [{ how: 'broke', error: 'the engine broke: x' }, 'failed'],
+    [{ how: 'unkept', error: "the script's result could not be kept: x" }, 'failed'],
+    [{ how: 'vanished' }, 'failed'],
+    [{}, 'failed'],
+  ]
+  for (const [close, status] of want) assert.equal(endedWith(close).run.status, status, JSON.stringify(close))
+})
+
+test('endedWhy is the reason of the end, and null for an empty or no reason, and before the end in a cut', () => {
+  const { run } = endedWith({ how: 'interrupted', reason: 'Claude has no room' })
+  assert.equal(run.endedWhy, 'Claude has no room')
+  assert.equal(endedWith({ how: 'interrupted', reason: '' }).run.endedWhy, null)
+  assert.equal(endedWith({ how: 'interrupted' }).run.endedWhy, null)
+  assert.equal(endedWith({ how: 'interrupted', reason: 5 }).run.endedWhy, null)
+  assert.equal(cutRun(run, s(2)).endedWhy, null)
+  assert.equal(cutRun(run, s(3)).endedWhy, 'Claude has no room')
+})
+
+test('an agent the engine could not end is unended in the picture, and a cut before its end does not know it', () => {
+  const { run } = endedWith({ how: 'returned' }, { ok: false, unended: true })
+  assert.equal(agentOf(run, 'builder').unended, true)
+  assert.equal(agentOf(cutRun(run, s(1)), 'builder').unended, false)
+  assert.equal(agentOf(cutRun(run, s(2)), 'builder').unended, true)
+  for (const other of [{ ok: false }, { ok: false, unended: false }, { ok: false, unended: 'true' }, { ok: true }]) assert.equal(agentOf(endedWith({ how: 'returned' }, other).run, 'builder').unended, false, JSON.stringify(other))
+})
+
+test('an unended agent is one more thing to look at, beside its failing', () => {
+  assert.equal(summary(endedWith({ how: 'returned' }, { ok: false }).run).toLookAt, 1)
+  assert.equal(summary(endedWith({ how: 'returned' }, { ok: false, unended: true }).run).toLookAt, 2)
 })

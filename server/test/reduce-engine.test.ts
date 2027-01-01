@@ -135,7 +135,7 @@ test('a review whose result could not be read asks for the developer and says so
   assert.deepEqual([s.status, s.need?.headline], ['waiting', 'Not approved: a fresh review is needed'])
   assert.ok(s.need?.detail.startsWith(problem))
   // An inbox that kept rows made by older rules would not show it: the version says to make them again.
-  assert.equal(REDUCER_VERSION, 11)
+  assert.equal(REDUCER_VERSION, 12)
 })
 
 test('an approval without its artifact is never shown as complete: it asks for a fresh review and says the reason', () => {
@@ -285,4 +285,88 @@ test('what a launch was to do once complete is kept: a pull request where a revi
   assert.equal(then({ plan: 'p.md', goesOn: true, review: 'npm run engine -- review --repo r' }), 'pr')
   assert.equal(then({ plan: 'p.md', goesOn: true }), 'not said')
   for (const none of [undefined, null, {}, { goesOn: false }, { review: '' }, { review: 7 }, 'x']) assert.equal(then(none), null, JSON.stringify(none))
+})
+
+// The endings of task 1 (12-31). The lines are the engine's own, as engine/src/runtime.ts writes them:
+// the type RunEnd and the writes of run_end, agent_end and step_end.
+const failureOf = (s: SessionState) => {
+  assert.equal(s.need?.kind, 'failure')
+  return s.need!
+}
+
+test('the engine broke: headed by its first line, with its own opening words taken off, and the whole error as the detail', () => {
+  const s = run(start, end('broke', { error: 'the engine broke: disk full\nat write' }))
+  assert.equal(s.engine?.how, 'broke')
+  assert.equal(failureOf(s).headline, 'The engine broke: disk full')
+  assert.equal(s.need?.detail, 'the engine broke: disk full\nat write')
+  assert.equal(s.lastMessage, 'The engine broke: disk full')
+  assert.equal(s.status, 'waiting')
+  assert.equal(run(start, end('broke', { error: 'no opening words' })).need?.headline, 'The engine broke: no opening words')
+  assert.equal(run(start, end('broke')).need?.headline, 'The engine broke: no reason given')
+})
+
+test("a result that could not be kept: headed so, with the engine's opening words taken off", () => {
+  const s = run(start, end('unkept', { error: "the script's result could not be kept: EPERM\nmore" }))
+  assert.equal(s.engine?.how, 'unkept')
+  assert.equal(failureOf(s).headline, 'The script returned, but its result could not be kept: EPERM')
+  assert.equal(s.need?.detail, "the script's result could not be kept: EPERM\nmore")
+  assert.equal(run(start, end('unkept', { error: 'plain' })).need?.headline, 'The script returned, but its result could not be kept: plain')
+  assert.equal(run(start, end('unkept')).need?.headline, 'The script returned, but its result could not be kept: no reason given')
+})
+
+test('an end this inbox does not know is a failure that says so, and stays threw in the state', () => {
+  const s = run(start, end('vanished', { error: 'why' }))
+  assert.equal(s.engine?.how, 'threw')
+  assert.equal(failureOf(s).headline, 'Ended in a way this inbox does not know: vanished')
+  assert.equal(s.need?.detail, "why\n\nThe engine may be newer than the inbox. Read the run's journal.")
+  const none = run(start, ['run_end', {}])
+  assert.equal(failureOf(none).headline, 'Ended without saying how')
+  assert.equal(none.need?.detail, "The engine may be newer than the inbox. Read the run's journal.")
+  assert.equal(failureOf(run(start, end('threw', { error: 'boom' }))).headline, 'The script failed: boom')
+})
+
+const CLEAR = (n: string): string => `The engine could not end: ${n}. Its checkout may still be held. See it with: npm run engine -- clear ${RUN}`
+
+test('a call the engine could not end is named by its label, and one of a retry names its own', () => {
+  const s = run(start, reserved('k1', 'review', 1), ended('k1', 1), reserved('k1', 'review', 2), reserved('k2', 'gate'), ['agent_end', { key: 'k1', attempt: 2, ok: false, unended: true }], ['agent_end', { key: 'zz', attempt: 1, ok: false, unended: true }])
+  assert.deepEqual(s.engine?.unended, ['review', 'agent'])
+  assert.deepEqual(run(start).engine?.unended, [])
+})
+
+test('a step the engine could not end is named, or called step', () => {
+  const s = run(start, ['step_end', { key: 's1', name: 'push', ms: 5, output: null, known: false, unended: true }], ['step_end', { key: 's2', ms: 5, unended: true }])
+  assert.deepEqual(s.engine?.unended, ['push', 'step'])
+})
+
+test('only unended true counts', () => {
+  const s = run(start, reserved('k1', 'a'), reserved('k2', 'b'), ['agent_end', { key: 'k1', attempt: 1, ok: false, unended: false }], ['agent_end', { key: 'k2', attempt: 1, ok: false, unended: 'true' }], ['step_end', { key: 's', name: 'x', unended: 1 }], end('returned'))
+  assert.deepEqual(s.engine?.unended, [])
+  assert.equal(s.need, null)
+})
+
+test('an end that asked nothing, after one process was left, is a failure that says one may still run', () => {
+  const left = ['agent_end', { key: 'k1', attempt: 1, ok: false, unended: true }] as Step
+  const done = run(start, reserved('k1', 'builder'), left, end('returned', { next: 'nothing', outcome: { what: 'complete' } }))
+  assert.equal(failureOf(done).headline, 'Complete, but one process may still be running')
+  assert.equal(done.lastMessage, 'Complete, but one process may still be running')
+  assert.equal(done.need?.detail, CLEAR('builder'))
+  assert.equal(done.status, 'waiting')
+  assert.deepEqual([done.engine?.what, done.engine?.next], ['complete', 'nothing'])
+  const dev = run(start, reserved('k1', 'builder'), left, end('interrupted'))
+  assert.equal(failureOf(dev).headline, 'Ended by the developer, but one process may still be running')
+  const two = run(start, reserved('k1', 'builder'), left, ['step_end', { key: 's', name: 'push', unended: true }], end('returned'))
+  assert.equal(failureOf(two).headline, 'The script returned, but 2 processes may still be running')
+  assert.equal(two.need?.detail, CLEAR('builder, push'))
+})
+
+test('an end that already asks keeps its kind and headline, and the detail gets a paragraph', () => {
+  const left = ['agent_end', { key: 'k1', attempt: 1, ok: false, unended: true }] as Step
+  const capped = run(start, reserved('k1', 'builder'), left, end('capped'))
+  assert.equal(capped.need?.headline, 'Ended at its cap of 12 paid attempts')
+  assert.match(capped.need?.detail ?? '', /Its script did not finish and returned nothing\.\n\nThe engine could not end: builder\. Its checkout/)
+  assert.equal(capped.need?.detail.endsWith(CLEAR('builder')), true)
+  const stop = run(start, reserved('k1', 'builder'), left, end('returned', { next: 'answer', outcome: { what: 'stopped', problem: 'p' } }))
+  assert.equal(stop.need?.kind, 'question')
+  assert.equal(stop.need?.detail, `p\n\nAnswer it: run again with the same args and every answer so far, this one added.\n\n${CLEAR('builder')}`)
+  assert.deepEqual([stop.engine?.what, stop.engine?.next], ['stopped', 'answer'])
 })

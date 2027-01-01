@@ -352,7 +352,7 @@ export function stateOf(wake: RunWake | null, sessionEndedAt: number | null, las
 }
 
 // What an agent has not yet said: its result and, for an engine seat, its refusals.
-export const NOTHING_BACK = { outcome: null, fails: null, of: null, what: null, asks: 0, wants: 0, held: null, denials: null } as const
+export const NOTHING_BACK = { outcome: null, fails: null, of: null, what: null, asks: 0, wants: 0, held: null, denials: null, unended: false } as const
 
 function cleanStops(v: unknown): RunStop[] {
   const out: RunStop[] = []
@@ -434,6 +434,7 @@ export function buildRun(input: RunInput): Run {
     source: 'workflow',
     openedAt: null,
     how: null,
+    endedWhy: null,
     name: wake?.name ?? null,
     nameAt: wake?.at ?? null,
     ...run,
@@ -560,6 +561,7 @@ export function cutRun(run: RunPicture, at: number): RunPicture {
     source: src.source === 'engine' ? 'engine' : 'workflow',
     openedAt,
     how: wakeKnown && typeof src.how === 'string' ? src.how : null,
+    endedWhy: wakeKnown && typeof src.endedWhy === 'string' && src.endedWhy ? src.endedWhy : null,
     name: wake?.name ?? null,
     nameAt: wake?.at ?? null,
     ...stateOf(wake, sessionEndedAt !== null && sessionEndedAt <= t ? sessionEndedAt : null, lastWordAt, saidSinceOf(agents, startedAt), t),
