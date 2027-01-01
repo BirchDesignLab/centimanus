@@ -197,7 +197,7 @@ export function ReviewStep({ at, step, review, onChanged }: { at: At; step: stri
     <section className="go" aria-label="Review the branch">
       {review && (
         <>
-          <p className="build__text">Its work is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is pushed and a pull request is opened.</p>
+          <p className="build__text">Its wave is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is pushed and a pull request is opened.</p>
           {asks && (
             <>
               <p className="build__text">Who built this branch cannot be told from its runs.{review.builds && ` By the program, ${vendorName(review.builds)} builds this step.`} The one that does not review makes the fixes.</p>

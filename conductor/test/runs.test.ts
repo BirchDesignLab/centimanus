@@ -95,7 +95,7 @@ test('a run that came out complete: ended, how, what, no asks, no owner (livenes
   const id = w.id(1)
   w.journal(w.register(id), [start(id), complete])
   assert.deepEqual(runsOf(runsFor(w.repo, { data: w.data, isAlive: NEVER })), [
-    { runId: id, ended: { known: true, value: true }, how: { known: true, value: 'returned' }, what: { known: true, value: 'complete' }, asks: { known: true, value: [] }, ownerAlive: { known: true, value: false }, next: { known: true, value: 'nothing' }, stopPoint: { known: true, value: null } },
+    { runId: id, ended: { known: true, value: true }, how: { known: true, value: 'returned' }, what: { known: true, value: 'complete' }, asks: { known: true, value: [] }, ownerAlive: { known: true, value: false }, next: { known: true, value: 'nothing' }, stopPoint: { known: true, value: null }, isWave: true },
   ])
 })
 
@@ -400,6 +400,15 @@ test('which args a review goes on with: the same at the head they name, new ones
   assert.deepEqual(way({}, { result: undefined }), ['either', null])
   assert.deepEqual(way({}, { args: undefined }), ['new', null], 'no args kept, and nothing else to tell by')
   assert.deepEqual(way({ head: 'ab'.repeat(20) }, { args: { head: 'AB'.repeat(20) } }), ['same', null], 'a head is the same in capitals')
+})
+
+test('a run of a wave is marked as one, by the name that the run wrote, also while it has no end; no other run is', () => {
+  assert.equal(reviewed({ script: 'sdd-wave.js' }).isWave, true)
+  assert.equal(reviewed({ script: 'mine.js', trail: 'sdd-wave' }).isWave, true)
+  for (const script of ['brief.js', 'branch-review.js', 'sdd-task.js']) assert.ok(!('isWave' in reviewed({ script })))
+  const w = world()
+  w.journal(w.register(w.id(1)), [start(w.id(1), { script: 'sdd-wave.js' })])
+  assert.equal(first(runsFor(w.repo, { data: w.data, isAlive: () => false })).isWave, true)
 })
 
 test('a branch review is marked as one however it ended, or while it has not; no other run is', () => {

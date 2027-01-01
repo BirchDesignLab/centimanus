@@ -389,7 +389,7 @@ test('a red step shows each failed check as a link and both commands; an answer 
 const HEAD = 'a'.repeat(40)
 const WAVE = { id: 'a', kind: 'wave', tasks: '1', branch: 'b-a', cap: 9, builds: 'codex' }
 const over = (more: Partial<Run> = {}): Run => run(RUN, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...more })
-const UNREVIEWED: With = { steps: [WAVE], plan: 'C:/plans/p.md', runs: { a: [over()] }, tips: { 'b-a': HEAD } }
+const UNREVIEWED: With = { steps: [WAVE], plan: 'C:/plans/p.md', runs: { a: [over({ isWave: true })] }, tips: { 'b-a': HEAD } }
 const RED = failing(['unit'], { head: HEAD })
 const box = (act: string): string => JSON.stringify([act, 'example', 'site', 'a'])
 
@@ -421,7 +421,7 @@ test("a complete wave's branch is reviewed from its step; one that is approved s
   assert.match(d, /npm run engine -- review --repo C:\/work\/example-b-a --plan C:\/plans\/p\.md --cap 8 --then pr/)
   await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
   assert.match(await b.detail(UNREVIEWED), />Review the branch, at most 8 paid calls</)
-  const approved = await b.detail({ ...UNREVIEWED, runs: { a: [over({ runId: 'en_review', isReview: true, commits: { head: HEAD, all: [HEAD] }, approval: { sha: HEAD, base: HEAD, sliced: false, held: true } }), over()] } })
+  const approved = await b.detail({ ...UNREVIEWED, runs: { a: [over({ runId: 'en_review', isReview: true, commits: { head: HEAD, all: [HEAD] }, approval: { sha: HEAD, base: HEAD, sliced: false, held: true } }), over({ isWave: true })] } })
   assert.match(approved, /not reviewed from here: engine runs: review en_review approved/)
   assert.match(approved, /engine -- outgoing --repo C:\/work\/example-b-a<.*git -C C:\/work\/example push --no-follow-tags.*gh pr create --base main --head b-a</s)
   assert.doesNotMatch(approved, /Look first|engine -- review/)

@@ -191,7 +191,7 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
       program: TIDE,
       prs: [{ ...pr('tide-log', 21, 'charts', 'OPEN'), url: 'https://github.com/example/tide-log/pull/21', headRefOid: HEAD }],
       tip: HEAD,
-      runs: { charts: [run('en_democharts1', {})], sync: [run('en_demosync1', {})] },
+      runs: { charts: [run('en_democharts1', {})], sync: [run('en_demosync1', { isWave: true })] },
       statements: [],
     },
   ]

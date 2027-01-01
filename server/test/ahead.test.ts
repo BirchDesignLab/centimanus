@@ -197,7 +197,7 @@ test('what may be mended or reviewed from the page is still a stop: a go-ahead d
   const wave = { id: 'a', kind: 'wave', tasks: '1', branch: 'b-a', cap: 9, builds: 'codex', then: 'pr' }
   const cases: [Record<string, unknown>, (r: Rig) => void, 'mend' | 'review'][] = [
     [step('a'), (r) => ((r.world.prs = [open(7, 'b-a')]), (r.world.standings = { 7: failing(['unit'], { head: HEAD }) })), 'mend'],
-    [wave, (r) => (r.world.runs = { a: [other('en_wave00000001', { what: known('complete') })] }), 'review'],
+    [wave, (r) => (r.world.runs = { a: [other('en_wave00000001', { isWave: true, what: known('complete') })] }), 'review'],
   ]
   for (const [s, set, which] of cases) {
     const r = rig(t, { steps: [s], plan: 'yes', cap: 9 })

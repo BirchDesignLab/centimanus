@@ -341,6 +341,14 @@ test('queue: a ruling several steps are ready but for is one item with the steps
   assert.deepEqual(rule?.kind === 'ruling' && rule.steps, ['W3', 'W4'])
 })
 
+test('a run that is complete after a wave that is not says that its work may not all be there, and no pull request is asked for as if it were', () => {
+  const capped = run('en_w', { isWave: true, how: known('capped') })
+  const of = (...runs: Run[]): string => at(stateOf(small, facts({ runs: { A: runs } })), 'A').reason
+  assert.equal(of(run('en_b'), capped), 'run en_b finished, and the newest run of its wave did not come to complete: run en_w ended without finishing (capped). Not all of its work may be on branch a: see to that one first (npm run engine -- wait en_w)')
+  assert.match(of(run('en_b'), run('en_w', { isWave: true })), /one is to be opened$/)
+  assert.match(of(run('en_x', { isWave: true }), capped), /one is to be opened$/)
+})
+
 test('queue: a finished run with no pull request is an item to open one', () => {
   const q = queue(stateOf(small, facts({ runs: { A: [run('en_ok')] } })), small)
   assert.deepEqual(q.map((i) => [i.kind, who(i)]), [['pull-request', 'A'], ['you', 'Y']])

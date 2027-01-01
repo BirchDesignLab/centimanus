@@ -13,7 +13,7 @@ import type { Program, Step } from '../../../conductor/src/program.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import { vendorOf } from '../../../conductor/src/forecast.ts'
 import type { Approval, Run } from '../../../conductor/src/runs.ts'
-import { began, cameTo, isReviewRun } from '../../../conductor/src/state.ts'
+import { NOT_WHOLE, began, cameTo, isReviewRun, unfinished, waveOf } from '../../../conductor/src/state.ts'
 import type { StepState } from '../../../conductor/src/state.ts'
 import type { Launch, Reason } from './view.ts'
 
@@ -69,9 +69,10 @@ export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend 
 const same = (a: string, b: string): boolean => Math.min(a.length, b.length) >= 7 && (a.startsWith(b) || b.startsWith(a))
 
 /**
- * Of a wave whose work is complete, and whose branch has no review of the commit it is at, with no pull request or
- * one that is red. A review that did not approve is made anew once the branch has another commit than those it
- * had; until then what it left is the person's to settle. One that died is made again as it is.
+ * Of a wave that is complete by the newest run of it, with no later run unsettled, and whose branch has no review of
+ * the commit it is at, with no pull request or one that is red at that very commit. A review that did not approve is
+ * made anew once the branch has another commit than those it had; until then what it left is the person's to settle.
+ * One that died is made again as it is.
  *
  * A commit that is approved is not reviewed again, and is pushed by hand only where the review's kept result says so and
  * it read the whole branch. Where one of the two is not known, that is said and neither is offered; a review that read a
@@ -82,10 +83,15 @@ export function reviewOf({ step, program, state, runs, against, place, tip, cove
   const noPull = state.kind === 'waits' && state.blockers.some((b) => b.on === 'pull-request')
   if (!noPull && redOf(state) === null && !(state.kind === 'stopped' && state.isReview) && !(state.kind === 'not known' && state.ended !== undefined)) return null
   const all = runs.value.filter(began)
-  const [newest, built, seen] = [all[0], all.find((r) => !isReviewRun(r)), all.find(isReviewRun)]
-  if (!newest || !built?.what.known || built.what.value !== 'complete') return null
+  const [newest, wave, last, seen] = [all[0], waveOf(all), all.find((r) => !isReviewRun(r)), all.find(isReviewRun)]
+  if (!newest || !wave || !last) return null
   const no = (reasons: Reason[], commands: string[] = []): ReviewBranch => ({ answer: 'withheld', reasons, commands })
   if (against.length > 0) return no(against)
+  // What the engine says of a run, and how it is gone on from. One that waits to be looked at has that command already.
+  const wait = (run: string): string[] => (state.kind === 'not known' ? [] : [`npm run engine -- wait ${quote(run, 'the run id')}`])
+  const [half, open] = [unfinished(wave), unfinished(last)]
+  if (half !== null) return no([says(`${NOT_WHOLE}: ${half}. That is gone on from first`)], wait(wave.runId))
+  if (open !== null) return no([says(`${open}: that is settled first`)], wait(last.runId))
   if (!tip.known) return no([says(tip.why)])
   const head = tip.value
   const red = redOf(state)
@@ -98,15 +104,13 @@ export function reviewOf({ step, program, state, runs, against, place, tip, cove
   if (seen) {
     const got = cameTo(seen)
     const commits = seen.commits ?? { head: null, all: [] }
-    // What is left to do about it where it is not known. A run that waits to be looked at has that command already.
-    const wait = state.kind === 'not known' ? [] : [`npm run engine -- wait ${quote(seen.runId, 'the run id')}`]
-    if (got.is === 'not known') return no([says(`what review ${seen.runId} came to is not known${seen.what.known ? '' : `: ${seen.what.why}`}`)], wait)
+    if (got.is === 'not known') return no([says(`what review ${seen.runId} came to is not known${seen.what.known ? '' : `: ${seen.what.why}`}`)], wait(seen.runId))
     if (got.is === 'approved' && commits.head === null) return no([says(`which commit review ${seen.runId} approved is not known`)])
     if (got.is === 'approved' && same(commits.head as string, head)) {
       const approved = `review ${seen.runId} approved ${head.slice(0, 12)}`
-      if (!seen.approval?.sha) return no([says(`${approved} by its journal alone: its kept result is gone, so whether it did is not known`)], wait)
+      if (!seen.approval?.sha) return no([says(`${approved} by its journal alone: its kept result is gone, so whether it did is not known`)], wait(seen.runId))
       const cover = coverOf(seen.approval)
-      if (!cover.known) return no([says(`${approved}, where the branch is, and ${cover.why}`)], wait)
+      if (!cover.known) return no([says(`${approved}, where the branch is, and ${cover.why}`)], wait(seen.runId))
       if (cover.value === 'whole') return no([says(`${approved}, where the branch is${noPull ? ': what is missing is its pull request, which is free' : ''}`)], noPull ? openLines(step, program, place.branch, head) : [])
     }
     if (got.is !== 'approved' && !(seen.ended.known && !seen.ended.value)) {

@@ -32,8 +32,9 @@ const REVIEW: GoWhat = { step: STEP, review: true }
 
 const ended = (id: string, over: Partial<Run> = {}): Run => run(id, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...over })
 const RED: With = { steps: [step('a', [], { on: 'codex' })], prs: [open(7, 'b-a')], standings: { 7: failing(['unit', 'lint'], { head: HEAD }) }, runs: { a: [ended(OLD)] } }
+const built = ended(OLD, { isWave: true })
 const WAVE = { id: 'a', kind: 'wave', tasks: '1,2', branch: 'b-a', cap: 9, builds: 'codex' }
-const UNREVIEWED: With = { steps: [WAVE], plan: 'C:/plans/p.md', runs: { a: [ended(OLD)] }, tips: { 'b-a': HEAD } }
+const UNREVIEWED: With = { steps: [WAVE], plan: 'C:/plans/p.md', runs: { a: [built] }, tips: { 'b-a': HEAD } }
 
 type Made = Extract<FixJson, { ok: true }>
 function bench(t: TestContext, build: With, plan: object = PLAN) {
@@ -236,7 +237,7 @@ test('a review is not started where the last one had this commit, and not over a
   const b = bench(t, UNREVIEWED, REVIEWED)
   const read = (id: string, over: Partial<Run> = {}): Run => ended(id, { isReview: true, commits: { head: HEAD, all: [HEAD] }, approval: { sha: HEAD, base: HEAD, sliced: false, held: true }, ...over })
   const left = read(RUN, { what: known('stopped'), next: known('adjudicate') })
-  for (const [runs, why] of [[[read(RUN), ended(OLD)], /approved .*pull request, which is free/], [[left, ended(OLD)], /settle what it left first/], [[run(RUN, { isReview: true }), ended(OLD)], /is running/]] as const) {
+  for (const [runs, why] of [[[read(RUN), built], /approved .*pull request, which is free/], [[left, built], /settle what it left first/], [[run(RUN, { isReview: true }), built], /is running/]] as const) {
     b.world.build = { ...UNREVIEWED, runs: { a: [...runs] } }
     no(await b.look(REVIEW), why)
   }
@@ -246,7 +247,7 @@ test('a review is not started where the last one had this commit, and not over a
   assert.deepEqual(b.calls(), [])
 
   b.world.build = UNREVIEWED
-  for (const [now, why] of [[{ tips: { 'b-a': NEXT } }, /changed since/], [{ runs: { a: [left, ended(OLD)] } }, /settle what it left/], [{ steps: [{ ...WAVE, reviewCap: 30 }] }, /changed since/], [{ tips: {} }, /not known/]] as [Partial<With>, RegExp][]) {
+  for (const [now, why] of [[{ tips: { 'b-a': NEXT } }, /changed since/], [{ runs: { a: [left, built] } }, /settle what it left/], [{ steps: [{ ...WAVE, reviewCap: 30 }] }, /changed since/], [{ tips: {} }, /not known/]] as [Partial<With>, RegExp][]) {
     b.world.build = UNREVIEWED
     const ticket = await b.ticket(REVIEW)
     b.world.build = { ...UNREVIEWED, ...now }

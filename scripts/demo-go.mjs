@@ -126,8 +126,9 @@ async function start(args, data) {
   b.put(t(), 'preflight_ok', { repo: l.repo, head: HEAD, branch: 'demo', seatMap: {}, codex: null, fallback: null, sameVendor: false })
   b.register()
   fs.writeFileSync(args.at(-1), `${runId}\n`, { flag: 'wx' })
-  b.put(t(), 'workflow_start', { trail: 'brief', script: 'brief.js', scriptHash: 'demo' })
-  b.put(t(), 'agent_reserved', { key: 'k1', trail: 'brief', label: 'brief', phase: 'Work', seat: l.on, model: l.model, effort: l.effort, attempt: 1, outDir: path.join(data, 'none') })
+  const trail = own[0] === 'brief' ? 'brief' : own[0] === 'review' ? 'branch-review' : 'sdd-wave'
+  b.put(t(), 'workflow_start', { trail, script: `${trail}.js`, scriptHash: 'demo' })
+  b.put(t(), 'agent_reserved', { key: 'k1', trail, label: trail === 'brief' ? 'brief' : trail === 'sdd-wave' ? 'implementer' : 'reviewer', phase: 'Work', seat: l.on, model: l.model, effort: l.effort, attempt: 1, outDir: path.join(data, 'none') })
   b.put(t(), 'agent_start', { key: 'k1', attempt: 1, pid: process.pid, startedAt: new Date().toISOString() })
   let stopped = false
   for (let i = 0; i < 100 && !stopped; i++) {

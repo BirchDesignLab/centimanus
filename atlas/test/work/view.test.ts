@@ -624,6 +624,7 @@ test('a pull request that cannot be merged waits as the conductor has it, with w
 const WAVE = (over: Record<string, unknown> = {}): Program => program({ plan: 'docs/plan.md', steps: [{ id: 'A', kind: 'wave', tasks: '1', branch: 'site-a', cap: 9, builds: 'codex', ...over }, { id: 'B', kind: 'session', branch: 'site-b', needs: ['merged:A'] }] })
 const red = (over: Partial<Standing> = {}): [number, Standing][] => [[7, { head: REV, conflicts: 'no', checks: { is: 'failed', running: false, failed: [{ name: 'unit', url: 'https://github.com/o/r/actions/runs/5/job/1' }] }, ...over }]]
 const over = (runId: string, more: Partial<Run> = {}): Run => run(runId, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...more })
+const wave = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isWave: true, ...more })
 // A review that read REV: approved, or with findings left.
 const review = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isReview: true, commits: { head: REV, all: [REV] }, approval: { sha: REV, base: NEXT, sliced: false, held: true }, ...more })
 const LEFT: Partial<Run> = { what: known('stopped'), next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'new', head: REV } }
@@ -633,7 +634,7 @@ const APART = ['git -C C:/work/example-site-a pull --ff-only origin site-a   # i
 const said = (x: StepView['mend'] | StepView['review']): string => (x === null ? 'none' : x.answer === 'clear' ? 'clear' : x.reasons.map((r) => r.text).join('\n'))
 
 test('a red pull request may be mended: by the vendor that built it, by Claude with conflicts, and by whom the person says where neither is known', () => {
-  const { mend } = A({ ...RED, runs: { A: known([over('en_2'), over('en_1')]) } })
+  const { mend } = A({ ...RED, runs: { A: known([over('en_2'), wave('en_1')]) } })
   assert.deepEqual(mend, { answer: 'clear', on: 'codex', pull: 7, standing: red()[0]?.[1], run: 'en_2', place: { repo: 'C:/work/example', branch: 'site-a', base: 'main', at: 'C:/work/example-site-a' } })
   const on = (w: With): unknown => {
     const m = A({ ...RED, ...w }).mend
@@ -655,35 +656,58 @@ test('it is not mended where it is not red, where somebody holds the step, where
   assert.match(as({ said: notKnown('the records are locked') }), /who holds it is not known/)
   assert.match(as({ said: held({ more: '; worktree: wt/a' }), in: { 'C:/work/example/wt/a': known([run('en_w')]) } }), /engine run en_w is live in worktree/)
   assert.match(as({ problem: 'the program is split' }), /the program is split/)
-  assert.match(as({ runs: { A: known([over('en_1', { how: known('capped') })]) } }), /its newest run, en_1, ended without finishing \(capped\): that is settled first/)
+  assert.match(as({ runs: { A: known([wave('en_1', { how: known('capped') })]) } }), /its newest run, en_1, ended without finishing \(capped\): that is settled first/)
   assert.match(as({ runs: { A: known([run('en_1', { ownerAlive: known(false) })]) } }), /its newest run, en_1, died: that is settled first/)
-  assert.match(as({ runs: { A: known([over('en_1', { what: notKnown('torn') })]) } }), /torn/)
+  assert.match(as({ runs: { A: known([wave('en_1', { what: notKnown('torn') })]) } }), /torn/)
   assert.match(as({ standings: red({ head: null }) }), /did not say which commit/)
 })
 
 test("a complete wave's branch may be reviewed: none came of it, or none of the commit it is at", () => {
-  const { review: r } = A({ runs: { A: known([over('en_1')]) } })
+  const { review: r } = A({ runs: { A: known([wave('en_1')]) } })
   const place = { repo: 'C:/work/example', branch: 'site-a', base: 'main', at: 'C:/work/example-site-a' }
   const args = ['review', '--repo', place.at, '--plan', 'C:/work/example/docs/plan.md', '--cap', '8', '--then', 'pr']
   assert.deepEqual(r, { answer: 'clear', command: `npm run engine -- ${args.join(' ')}`, launch: { args, missing: [], then: 'pr', place }, on: null, builds: 'codex', pull: null, head: REV, run: 'en_1' })
   const who = (o: Record<string, unknown>): unknown => {
-    const c = A({ program: WAVE(o), runs: { A: known([over('en_1')]) } }).review
+    const c = A({ program: WAVE(o), runs: { A: known([wave('en_1')]) } }).review
     return c?.answer === 'clear' ? [c.on, c.builds, c.launch.args.includes('--on')] : said(c)
   }
   assert.deepEqual([who({ review: 'claude' }), who({ review: 'none', builds: undefined })], [['claude', 'codex', true], [null, null, false]], 'who reviews and who builds, as the step says it')
   const as = (w: With): string => said(A(w).review)
-  const wave = over('en_1')
+  const built = wave('en_1')
   // The branch went on after the review.
-  for (const more of [{}, LEFT, { how: known('capped') }] as Partial<Run>[]) assert.equal(as({ tip: NEXT, runs: { A: known([review('en_2', more), wave]) } }), 'clear', JSON.stringify(more))
-  assert.equal(as({ tip: NEXT, runs: { A: known([over('en_3'), review('en_2', LEFT), wave]) } }), 'clear', 'with a brief after it')
-  assert.equal(as({ runs: { A: known([run('en_2', { isReview: true, ownerAlive: known(false) }), wave]) } }), 'clear', 'one that died is made again')
-  const at = A({ ...RED, standings: red({ head: NEXT }), tip: NEXT, runs: { A: known([over('en_3'), review('en_2'), wave]) } }).review
+  for (const more of [{}, LEFT, { how: known('capped') }] as Partial<Run>[]) assert.equal(as({ tip: NEXT, runs: { A: known([review('en_2', more), built]) } }), 'clear', JSON.stringify(more))
+  assert.equal(as({ tip: NEXT, runs: { A: known([over('en_3'), review('en_2', LEFT), built]) } }), 'clear', 'with a brief after it')
+  assert.equal(as({ runs: { A: known([run('en_2', { isReview: true, ownerAlive: known(false) }), built]) } }), 'clear', 'one that died is made again')
+  const at = A({ ...RED, standings: red({ head: NEXT }), tip: NEXT, runs: { A: known([over('en_3'), review('en_2'), built]) } }).review
   assert.deepEqual(at?.answer === 'clear' && at.pull, { number: 7, head: NEXT }, 'also with a pull request that is red')
 })
 
+test('a wave is complete by the newest run of it: a brief after one that stopped half way does not make it so, and one that is not settled holds the review back', () => {
+  const capped = { how: known('capped') }
+  const of = (w: With, ...runs: Run[]): StepView['review'] => A({ runs: { A: known(runs) }, ...w }).review
+  for (const w of [{}, RED]) {
+    const half = of(w, over('en_2'), wave('en_1', capped))
+    assert.match(said(half), /^the newest run of its wave did not come to complete: run en_1 ended without finishing \(capped\)\. That is gone on from first$/)
+    assert.deepEqual(half?.answer === 'withheld' && half.commands, ['npm run engine -- wait en_1'])
+    assert.match(said(of(w, over('en_3'), wave('en_2', { what: known('stopped') }), wave('en_1'))), /run en_2 ended without finishing \(stopped\)/, 'a later wave that stopped')
+    assert.match(said(of(w, over('en_2'), wave('en_1', { ended: known(false), ownerAlive: known(false) }))), /run en_1 died/)
+    assert.match(said(of(w, over('en_2'), wave('en_1', { what: notKnown('torn') }))), /run en_1: what it came to is not known: torn/)
+    assert.equal(said(of(w, wave('en_2'), wave('en_1', capped))), 'clear', 'a wave that was gone on from counts by the last of its runs')
+    assert.equal(said(of(w, over('en_3'), wave('en_2'), wave('en_1', capped))), 'clear', 'and a brief that is complete takes nothing from it')
+    assert.equal(said(of(w, over('en_2'))), 'none', 'there was no wave')
+  }
+  // The review after the brief is the newest run, so the step is not seen to have stopped.
+  const last = (more: Partial<Run>): string => said(of({ tip: NEXT }, review('en_3'), over('en_2', more), wave('en_1')))
+  assert.match(last(capped), /^run en_2 ended without finishing \(capped\): that is settled first$/)
+  assert.match(last({ ended: known(false), ownerAlive: known(false) }), /^run en_2 died: that is settled first$/)
+  assert.match(last({ what: notKnown('torn') }), /not known: torn: that is settled first$/)
+  assert.equal(last({}), 'clear')
+  assert.match(said(of(RED, over('en_2', capped), wave('en_1'))), /^run en_2 ended without finishing \(capped\): that is settled first$/, 'beside a red pull request')
+})
+
 test('a branch that is not where its red pull request is is not reviewed: its push would fail, or it is not what is up for the merge', () => {
-  const runs = { A: known([over('en_1')]) }
-  for (const more of [{ runs }, { runs: { A: known([review('en_2', { commits: { head: NEXT, all: [NEXT] } }), over('en_1')]) } }]) {
+  const runs = { A: known([wave('en_1')]) }
+  for (const more of [{ runs }, { runs: { A: known([review('en_2', { commits: { head: NEXT, all: [NEXT] } }), wave('en_1')]) } }]) {
     const r = A({ ...RED, ...more, tip: NEXT }).review
     assert.match(said(r), /^its branch is at b{12} here, and pull request #7 at a{12}$/)
     assert.deepEqual(r?.answer === 'withheld' && r.commands, APART)
@@ -693,38 +717,38 @@ test('a branch that is not where its red pull request is is not reviewed: its pu
 })
 
 test('it is not reviewed where nothing is complete, where one is out, with a pull request that is not red, and where the last one had this very commit', () => {
-  const wave = over('en_1')
+  const built = wave('en_1')
   const of = (w: With): StepView['review'] => A(w).review
   const as = (w: With): string => said(of(w))
   assert.equal(as({}), 'none', 'never started')
-  assert.equal(as({ runs: { A: known([over('en_1', { how: known('capped') })]) } }), 'none')
-  assert.equal(as({ runs: { A: known([over('en_3', { what: known('stopped') }), review('en_2', LEFT), wave]) } }), 'none', 'the newest work is not complete')
-  assert.equal(as({ runs: { A: known([run('en_2', { isReview: true }), wave]) } }), 'none', 'one is out')
-  assert.equal(as({ prs: [pr(7, 'site-a')], runs: { A: known([wave]) } }), 'none', 'it is up for a merge')
-  assert.equal(as({ prs: [merged(7, 'site-a')], runs: { A: known([wave]) } }), 'none')
-  assert.equal(said(step(look({ runs: { A: known([wave]) }, tip: REV })).review), 'none', 'a session step has no plan to be held to')
+  assert.equal(as({ runs: { A: known([wave('en_1', { how: known('capped') })]) } }), 'none')
+  assert.equal(as({ runs: { A: known([over('en_3', { what: known('stopped') }), review('en_2', LEFT), built]) } }), 'none', 'the newest work is not complete')
+  assert.equal(as({ runs: { A: known([run('en_2', { isReview: true }), built]) } }), 'none', 'one is out')
+  assert.equal(as({ prs: [pr(7, 'site-a')], runs: { A: known([built]) } }), 'none', 'it is up for a merge')
+  assert.equal(as({ prs: [merged(7, 'site-a')], runs: { A: known([built]) } }), 'none')
+  assert.equal(said(step(look({ runs: { A: known([built]) }, tip: REV })).review), 'none', 'a session step has no plan to be held to')
 
-  assert.match(as({ runs: { A: known([review('en_2', LEFT), wave]) } }), /^the branch is at a{12}, which review en_2 had: settle what it left first/)
-  assert.match(as({ runs: { A: known([review('en_2', { ...LEFT, commits: { head: NEXT, all: [REV.slice(0, 9), NEXT] } }), wave]) } }), /which review en_2 had/, 'also by the start of its name')
-  assert.match(as({ runs: { A: known([review('en_2', { how: known('capped') }), wave]) } }), /go on from that one/)
-  assert.match(as({ runs: { A: known([review('en_2', { ...LEFT, commits: { head: null, all: [] } }), wave]) } }), /which commit review en_2 read is not known/)
-  assert.match(as({ tip: undefined as unknown as string, runs: { A: known([wave]) } }), /the commit of site-a is not known/)
-  assert.match(as({ runs: { A: known([review('en_2', { what: notKnown('old') }), wave]) } }), /what review en_2 came to is not known/)
-  assert.match(as({ said: held(), runs: { A: known([wave]) } }), /lane two says they hold it/)
+  assert.match(as({ runs: { A: known([review('en_2', LEFT), built]) } }), /^the branch is at a{12}, which review en_2 had: settle what it left first/)
+  assert.match(as({ runs: { A: known([review('en_2', { ...LEFT, commits: { head: NEXT, all: [REV.slice(0, 9), NEXT] } }), built]) } }), /which review en_2 had/, 'also by the start of its name')
+  assert.match(as({ runs: { A: known([review('en_2', { how: known('capped') }), built]) } }), /go on from that one/)
+  assert.match(as({ runs: { A: known([review('en_2', { ...LEFT, commits: { head: null, all: [] } }), built]) } }), /which commit review en_2 read is not known/)
+  assert.match(as({ tip: undefined as unknown as string, runs: { A: known([built]) } }), /the commit of site-a is not known/)
+  assert.match(as({ runs: { A: known([review('en_2', { what: notKnown('old') }), built]) } }), /what review en_2 came to is not known/)
+  assert.match(as({ said: held(), runs: { A: known([built]) } }), /lane two says they hold it/)
 })
 
 test('a commit that a review approved is not reviewed again: what opens its pull request is given, and is free', () => {
-  const runs = { A: known([review('en_2'), over('en_1')]) }
+  const runs = { A: known([review('en_2'), wave('en_1')]) }
   const r = A({ runs }).review
   assert.match(said(r), /^review en_2 approved a{12}, where the branch is: what is missing is its pull request, which is free$/)
   assert.deepEqual(r?.answer === 'withheld' && r.commands, ['npm run engine -- outgoing --repo C:/work/example-site-a   # first: whether a name that may not go out is in it', `git -C C:/work/example push --no-follow-tags --recurse-submodules=no origin ${REV}:refs/heads/site-a`, 'gh pr create --base main --head site-a   # in C:/work/example'])
   const open = A({ ...RED, runs }).review
   assert.deepEqual([said(open), open?.answer === 'withheld' && open.commands], [`review en_2 approved ${REV.slice(0, 12)}, where the branch is`, []], 'nor over a pull request that is red for it')
-  assert.match(said(A({ runs: { A: known([review('en_2', { commits: { head: null, all: [REV] } }), over('en_1')]) } }).review), /which commit review en_2 approved is not known/)
+  assert.match(said(A({ runs: { A: known([review('en_2', { commits: { head: null, all: [REV] } }), wave('en_1')]) } }).review), /which commit review en_2 approved is not known/)
 })
 
 test('an approval is enough to push by only where its kept result says so, of all of the branch: else what is not known is said with the way to see it, and a review of a part is made of the whole', () => {
-  const of = (w: With, more: Partial<Run> = {}): StepView['review'] => A({ runs: { A: known([review('en_2', more), over('en_1')]) }, ...w }).review
+  const of = (w: With, more: Partial<Run> = {}): StepView['review'] => A({ runs: { A: known([review('en_2', more), wave('en_1')]) }, ...w }).review
   const WAIT = ['npm run engine -- wait en_2']
   const held = (r: StepView['review'], why: RegExp, name: string): void => {
     assert.match(said(r), why, name)

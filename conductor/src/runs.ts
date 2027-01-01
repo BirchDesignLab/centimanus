@@ -79,6 +79,8 @@ export type Run = {
   // There for a branch review whose journal could be read, however it ended. Left out, the run is no review
   // or is not known to be one.
   isReview?: true
+  // There for a run of a wave whose journal could be read, however it ended.
+  isWave?: true
   // There for a branch review that ended. `head`: the commit its result is about. `all`: every one it is known to
   // have had, with the one it was given and the one it ended at.
   commits?: { head: string | null; all: string[] }
@@ -292,10 +294,10 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
     return { runId, ended: seen, how: seen, what: seen, asks: seen, ownerAlive: alive(pidFromLock(reg.lock, runId), seen.why), next: seen, stopPoint: seen }
   }
   const { start, end, root, left } = seen.value
-  const isReview = root === 'branch-review' ? { isReview: true as const } : {}
+  const script = root === 'branch-review' ? { isReview: true as const } : root === 'sdd-wave' ? { isWave: true as const } : {}
   if (!end) {
     const pid = typeof start.pid === 'number' ? start.pid : pidFromLock(reg.lock, runId)
-    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), next: known(null), stopPoint: known(null), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there'), ...isReview }
+    return { runId, ended: known(false), how: known(null), what: known(null), asks: known([]), next: known(null), stopPoint: known(null), ownerAlive: alive(pid, 'no pid is kept for it: its start names none and its lock is not there'), ...script }
   }
   const how: Known<string | null> = typeof end.how === 'string' ? known(end.how) : notKnown('its last line names no way it ended')
   const outcome = obj(end.outcome)
@@ -334,7 +336,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   const toReview = obj(start.launch)?.review
   const head = shaOf(outcome?.head)
   const commits = root === 'branch-review' ? { commits: { head, all: [...new Set([givenTo(runDir), head, shaOf(outcome?.checkedOut), shaOf(left)].filter((c) => c !== null))] } } : {}
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...commits, ...(approval ? { approval } : {}), ...(review ? { review } : {}) }
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...script, ...commits, ...(approval ? { approval } : {}), ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any
