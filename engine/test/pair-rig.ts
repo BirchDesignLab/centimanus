@@ -139,7 +139,7 @@ export type Ran = { end: RunEnd; result: Record<string, unknown>; lines: Line[];
 let made = 0
 export async function pair(o: { w?: World; plays?: Record<string, Play>; builds?: Vendor; build?: string; check?: string; answers?: Answer[]; after?: Ran; over?: Partial<RunSpec>; own?: (own: Own) => Own; each?: (lines: Line[]) => void } = {}): Promise<Ran> {
   const w = o.w ?? o.after?.w ?? world()
-  const runId = `en_pair${++made}`
+  const runId = `en_pair0000${String(++made).padStart(8, '0')}` // in the form of a real one, by which the conductor knows it
   const runDir = path.join(w.dir, 'sandbox', 'engine', runId)
   const args: PairArgs = { ...(o.after?.args ?? pairArgs({ text: CONTRACT, name: 'Slugs', repo: w.dir, check: o.check ?? CHECK, build: o.build ?? BUILD, checkMin: 1, builds: o.builds ?? 'claude' })), ...(o.answers ? { answers: o.answers } : {}) }
   const { seats, calls } = players(o.plays)

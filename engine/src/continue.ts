@@ -21,7 +21,7 @@ import { runFolderNow } from './keep.ts'
 import { endedForGood, isPairScript } from './pair.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
-import { ACCOUNT_FILE, PAIR, REVIEW, pairEnd, readResult } from './reader.ts'
+import { ACCOUNT_FILE, PAIR, REVIEW, pairEnd, readPair, readResult } from './reader.ts'
 import type { SeatMap } from './runtime.ts'
 import type { Finish } from './seatcommit.ts'
 
@@ -45,6 +45,7 @@ export type Prior = {
   failed: number // calls whose last attempt failed: a run with the same args makes those again
   finish?: Finish | undefined // what a brief's calls came to in the tree, when it said (seatcommit.ts)
   root?: string // the script's own name, by which its reader is chosen
+  pair?: true // the engine's own pair, by its script
   never?: string // a pair's: why nothing goes on from it (pair.ts, endedForGood)
   unread?: boolean // a review that returned what its reader cannot read: no approval, whatever it says
 }
@@ -110,7 +111,7 @@ function pairAgain(end: Record<string, unknown>, result: unknown, runDir: string
   } catch {
     // None, as after a stop.
   }
-  const read = readResult(PAIR, result)
+  const read = readPair(result)
   const again = pairEnd(read?.outcome.what === was.outcome?.what ? read : null, result, account)
   return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
 }
@@ -141,15 +142,16 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   const trail = lines.find((l) => l.type === 'workflow_start')?.trail
   const root = typeof trail === 'string' ? trail : path.basename(start.script.replaceAll('\\', '/')).replace(/\.js$/, '')
   const review = root === REVIEW && end.how === 'returned'
-  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : root === PAIR && end.how === 'returned' ? pairAgain(end, result, runDir) : readingOf(end)
-  const never = isPairScript(start.script) ? endedForGood(lines) : null
+  const pair = isPairScript(start.script)
+  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : pair && end.how === 'returned' ? pairAgain(end, result, runDir) : readingOf(end)
+  const never = pair ? endedForGood(lines) : null
   return {
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,
     cap: typeof start.cap === 'number' ? start.cap : 0,
     paid: lines.filter((l) => l.type === 'agent_reserved').length,
     how: String(end.how), ...(typeof end.reason === 'string' && end.reason ? { reason: end.reason } : {}), next, outcome,
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
-    result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}), ...(never ? { never } : {}),
+    result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}), ...(pair ? { pair } : {}), ...(never ? { never } : {}),
     finish: obj(end.finish) ? (end.finish as unknown as Finish) : undefined,
   }
 }

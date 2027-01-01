@@ -380,7 +380,7 @@ test('the line that removes the second folder is not printed while a link in it 
   junction(packages, path.join(folder, 'cache'))
   const cache = path.join(folder, 'cache')
   const p = {
-    runId: 'en_x', runDir: repo, cwd: repo, how: 'returned', root: 'pair', outcome: { what: 'complete' }, next: 'nothing', failed: 0, result: {},
+    runId: 'en_x', runDir: repo, cwd: repo, how: 'returned', root: 'pair', pair: true, outcome: { what: 'complete' }, next: 'nothing', failed: 0, result: {},
     args: { folder, made: 'centimanus/build-x' }, results: new Map<string, unknown>([['a', null], ['b', { folder, links: { cache: linkId(cache) } }]]),
   } as unknown as Prior
   assert.match(whatNow(p).join('\n'), /worktree remove /)

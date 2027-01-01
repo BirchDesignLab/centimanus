@@ -11,7 +11,7 @@ import { branchCommand, continueCommand, pairCommand, seams } from '../src/main.
 import type { PairArgs } from '../src/pair.ts'
 import { leftOfPair, notAsLeft } from '../src/pairsteps.ts'
 import { runsDir } from '../src/paths.ts'
-import { pairEnd, readResult } from '../src/reader.ts'
+import { pairEnd, readPair } from '../src/reader.ts'
 import { builderTold, buildersOf, ownChecks } from '../src/review.ts'
 import { endedSays } from '../src/wait.ts'
 import { sh } from './helpers.ts'
@@ -36,7 +36,7 @@ async function does(d: Desk, command: (argv: string[]) => Promise<number>, argv:
 test('a pair is complete or parked only with its account beside it, saying what its result says', () => {
   const account = '# A\n\n**complete**: all.\n'
   const result = { status: 'complete', questions: [], parked: [], head: 'abc', account }
-  const read = (r: unknown, text: string | null) => pairEnd(readResult('pair', r), r, text)
+  const read = (r: unknown, text: string | null) => pairEnd(readPair(r), r, text)
   assert.deepEqual([read(result, account).outcome.what, read(result, account).next], ['complete', 'nothing'])
   const parked = { ...result, status: 'parked', parked: ['x'], problem: 'why', account: account.replace('complete', 'parked') }
   assert.deepEqual([read(parked, parked.account).outcome.what, read(parked, parked.account).outcome.problem], ['parked', 'why'])

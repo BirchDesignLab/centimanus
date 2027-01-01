@@ -11,7 +11,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ACCOUNT_FILE, BRIEF_LEFT, PAIR, REVIEW } from './reader.ts'
+import { ACCOUNT_FILE, BRIEF_LEFT, REVIEW } from './reader.ts'
 import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { linkId, linksIn, targetOf } from './bring.ts'
@@ -230,7 +230,7 @@ export function whatNow(p: Prior): string[] {
     moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}${again ? `, checked out: ${again}` : `, write the args with that head: ${go} --args <file>`}` : `to run it again fresh, with nothing answered from this run: ${go}`,
     'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up',
   ]
-  if (p.root === PAIR && out) return pairNow(p, out, go, failed)
+  if (p.pair && out) return pairNow(p, out, go, failed)
   if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...fresh]
   // A script nobody can read the result of (a brief): what is known is whether its calls came back.
   if (!out) return failed
