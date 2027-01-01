@@ -449,7 +449,7 @@ test("a pull request that goes into another branch than the program's base is sa
   await b.store.lookAt(box('step'), WHAT)
   await b.store.lookAt(JSON.stringify(['run', RUN]), { what: { run: RUN, cap: 3, push: true } })
   const going: With = { steps: [WAVE], runs: { a: [over({ isWave: true, how: known('capped'), what: known(null), next: known(null) })] } }
-  const rows = new Map([[RUN, { ...ASKS, script: 'sdd-wave.js', how: 'capped', then: 'pr' as const }]])
+  const rows = new Map([[RUN, { ...ASKS, script: 'sdd-wave.js', how: 'capped' as const, then: 'pr' as const }]])
   for (const [name, of] of [['a review', (w: Partial<With>) => b.detail({ ...UNREVIEWED, ...w })], ['a start', (w: Partial<With>) => b.detail({ ...CLEAR, ...w })], ['a going on', (w: Partial<With>) => b.detail({ ...going, ...w }, 'step:a', null, rows)]] as const) {
     assert.match(await of(OTHER), says, name)
     for (const w of [{}, { base: 'develop' }, { into: 'main' }]) assert.doesNotMatch(await of(w), /origin&#x27;s default branch/, name)

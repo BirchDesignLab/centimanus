@@ -5,6 +5,8 @@
   "project": "lab",
   "program": "first",
   "version": 1,
+  "base": "main",
+  "into": null,
   "at": 1796914800000,
   "oldAfter": 86400000,
   "sources": [
