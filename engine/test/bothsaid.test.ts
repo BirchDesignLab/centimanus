@@ -21,11 +21,12 @@ import type { SeatMap, SeatRule } from '../src/runtime.ts'
 import type { Limits } from '../src/seats/room.ts'
 import { VENDORS } from '../src/seats/vendors.ts'
 import { endedSays } from '../src/wait.ts'
-import { BOTH, CODEX, HOUR, OPUS, WALL, check, farOff, free, start, waveOf } from './both-rig.ts'
+import { installedKit } from '../src/wave.ts'
+import { BOTH, CODEX, HOUR, OPUS, WALL, check, farOff, free, scriptOf, start, waveOf } from './both-rig.ts'
 import type { Ran } from './both-rig.ts'
-import { limits, repo, signedIn } from './helpers.ts'
+import { limits, repo, sh, signedIn } from './helpers.ts'
 import type { Repo } from './helpers.ts'
-import { runs, text } from './review-rig.ts'
+import { head, labels, runs, text } from './review-rig.ts'
 import type { Setup } from './review-rig.ts'
 
 beforeEach(() => {
@@ -175,7 +176,7 @@ test('a seat that does not exist is refused in every rule of a map, a fallback\'
 async function capped(flag: boolean): Promise<{ s: Setup; id: string }> {
   const s = waveOf('claude', true)
   const argv = s.argv.filter((a) => a !== '--then' && a !== 'pr' && (flag || a !== '--fallback')).map((a, i, all) => (all[i - 1] === '--cap' ? '1' : a))
-  assert.equal(await waveCommand(argv), 1, text(s))
+  assert.equal(await waveCommand(argv), 1, text(s).slice(-3000))
   const [first] = runs(s)
   assert.equal(first?.p.how, 'capped')
   return { s, id: String(first?.p.runId) }
@@ -185,7 +186,7 @@ test('--fallback given again to a run that already goes by its fallbacks is take
   const { s, id } = await capped(true)
   const look = async (...more: string[]): Promise<{ seats: string[]; notes: string[]; digest: string }> => {
     s.said.length = 0
-    assert.equal(await continueCommand([id, '--cap', '9', ...more, '--show']), 0, text(s))
+    assert.equal(await continueCommand([id, '--cap', '9', ...more, '--show']), 0, text(s).slice(-3000))
     return JSON.parse(s.said.find((l) => l.startsWith('{')) as string)
   }
   const [without, again] = [await look(), await look('--fallback')]
@@ -203,4 +204,72 @@ test('--fallback given to a run whose map has none for a vendor with a seat is r
   fs.writeFileSync(file, JSON.stringify(map))
   await assert.rejects(continueCommand([old.id, '--cap', '9', '--fallback']), /names no fallback for Claude's seats, and a run that goes on keeps the map/)
   assert.deepEqual([s.codex.calls.length, old.s.codex.calls.length], [0, 0])
+})
+
+// ---------- who reviews, where the builder's seats may go ----------
+// A wave every commit of which is known. `also`: done as the last call of its last task comes.
+function knownWave(also: (s: Setup) => void = () => {}, from: 'claude' | 'codex' = 'claude'): Setup {
+  const s = waveOf(from, true)
+  sh(s.dir, 'push', '-q', 'origin', 'lane:main')
+  sh(s.dir, 'fetch', '-q', 'origin')
+  const { reply } = s
+  let reviews = 0
+  s.reply = (req, on) => {
+    const said = reply(req, on)
+    if (req.label === 'review' && said?.output === 'fine' && ++reviews === 2) also(s)
+    return said
+  }
+  return s
+}
+
+test('a wave that stops short of its review, before it is known who built, names nobody in the command that reviews later', async () => {
+  // The journal of a run whose git could not be asked at its end has no such line.
+  const noHead = (s: Setup): void => {
+    const say = seams.say as (l: string) => void
+    seams.say = (l) => {
+      say(l)
+      for (const { p } of runs(s)) {
+        if (!p.runDir) continue
+        const file = path.join(p.runDir, JOURNAL_FILE)
+        const was = fs.readFileSync(file, 'utf8')
+        if (was.includes('"type":"run_end"')) fs.writeFileSync(file, was.split('\n').filter((x) => !x.includes('"type":"files_added"')).join('\n'))
+      }
+    }
+  }
+  const stops: Array<[RegExp, (s: Setup) => void]> = [
+    [/review script is not the one it was/, (s) => fs.appendFileSync(path.join(installedKit(s.dir), 'branch-review.js'), '// x\n')],
+    [/would now go into other, and not into main/, (s) => {
+      sh(s.dir, 'update-ref', 'refs/remotes/origin/other', 'refs/remotes/origin/main')
+      sh(s.dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/other')
+    }],
+    [/the commit the wave ended at is not known/, noHead],
+    [/has no commit that main has not/, (s) => sh(s.dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD')],
+  ]
+  for (const [why, also] of stops) {
+    const s = knownWave(also)
+    assert.equal(await waveCommand(s.argv), 3, text(s).slice(-3000))
+    assert.match(text(s), why)
+    const line = /^ *to review the branch as it is: (.*)$/m.exec(text(s))?.[1] ?? ''
+    assert.match(line, /engine -- review --repo /, text(s))
+    assert.doesNotMatch(line, /--on/, String(why))
+    assert.deepEqual([labels(s.codex).includes('reviewer'), s.outward], [false, []])
+  }
+})
+
+test("a wave's next try keeps the command its first was launched with for the review: one that names nobody", async () => {
+  const s = knownWave()
+  const { reply } = s
+  let failed = false
+  s.reply = (req, on) => {
+    if (req.label !== 'review' || failed) return reply(req, on)
+    failed = true
+    return { fail: 'it broke' }
+  }
+  assert.equal(await waveCommand([...s.argv, '--retries', '1']), 0, text(s).slice(-3000))
+  const waves = runs(s).filter(({ p }) => p.root === 'sdd-wave')
+  assert.equal(waves.length, 2, text(s).slice(-3000))
+  const [one, two] = waves.map(({ p }) => String(p.launch?.review))
+  assert.match(String(one), /engine -- review /)
+  assert.doesNotMatch(String(one), /--on/)
+  assert.equal(two, one)
 })

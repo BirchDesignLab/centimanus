@@ -570,7 +570,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   o.whole.looking()
   const planned = o.planned?.review
   if (!planned) return goesOutNow(p.cwd, o.then, o.quiet, { whole: o.whole })
-  let [review, line]: [Omit<typeof planned, 'instead' | 'again'>, string] = [planned, planned.line]
+  let [review, line]: [Omit<typeof planned, 'instead' | 'again'>, string] = [planned, planned.again]
   const ends = endOf(p.cwd, o.quiet)
   const no = (why: string): number => ends(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
@@ -583,7 +583,8 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   // Who built is what the runs left, and no longer what was planned: seats may have gone to the fallback.
   const made = buildersOf(dataDir(), p.cwd, place.base, head)
   const told = builderTold(made)
-  if (planned.instead && 'builder' in told && told.builder === planned.by) [review, line] = [{ ...planned, ...planned.instead }, planned.instead.line]
+  if (planned.instead && 'builder' in told && told.builder === planned.by) review = { ...planned, ...planned.instead }
+  line = review.line
   const why = made.by.has(review.by) && review.by !== review.builder ? `${VENDORS[review.by].name} reviews, and it built here too (run ${made.by.get(review.by)?.join(', ')}), so the review is not independent` : review.why
   const a = p.args as Record<string, unknown>
   const branch = String(a.branch ?? place.branch)
