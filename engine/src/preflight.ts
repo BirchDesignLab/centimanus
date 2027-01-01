@@ -49,6 +49,8 @@ export type Guard = {
 // stopped build seat leaves its work uncommitted, and the kit's own checks rule on it), and HEAD
 // is not held to the args' base, which the earlier run's commits have moved past. Both are said.
 export type Launch = { script: string; args: unknown; seatMap: SeatMap; cap: number; cwd: string; runDir: string; extraDirs?: string[]; seatNames: string[]; continues?: boolean
+  // The folders the run will hold beside its checkout, those that are there now.
+  beside?: string[]
   // The commit a branch starts from, a full sha: HEAD must be it and the tree clean, whatever
   // `continues` says, or the call it changes would find another tree than the first run's did. It
   // stands in place of the head or base the args name.
@@ -582,6 +584,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   if (top) {
     const held = await heldReason(g.data, top)
     if (held) reasons.push(held)
+    for (const folder of o.beside ?? []) {
+      const why = await heldReason(g.data, folder)
+      if (why) reasons.push(`${folder}: ${why}`)
+    }
     const tree = treeOf(top, o.script, o.look)
     if (!tree.ok) reasons.push(`git status failed: ${tree.out}`)
     else if (tree.paths.length) {

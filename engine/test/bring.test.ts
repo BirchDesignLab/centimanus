@@ -5,7 +5,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { MAX_BYTES, MAX_FILES } from '../src/bring.ts'
+import { MAX_BYTES, MAX_FILES, linksIn, targetOf } from '../src/bring.ts'
 import type { Brought } from '../src/bring.ts'
 import { folderCommand } from '../src/folder.ts'
 import type { Folder } from '../src/folder.ts'
@@ -401,4 +401,14 @@ test('a repository with no main checkout says so, and its folder is made', () =>
   const f = folder({ ...p, repo: bareRepo })
   assert.equal(f.made, true)
   noted(f.brought, /no main checkout/)
+})
+
+test('the links in a folder are found without going through one, and what each leads to is its own place', () => {
+  const [dir, other] = [tmp('engine-links-'), tmp('engine-outside-')]
+  fs.mkdirSync(path.join(dir, 'a', 'b'), { recursive: true })
+  fs.mkdirSync(path.join(dir, '.git'))
+  for (const at of ['.git/x', 'a/b/c', 'd']) fs.symlinkSync(other, path.join(dir, at), 'junction')
+  fs.symlinkSync(dir, path.join(other, 'back'), 'junction') // one that goes through it never ends
+  assert.deepEqual(linksIn(dir).sort(), ['a/b/c', 'd'])
+  assert.equal(fs.realpathSync.native(targetOf(path.join(dir, 'd'))), fs.realpathSync.native(other))
 })

@@ -1,0 +1,25 @@
+import pytest
+def test_D1_1_passes():
+    pass
+def test_D1_2_fails():
+    got = "ok"
+    assert got == "refused", "D1.2: an empty name is refused; got %r" % got
+def test_D1_3_crashes():
+    import not_there
+@pytest.mark.skip(reason="no")
+def test_D1_4_skipped():
+    pass
+@pytest.fixture
+def bad():
+    raise RuntimeError("setup")
+def test_D1_5_setup(bad):
+    pass
+@pytest.mark.parametrize("name", ["D1.6 a", "D1.7 <&\"'>"])
+def test_named(name):
+    pass
+class TestGroup:
+    def test_D1_8_in_class(self):
+        raise AssertionError("D1.8: said <so>\nsecond line \x1b[31m")
+@pytest.mark.xfail
+def test_D1_9_xfail():
+    assert False

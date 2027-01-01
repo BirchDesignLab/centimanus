@@ -18,9 +18,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
 import { runFolderNow } from './keep.ts'
+import { endedForGood, isPairScript } from './pair.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
-import { REVIEW, readResult } from './reader.ts'
+import { ACCOUNT_FILE, PAIR, REVIEW, pairEnd, readPair, readResult } from './reader.ts'
 import type { SeatMap } from './runtime.ts'
 import type { Finish } from './seatcommit.ts'
 
@@ -44,6 +45,8 @@ export type Prior = {
   failed: number // calls whose last attempt failed: a run with the same args makes those again
   finish?: Finish | undefined // what a brief's calls came to in the tree, when it said (seatcommit.ts)
   root?: string // the script's own name, by which its reader is chosen
+  pair?: true // the engine's own pair, by its script
+  never?: string // a pair's: why nothing goes on from it (pair.ts, endedForGood)
   unread?: boolean // a review that returned what its reader cannot read: no approval, whatever it says
 }
 
@@ -65,10 +68,12 @@ export function resultsOf(lines: Record<string, unknown>[]): { results: Map<stri
   const bad = new Set<string>()
   for (const l of lines) {
     if (typeof l.key !== 'string') continue
-    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') {
+    // A step of the engine's own (runtime.ts, Own) is kept as a call is. One to be done anew is neither answered nor failed.
+    if (l.type === 'step_end' && l.known === true && l.anew === true) continue
+    if ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed' || (l.type === 'step_end' && l.known === true) || l.type === 'step_replayed') {
       results.set(l.key, l.output)
       bad.delete(l.key)
-    } else if (l.type === 'agent_end') bad.add(l.key)
+    } else if (l.type === 'agent_end' || l.type === 'step_end') bad.add(l.key)
     else if (l.type === 'seat_commit' && 'output' in l && results.has(l.key)) results.set(l.key, l.output)
   }
   return { results, bad }
@@ -94,6 +99,20 @@ function againOf(end: Record<string, unknown>, result: unknown, kept: boolean): 
     const said = (sha: unknown): string => (typeof sha === 'string' ? sha.slice(0, 12) : 'no commit')
     return { next: 'fresh-review', outcome: { ...was.outcome, what: 'stopped', problem: `the run's journal says the review approved ${said(a)}, and its kept result says ${said(b)}: neither is taken as approved` } }
   }
+  return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
+}
+
+// A pair's end, held to its account once more, and to what the journal said of it.
+function pairAgain(end: Record<string, unknown>, result: unknown, runDir: string): Was {
+  const was = readingOf(end)
+  let account: string | null = null
+  try {
+    account = fs.readFileSync(path.join(runDir, ACCOUNT_FILE), 'utf8')
+  } catch {
+    // None, as after a stop.
+  }
+  const read = readPair(result)
+  const again = pairEnd(read?.outcome.what === was.outcome?.what ? read : null, result, account)
   return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
 }
 
@@ -123,14 +142,16 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   const trail = lines.find((l) => l.type === 'workflow_start')?.trail
   const root = typeof trail === 'string' ? trail : path.basename(start.script.replaceAll('\\', '/')).replace(/\.js$/, '')
   const review = root === REVIEW && end.how === 'returned'
-  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : readingOf(end)
+  const pair = isPairScript(start.script)
+  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : pair && end.how === 'returned' ? pairAgain(end, result, runDir) : readingOf(end)
+  const never = pair ? endedForGood(lines) : null
   return {
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,
     cap: typeof start.cap === 'number' ? start.cap : 0,
     paid: lines.filter((l) => l.type === 'agent_reserved').length,
     how: String(end.how), ...(typeof end.reason === 'string' && end.reason ? { reason: end.reason } : {}), next, outcome,
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
-    result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}),
+    result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}), ...(pair ? { pair } : {}), ...(never ? { never } : {}),
     finish: obj(end.finish) ? (end.finish as unknown as Finish) : undefined,
   }
 }
@@ -221,7 +242,7 @@ function undecided(name: string | null, p: Prior, given: Decision[]): string | n
 const answersIn = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v])
 
 // The args the next run is given. `name`: which of the kit's scripts the script is, 'brief' for the
-// engine's own brief workflow, or null.
+// engine's own brief workflow, 'pair' for its pair, or null.
 // `head`: the checkout's HEAD now. Pure.
 export function planOf(name: string | null, p: Prior, o: { answers: string[]; decisions?: Decision[]; args?: unknown; head: string | null }): Plan | { refused: string } {
   const a = obj(p.args)
@@ -242,6 +263,19 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; de
     return { args: o.args, replay: true, says: ['the args are the ones given with --args'] }
   }
   if (p.how === 'returned' && p.next === 'nothing') return { refused: `run ${p.runId} is complete: nothing is left to go on with` }
+  if (name === PAIR) {
+    if (p.never) return { refused: `run ${p.runId}: ${p.never}` }
+    // At a stop its result says by itself whether an answer goes anywhere.
+    const takes = p.how === 'returned' && p.outcome?.what === 'stopped' && obj(p.result)?.answer === true
+    const stop = typeof p.outcome?.stopPoint === 'string' ? p.outcome.stopPoint : null
+    if (p.how === 'returned' && p.outcome?.what !== 'stopped') return { refused: `run ${p.runId} is parked, and a pair does not go on from there. What it came to is in ${path.join(p.runDir, ACCOUNT_FILE)}: take the branch as it is, or start a new pair` }
+    if (!o.answers.length) {
+      if (p.how !== 'returned' || p.failed > 0) return { args: p.args, replay: true, says: ['the same args as the run before'] }
+      return { refused: takes ? `run ${p.runId} stopped at ${stop} and waits for an answer: with the same args it would stop there again. Pass --answer "<text>"` : `run ${p.runId} ended where nothing goes on from: start a new pair` }
+    }
+    if (!takes || !a || stop === null) return { refused: `run ${p.runId} takes no answer where it ended${p.failed > 0 || p.how !== 'returned' ? ': go on without one' : ''}` }
+    return { args: { ...a, answers: [...answersIn(a.answers), { at: stop, text: o.answers.join('\n\n') }] }, replay: true, says: [`the answer goes in at ${stop}`] }
+  }
   const wrong = decisions.length ? undecided(name, p, decisions) : o.answers.length || p.next === 'new-wave' ? otherEnd(name, p) : null
   if (wrong !== null) return { refused: wrong }
 

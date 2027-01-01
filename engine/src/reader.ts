@@ -151,6 +151,30 @@ export function reviewEnd(reading: Reading | null, head: string | null): Reading
   return { outcome: { ...reading.outcome, what: 'stopped', problem, ...(head ? { checkedOut: head } : {}) }, next: 'fresh-review' }
 }
 
+// The engine's own pair. Which run is one is known by its script alone (pair.ts, isPairScript): a workflow of somebody
+// else's may have this name too, and no reader knows that one. Its result has the form of a kit's task, and beside it
+// the account that a person reads (pairaccount.ts), which is in the run's folder too.
+export const PAIR = 'pair'
+export const ACCOUNT_FILE = 'account.md'
+// How the account says the word it comes to.
+export const pairWord = (status: string): string => `**${status}**`
+
+export function readPair(result: unknown): Reading | null {
+  const r = obj(result)
+  const read = r && task(r)
+  const problem = text(r?.problem)
+  return read && problem ? { ...read, outcome: { ...read.outcome, problem } } : read
+}
+
+// How a pair's run ends. What it came to is only known where its account is there, is the one in the result and
+// says the same word. `account`: the file's text, null when there is none. Pure.
+export function pairEnd(reading: Reading | null, result: unknown, account: string | null): Reading {
+  const r = obj(result)
+  const word = reading?.outcome.what
+  if (reading && (word === 'stopped' || (account !== null && account === r?.account && account.includes(`\n${pairWord(String(word))}:`)))) return reading
+  return { outcome: { what: 'stopped', problem: 'what the pair came to is not known: its account is not there, or does not say what its result says', questions: 0, escalated: 0, parked: 0 }, next: 'rule' }
+}
+
 const READERS: Record<string, (r: Record<string, unknown>) => Reading | null> = { 'sdd-task': task, 'sdd-wave': wave, [REVIEW]: review }
 
 // The stop point a brief's seat stops at: the line it wrote, as it wrote it.

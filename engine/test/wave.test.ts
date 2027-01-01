@@ -7,6 +7,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { linkId } from '../src/bring.ts'
 import { decisionIn, planOf } from '../src/continue.ts'
 import type { Prior } from '../src/continue.ts'
 import { DISPATCH_FILE, declaredDispatch } from '../src/kit.ts'
@@ -369,3 +370,37 @@ test('--wait goes through a wave to its run on its own, without taking the next 
   assert.ok(o.rest.includes('--wait'))
 })
 
+// ---------- the second folder of a pair ----------
+test('the line that removes the second folder is not printed while a link in it leads out of it, but for the very one the engine made', () => {
+  const [repo, folder, packages] = [tmp('engine-repo-'), tmp('engine-second-'), tmp('engine-outside-')]
+  const junction = (to: string, at: string): void => fs.symlinkSync(to, at, 'junction')
+  fs.writeFileSync(path.join(packages, 'one.txt'), 'one')
+  fs.mkdirSync(path.join(folder, 'src'))
+  junction(path.join(folder, 'src'), path.join(folder, 'inside'))
+  junction(packages, path.join(folder, 'cache'))
+  const cache = path.join(folder, 'cache')
+  const p = {
+    runId: 'en_x', runDir: repo, cwd: repo, how: 'returned', root: 'pair', pair: true, outcome: { what: 'complete' }, next: 'nothing', failed: 0, result: {},
+    args: { folder, made: 'centimanus/build-x' }, results: new Map<string, unknown>([['a', null], ['b', { folder, links: { cache: linkId(cache) } }]]),
+  } as unknown as Prior
+  assert.match(whatNow(p).join('\n'), /worktree remove /)
+  // Another one in its place, to the very same folder, is not the engine's: it can be a junction.
+  fs.unlinkSync(cache)
+  junction(packages, cache)
+  const other = whatNow(p).join('\n')
+  assert.ok(!other.includes('worktree remove') && other.includes(`cache leads to ${packages}`), other)
+  // Nor is one of which nothing was kept.
+  p.results.set('b', { folder, linked: ['cache'] })
+  assert.ok(!whatNow(p).join('\n').includes('worktree remove'))
+  p.results.set('b', { folder, links: { cache: linkId(cache) } })
+  assert.match(whatNow(p).join('\n'), /worktree remove /)
+  fs.mkdirSync(path.join(folder, 'lib'))
+  junction(packages, path.join(folder, 'lib', 'node_modules'))
+  for (const outcome of [{ what: 'complete' }, { what: 'parked' }, { what: 'stopped' }]) {
+    const said = whatNow({ ...p, outcome }).join('\n')
+    assert.ok(!said.includes('worktree remove'), said)
+    assert.ok(said.includes(`lib/node_modules leads to ${packages}`) && !said.includes('cache leads') && !said.includes('inside leads'), said)
+    assert.match(said, /take (?:it|them) off first/)
+  }
+  assert.deepEqual(fs.readdirSync(packages), ['one.txt'])
+})

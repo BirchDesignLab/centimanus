@@ -24,6 +24,7 @@ export type Lock = {
   pid: number
   startedAt: string // when the owning process started
   touchedAt: string // rewritten every TOUCH_MS while the owner lives
+  beside?: string // the checkout that the same run holds along with this one (a pair's second folder)
 }
 
 // What the owner keeps in the checkout's git folder while it holds the pipe. `reason`: why it was
@@ -444,13 +445,15 @@ export async function keep(h: Holding, reason: string): Promise<string | null> {
 // ---------- finding what a run left ----------
 
 // A run's checkout, found by its lock file under this data folder or, with `repo`, by the checkout
-// itself. Null `runId`: whatever run the checkout's records name, or none that can be read.
+// itself. Null `runId`: whatever run the checkout's records name, or none that can be read. Of two that a run
+// holds it is the one it works in. `alone`: no other than `repo` is looked at.
 type Located = Records | { none: string } | { failed: string }
 
-function locate(data: string, runId: string | null, repo: string | null): Located {
+function locate(data: string, runId: string | null, repo: string | null, alone = false): Located {
   let top: string | null = null
+  let beside: string | null = null
   const unread: string[] = []
-  if (runId !== null) {
+  if (runId !== null && !alone) {
     let names: string[] = []
     try {
       names = fs.readdirSync(locksDir(data))
@@ -463,8 +466,11 @@ function locate(data: string, runId: string | null, repo: string | null): Locate
       const seen = look(file, parseLock)
       if (seen.is === 'failed') unread.push(`${file}: ${seen.error}`)
       if (seen.is === 'found' && seen.v.runId === runId) {
-        top = seen.v.repo
-        break
+        if (seen.v.beside === undefined) {
+          top = seen.v.repo
+          break
+        }
+        beside = seen.v.repo
       }
     }
   }
@@ -473,6 +479,7 @@ function locate(data: string, runId: string | null, repo: string | null): Locate
     if (!g.ok || !g.out) return { failed: `${repo} is not a git checkout: ${g.out}` }
     top = path.resolve(g.out)
   }
+  top ??= beside
   if (top === null) {
     if (unread.length) return { failed: `a checkout's lock could not be read, so whether it is run ${runId}'s is not known: ${unread.join('; ')}` }
     return { none: `no checkout's lock names run ${runId}` }
@@ -494,8 +501,8 @@ function locate(data: string, runId: string | null, repo: string | null): Locate
 // pipe, stalled or not. It holds the pipe itself while it does, so no run takes the checkout
 // meanwhile and no other clear acts at the same time, and looks at the records again under it:
 // what it removes is what is there then, a damaged record included.
-export async function releaseIfGone(data: string, runId: string | null, repo: string | null = null): Promise<Released> {
-  const found = locate(data, runId, repo)
+export async function releaseIfGone(data: string, runId: string | null, repo: string | null = null, alone = false): Promise<Released> {
+  const found = locate(data, runId, repo, alone)
   if ('failed' in found) return { how: 'failed', error: found.failed }
   if ('none' in found) return { how: 'not held', why: found.none }
   const pipe = pipeOf(data, found.key)
@@ -503,7 +510,7 @@ export async function releaseIfGone(data: string, runId: string | null, repo: st
   if (got === 'held') return { how: 'alive', says: ownerSays((await ask(pipe)) ?? 'silent') }
   if ('error' in got) return { how: 'failed', error: `the checkout's pipe could not be listened on: ${got.error}` }
   try {
-    const now = locate(data, runId, found.repo)
+    const now = locate(data, runId, found.repo, alone)
     if ('failed' in now) return { how: 'failed', error: now.failed }
     if ('none' in now) return { how: 'not held', why: now.none }
     for (const { what, file, seen } of each(now)) {
@@ -594,6 +601,23 @@ export function openCalls(lines: Line[]): OpenCall[] {
   return [...open.values()]
 }
 
+// The free steps (runtime.ts, Own) that were begun and have no end, or whose end says that a process would not go.
+// `pid` and `command`: the last process one of them started. `cwd`: the folder it was at work in.
+export type OpenStep = { name: string; cwd: string; pid: number | null; command: string | null; unended: boolean }
+export function openSteps(lines: Line[]): OpenStep[] {
+  const open = new Map<unknown, OpenStep>()
+  for (const l of lines) {
+    if (l.type === 'step_start') open.set(l.key, { name: String(l.name), cwd: String(l.cwd), pid: null, command: null, unended: false })
+    const s = open.get(l.key)
+    if (s && l.type === 'step_process') Object.assign(s, { pid: l.pid, command: l.command, cwd: l.cwd })
+    if (s && l.type === 'step_end') {
+      if (l.unended === true) s.unended = true
+      else open.delete(l.key)
+    }
+  }
+  return [...open.values()]
+}
+
 // What a run left. `runId`, `runDir` and `touchedAt` are null when no readable record says them.
 // `reason`: why the run left its marker on purpose. `damaged`: records that cannot be read.
 // `owner`: what the process holding the checkout's pipe said, or null when none holds it.
@@ -603,12 +627,12 @@ export function openCalls(lines: Line[]): OpenCall[] {
 // otherwise what is missing, and then `open` holds only the calls it can still identify.
 export type ClearReport = {
   runId: string | null; repo: string; runDir: string | null; touchedAt: string | null; reason: string | null; damaged: string[]
-  owner: Answer | null; ended: boolean; open: OpenCall[]; journal: string | null; incomplete: string | null
+  owner: Answer | null; ended: boolean; open: OpenCall[]; steps: OpenStep[]; journal: string | null; incomplete: string | null
 }
 
 // What a run left, for the developer to look at. It lists and ends nothing. Null: nothing found.
-export async function clearReport(data: string, runId: string | null, repo: string | null = null): Promise<ClearReport | { failed: string } | null> {
-  const found = locate(data, runId, repo)
+export async function clearReport(data: string, runId: string | null, repo: string | null = null, alone = false): Promise<ClearReport | { failed: string } | null> {
+  const found = locate(data, runId, repo, alone)
   if ('failed' in found) return found
   if ('none' in found) return null
   const lock = [found.lock, found.away].map((x) => (x?.seen.is === 'found' ? x.seen.v : null)).find((v) => v !== null) ?? null
@@ -639,7 +663,7 @@ export async function clearReport(data: string, runId: string | null, repo: stri
   return {
     runId: id, repo: found.repo, runDir, touchedAt: lock?.touchedAt ?? null, reason: marker?.reason ?? null,
     damaged: each(found).filter((x) => x.seen.is === 'damaged').map((x) => x.file),
-    owner, ended: lines.some((l) => l.type === 'run_end'), open: openCalls(lines), journal, incomplete,
+    owner, ended: lines.some((l) => l.type === 'run_end'), open: openCalls(lines), steps: openSteps(lines), journal, incomplete,
   }
 }
 
@@ -649,11 +673,11 @@ export async function clearReport(data: string, runId: string | null, repo: stri
 export function journalSays(r: ClearReport): string | null {
   if (r.journal !== null) return `its journal tells nothing (${r.journal}): nothing is known of the calls it started, so look for its seat processes yourself`
   if (r.incomplete !== null) {
-    return r.open.length
+    return r.open.length || r.steps.length
       ? `its journal is incomplete (${r.incomplete}): the calls listed are the ones it can identify, and it may have started others, so look for its seat processes yourself`
       : `its journal is incomplete (${r.incomplete}): it lists no call it can identify as started and never ended, but one may have been, so look for its seat processes yourself`
   }
-  return r.open.length ? null : 'its journal records no call that was started and never ended'
+  return r.open.length || r.steps.length ? null : 'its journal records no call that was started and never ended'
 }
 
 // What `clear` can say of the owner, in the words preflight uses.

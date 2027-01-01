@@ -4,6 +4,7 @@
 // journal. Call keys use the script's prompt before the engine adds its instructions.
 
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { callsOut, keepClaudeLimits, markOut, readClaudeLimits } from './budget.ts'
 import { TOUCH_MS, keep, release, take, touch } from './checkout.ts'
@@ -19,7 +20,8 @@ import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, onceIgnored, opensAt, preflight, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
 import type { Checked, Claim, Closed, Guard, Launch } from './preflight.ts'
-import { REVIEW, readResult, reviewEnd } from './reader.ts'
+import { isPairScript } from './pair.ts'
+import { ACCOUNT_FILE, REVIEW, pairEnd, readPair, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
@@ -66,6 +68,31 @@ export type Walked = { key: string | null; trail: string; label: string | null; 
 // whether its prompt was changed; the words are in the seat map (`calls`).
 export type Branch = { n: number; label: string; key: string; commit: string; how: 'journal' | 'named'; was: SeatRule; now: SeatRule; prompt: boolean }
 
+// What a script of the engine's own is given beside agents (pair.ts): free steps, which the engine does by itself
+// and the journal keeps as it keeps calls, and a folder of its own for each call. Only the top script gets it.
+export type Own = {
+  step: (name: string, input: unknown, c: StepContext) => Promise<StepEnd>
+  // Of a call, by its label and what the script gave with it, asked right before it is made and never for one that is
+  // answered from the run before; or of a step, with no `opts`.
+  place: (name: string, opts?: AgentOpts) => Place
+  // Asked once however the run ends, when nothing it started can still be at work, and before the checkout is
+  // given back. What it says is noted, and what it hands to `keep` is in the journal as the end of a step of that
+  // name, for the run that goes on.
+  end: (keep: (name: string, output: unknown) => void) => string[]
+  // The folders it works in beside the run's checkout, those that are there now: held from the run's start as that is.
+  beside?: () => string[]
+}
+// `known`: false when what it came to cannot be told. It is then done again by a run that goes on from this one,
+// and is counted with the calls that failed. `anew`: known, and done again there all the same. `unended`: it left
+// a process that the engine could not end.
+export type StepEnd = { output: unknown; known: boolean; anew?: boolean; unended?: boolean }
+// `claim`: takes a folder that the step made for this run, as its checkout was taken. It throws where it cannot be had.
+export type StepContext = { signal: AbortSignal; started: (pid: number, command: string, cwd: string) => void; log: (line: string) => void; claim: (folder: string) => Promise<void> }
+// `aside`: what the seat is given to write its answer to, and its raw output, lie outside the run's folder while it
+// works, so that no path into that is told to it. They are in the run's folder once it is back.
+// `noSession`: as a seat is asked it (seats/types.ts).
+export type Place = { cwd: string; writable: boolean; aside?: boolean; noSession?: boolean }
+
 export type RunSpec = {
   runId: string
   script: string
@@ -83,6 +110,7 @@ export type RunSpec = {
   // kit's own commit modes: in a brief's `engine` mode the engine commits for any build seat, in
   // any folder, whatever this says.
   seatCommits?: boolean
+  own?: Own
   timeoutMs: number
   say: (line: string) => void
   // The most agents at once. Four, until a real wave says otherwise.
@@ -299,6 +327,7 @@ type State = {
   meter: Meter // each vendor's readings of its windows and its calls, for each call's points and the run's totals (#91)
   signals: Writer | null // the run's feedback signals (signals.ts): a checked run's only
   treeUnread: boolean // a call's tree could not be read, and that has been said
+  claim: StepContext['claim']
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -342,7 +371,7 @@ function removeRequest(file: string): void {
 // What the checks before the first paid call are asked.
 const checksOf = (o: RunSpec): Launch => ({
   script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
-  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.pingSaid === undefined ? {} : { pingSaid: o.pingSaid }), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
+  ...(o.own?.beside ? { beside: o.own.beside() } : {}), ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.pingSaid === undefined ? {} : { pingSaid: o.pingSaid }), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
 })
 
 // The checks of a run and nothing of the run: no ping, no post, no run folder, no lock and no record.
@@ -441,6 +470,9 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const meter = new Meter(now)
   let checked: Checked | null = null
   let holding: Holding | null = null
+  // What the run holds besides, by the same lock.
+  const beside: Holding[] = []
+  let hold: StepContext['claim'] = async () => {}
   if (g) {
     const seen: Guard = { ...g, codexLimits: () => {
       const l = g.codexLimits()
@@ -458,11 +490,21 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
     const got = await take(g.data, lock)
     if ('refused' in got) return stop([got.refused])
+    hold = async (folder) => {
+      const h = await take(g.data, { ...lock, repo: folder, touchedAt: new Date(now()).toISOString(), beside: lock.repo })
+      if ('refused' in h) throw new Error(`${folder}: ${h.refused}`)
+      beside.push(h)
+    }
+    const moved: string[] = []
+    for (const folder of o.own?.beside?.() ?? []) await hold(folder).catch((e: unknown) => moved.push(message(e)))
     // The last look at what was seen, now that no other run can work here.
-    const moved = o.confirm?.() ?? []
+    if (!moved.length) moved.push(...(o.confirm?.() ?? []))
     if (moved.length) {
-      const back = await release(got)
-      return stop([...moved, ...(back.how === 'failed' ? [`the checkout is not given back: ${back.error}. See it with "npm run engine -- clear ${o.runId}"`] : [])], checked.top)
+      for (const h of [...beside, got]) {
+        const back = await release(h)
+        if (back.how === 'failed') moved.push(`the checkout is not given back: ${back.error}. See it with "npm run engine -- clear ${o.runId}"`)
+      }
+      return stop(moved, checked.top)
     }
     holding = got
   } else {
@@ -476,12 +518,13 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const held = holding
   let beat: NodeJS.Timeout | null = null
   let asked: NodeJS.Timeout | null = null
-  let lost = false
+  const lost = new Set<Holding>()
+  const nameOf = (h: Holding): string => (h === held ? 'the checkout' : `the second folder ${h.lock.repo}`)
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, away: new Map(checked?.fell.map((v) => [v, checked?.[v]?.until ?? null])), shut: new Map(), asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false, claim: hold,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -521,30 +564,42 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const giveBack = (): Promise<void> => (giving ??= givingBack())
   const givingBack = async (): Promise<void> => {
     if (beat) clearInterval(beat)
+    const noted = (line: string): void => {
+      try {
+        if (!journal.closed) journal.write('log', { trail: st.root, message: line })
+      } catch {
+        // Nothing more can be written; it is still said.
+      }
+      o.say(line)
+    }
+    if (o.own && st.unended === 0 && st.flying === 0) {
+      try {
+        for (const line of o.own.end((name, output) => void journal.write('step_end', { key: name, name, ms: 0, output, known: true, anew: true }))) noted(line)
+      } catch (e) {
+        noted(`what the run left in its folders could not be looked at: ${message(e)}`)
+      }
+    }
     if (!held) return
-    let m: string | null = null
-    const clear = `See it with "npm run engine -- clear ${o.runId}${lost ? ` --cwd "${held.lock.repo}"` : ''}", then release it with --release`
+    const clear = `See it with "npm run engine -- clear ${o.runId}${lost.has(held) ? ` --cwd "${held.lock.repo}"` : ''}", then release it with --release`
     const mayRun = st.unended > 0
-      ? `${st.unended} seat process(es) the engine could not end may still be running`
+      ? `${st.unended} ${o.own ? '' : 'seat '}process(es) the engine could not end may still be running`
       : st.flying > 0 ? `${st.flying} call(s) were still out when the engine broke, and their processes may still be running` : null
-    if (mayRun) {
-      const unwritten = await keep(held, mayRun)
-      const marker = unwritten ? ` Its marker could not be rewritten (${unwritten}); the one written when the run began is left.` : ''
-      m = lost
-        ? `the checkout is not given back: ${mayRun}, and its lock file was lost (deleted or replaced by hand). The marker in the checkout's git folder is left, so the checkout is not taken until it is cleared.${marker} ${clear}`
-        : `the checkout is not given back: ${mayRun}.${marker} ${clear}`
-    } else {
-      const r = await release(held)
-      if (r.how === 'failed') m = `the checkout is not given back: ${r.error}. ${clear}`
-      else if (r.how === 'not held' && !lost) m = `the checkout's lock was not this run's at its end (${r.why}; changed by hand), so nothing was removed`
+    // The checkout last: a run that has let go of it holds nothing any more.
+    for (const h of [...beside, held]) {
+      let m: string | null = null
+      if (mayRun) {
+        const unwritten = await keep(h, mayRun)
+        const marker = unwritten ? ` Its marker could not be rewritten (${unwritten}); the one written when the run began is left.` : ''
+        m = lost.has(h)
+          ? `${nameOf(h)} is not given back: ${mayRun}, and its lock file was lost (deleted or replaced by hand). The marker in the checkout's git folder is left, so the checkout is not taken until it is cleared.${marker} ${clear}`
+          : `${nameOf(h)} is not given back: ${mayRun}.${marker} ${clear}`
+      } else {
+        const r = await release(h)
+        if (r.how === 'failed') m = `${nameOf(h)} is not given back: ${r.error}. ${clear}`
+        else if (r.how === 'not held' && !lost.has(h)) m = `${nameOf(h)}'s lock was not this run's at its end (${r.why}; changed by hand), so nothing was removed`
+      }
+      if (m !== null) noted(m)
     }
-    if (m === null) return
-    try {
-      if (!journal.closed) journal.write('log', { trail: st.root, message: m })
-    } catch {
-      // Nothing more can be written; it is still said.
-    }
-    o.say(m)
   }
 
   try {
@@ -592,16 +647,20 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       // stops all the same. A touch that only failed to write is said, and is not counted as a touch.
       let failing = false
       beat = setInterval(() => {
-        const t = touch(held, now())
-        if (t === 'lost') {
-          if (beat) clearInterval(beat)
-          lost = true
-          interrupt("the checkout was taken: its lock is no longer this run's (deleted or replaced by hand), and it is not touched from here")
-          return
+        let failed = false
+        for (const h of [held, ...beside]) {
+          const t = touch(h, now())
+          if (t === 'lost') {
+            if (beat) clearInterval(beat)
+            lost.add(h)
+            interrupt(`${nameOf(h)} was taken: its lock is no longer this run's (deleted or replaced by hand), and it is not touched from here`)
+            return
+          }
+          failed ||= t === 'failed'
         }
-        if (t === 'failed' && !failing) o.say("the checkout's lock could not be touched; it is tried again at each touch. While it fails, the lock's last touch grows old")
-        if (t === 'touched' && failing) o.say("the checkout's lock is touched again")
-        failing = t === 'failed'
+        if (failed && !failing) o.say("the checkout's lock could not be touched; it is tried again at each touch. While it fails, the lock's last touch grows old")
+        if (!failed && failing) o.say("the checkout's lock is touched again")
+        failing = failed
       }, o.touchMs ?? TOUCH_MS)
       journal.write('preflight_ok', {
         repo: held.lock.repo, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
@@ -661,9 +720,12 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     }
     if (end.how === 'threw' || end.how === 'unkept') fs.writeFileSync(path.join(o.runDir, 'result.json'), JSON.stringify({ error: end.error }, null, 2))
     // Then it is read, if a reader knows it.
-    const read = end.how === 'returned' ? readResult(st.root, end.result) : null
+    const pair = isPairScript(o.script)
+    const read = end.how !== 'returned' ? null : pair ? readPair(end.result) : readResult(st.root, end.result)
     // A review is held to the commit checked out now, while the run still has the checkout.
-    const reading = end.how === 'returned' && st.root === REVIEW ? reviewEnd(read, headOf(o.cwd)) : read
+    // A pair is held to its account.
+    const account = path.join(o.runDir, ACCOUNT_FILE)
+    const reading = end.how !== 'returned' ? null : st.root === REVIEW ? reviewEnd(read, headOf(o.cwd)) : pair ? pairEnd(read, end.result, fs.existsSync(account) ? fs.readFileSync(account, 'utf8') : null) : read
     // What a brief's calls came to in the tree, when it has anything to say.
     const finish = st.finish.commits.length || st.finish.left.length || st.finish.moved?.length ? st.finish : null
     if (end.how === 'returned' && finish) end = { ...end, finish }
@@ -778,6 +840,7 @@ function register(data: string, runId: string, runDir: string, repo: string, loc
 // Runs one workflow script. The functions it is handed are the whole runtime.
 async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: number, parent: string, ordinal: number): Promise<unknown> {
   const { o, journal } = st
+  const own = depth === 0 ? o.own : undefined
   // The engine's own lines. One the journal will not take is the engine failing, not the script:
   // the run ends broke, and the script is not thrown into. False when the line was not written.
   const write = (type: string, data: Record<string, unknown>): boolean => {
@@ -791,7 +854,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
   }
   let wf: Awaited<ReturnType<typeof loadWorkflow>>
   try {
-    wf = await loadWorkflow(scriptPath)
+    wf = await loadWorkflow(scriptPath, own !== undefined)
   } catch (e) {
     // It never started, so it has no lines of its own: the failure goes in under where it was asked for.
     const m = `the workflow ${scriptPath} could not be loaded: ${message(e)}`
@@ -927,6 +990,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     let kept = false
     let release = null as (() => void) | null // takes away this call's mark as one that is out
     let flight: Flight | null = null // this attempt, out on its vendor, for the meter
+    let aside: string | null = null // where its output lies while it works, when that is not its own folder
     try {
       // A slot first, so a call that is only waiting its turn has no reservation that "may have run".
       if (st.active < max) st.active += 1
@@ -1072,6 +1136,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       for (; typeof may !== 'boolean'; may = mayStart(true)) await may
       if (!may) return hang()
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
+      const at = own?.place(label, opts)
+      const cwd = at?.cwd ?? o.cwd
+      if (at?.aside) aside = fs.mkdtempSync(path.join(os.tmpdir(), 'centimanus-call-'))
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
       // A Codex build seat in a linked worktree leaves its changes uncommitted, with its message in a
@@ -1092,17 +1159,17 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         if (commitsFor) sent.push((engineMode ? engineNote(messageFile) : worktreeNote(messageFile, label)))
         if (readOnly && !web && rowOf(seat.name)?.readOnlyRuns === false) sent.push(READ_ONLY_NOTE)
         if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
-        return { commitsFor, engineMode, sent, headBefore: commitsFor ? headOf(o.cwd) : null }
+        return { commitsFor, engineMode, sent, headBefore: commitsFor ? headOf(cwd) : null }
       }
       let { commitsFor, engineMode, sent, headBefore } = asSeated()
       // A read-only seat's HEAD is taken too: it must not have moved.
-      const readOnlyHead = readOnly ? headOf(o.cwd) : null
+      const readOnlyHead = readOnly ? headOf(cwd) : null
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
         // Each reservation of a checked run says where the tree stood as that attempt began
         // (seatcommit.ts, treeAt): an attempt made after a hold may find another tree than the first
         // did. A read that fails is null and holds nothing up.
-        const tree = o.guard ? treeAt(o.cwd) : undefined
+        const tree = o.guard ? treeAt(cwd) : undefined
         if (tree === null && !st.treeUnread) {
           st.treeUnread = true
           const m = `the tree could not be read before "${label}": its journal line has tree: null, as will any other call's that cannot be read. This is said once`
@@ -1110,7 +1177,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           o.say(`${pad}  ${m}`)
         }
         // A paid call is written down before it is started; one that cannot be is not started.
-        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir, ...(web ? { web: true } : {}), ...(tree === undefined ? {} : { tree }) })) return hang()
+        if (!write('agent_reserved', { key, trail: here, label, phase: opts.phase, seat: seat.name, model, effort, attempt, outDir, ...(at ? { cwd } : {}), ...(aside ? { aside } : {}), ...(web ? { web: true } : {}), ...(tree === undefined ? {} : { tree }) })) return hang()
         flight = isVendor(seat.name) ? st.meter.begin(seat.name) : null
         // From the terminal a working seat must not look like a hung one (#112).
         const t0 = Date.now()
@@ -1122,14 +1189,15 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             label,
             prompt: sent.join('\n'),
             schema: opts.schema,
-            cwd: o.cwd,
+            cwd,
             model,
             effort,
-            // Only a read-only brief, and a web brief's reader, take the pen away; every other call, the kit's included, is writable.
-            writable: !readOnly,
+            // Only a read-only brief, a web brief's reader, and a call whose place says so have no pen; every other call, the kit's included, is writable.
+            writable: at ? at.writable : !readOnly,
             ...(web ? { web: true } : {}),
-            extraDirs: o.extraDirs,
-            outDir,
+            ...(at?.noSession ? { noSession: true } : {}),
+            extraDirs: at ? [] : o.extraDirs,
+            outDir: aside ?? outDir,
             timeoutMs: o.timeoutMs,
             signal: st.stop.signal,
             // Called from the process's own events: a failed write ends the run, and is not thrown there.
@@ -1145,6 +1213,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         } finally {
           clearInterval(ticker)
         }
+        if (aside) fs.cpSync(aside, outDir, { recursive: true })
         // The vendor refused the call for usage. Its reset is kept before anything is waited for, so that no other
         // call starts there meanwhile.
         const walled = !res.ok && isVendor(seat.name) && isUsageWall(seat.name, res) ? seat.name : null
@@ -1263,7 +1332,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // A call that failed in a checked run: what it left in the tree is kept beside its output.
       let failedLeft: ReturnType<typeof keepLeft> = null
       if (!res.ok && res.started && o.guard) {
-        failedLeft = keepLeft(o.cwd, outDir)
+        failedLeft = keepLeft(cwd, outDir)
         if (failedLeft) {
           const m = `"${label}" failed, and the tree has ${failedLeft.paths} changed path(s) after it: the diff as it stood is kept in ${failedLeft.file}`
           write('log', { trail: here, message: m })
@@ -1273,7 +1342,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // A read-only brief commits nothing and cleans nothing; what it left changed is kept beside its
       // output and reported in the run's result. (A failed call's leavings are said above, once.)
       if (readOnly && res.started) {
-        const now = headOf(o.cwd)
+        const now = headOf(cwd)
         if (readOnlyHead && now && now !== readOnlyHead) {
           // It was told not to write, and committed.
           ;(st.finish.moved ??= []).push({ label, from: readOnlyHead, to: now })
@@ -1281,7 +1350,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           write('log', { trail: here, message: m })
           o.say(`${pad}  ${m}`)
         }
-        const left = failedLeft ?? keepLeft(o.cwd, outDir)
+        const left = failedLeft ?? keepLeft(cwd, outDir)
         if (left) {
           st.finish.left.push({ label, paths: left.paths, file: left.file })
           if (res.ok || !failedLeft) {
@@ -1293,7 +1362,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       }
       if (commitsFor && res.ok) {
         const trailer = o.args !== null && typeof o.args === 'object' ? (o.args as Record<string, unknown>).trailer : undefined
-        const made = commitForSeat(o.cwd, { before: headBefore, label, messageFile, vendor: seat.name, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
+        const made = commitForSeat(cwd, { before: headBefore, label, messageFile, vendor: seat.name, ...(typeof trailer === 'string' && trailer.trim() ? { trailer } : {}) })
         // A kit task's reply names the commit the engine made for it; the journal keeps that reply,
         // and a continue replays it (continue.ts resultsOf).
         // A committer's reply also says when the engine's commit failed, so the kit stops on it.
@@ -1334,6 +1403,54 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       settle(st)
       // The run is ending: once the last call out is in the books, it can be.
       if (flew && st.ending && st.flying === 0) setImmediate(st.ended)
+      try {
+        if (aside && !kept) fs.rmSync(aside, { recursive: true, force: true, maxRetries: 3 })
+      } catch {
+        // Held or refused: a copy of what is kept, left for the system to clear.
+      }
+    }
+  }
+
+  // One free step. It is out as a call is, so the run does not end over it, and it is answered from the run before
+  // as a call is. One that broke gives the script `{ failed }`.
+  const step = async (name: string, input: unknown = null): Promise<unknown> => {
+    const { step: act, place } = own as Own
+    if (st.closing) refuse(`the step "${name}"`)
+    if (st.closing || st.ending) return hang()
+    const asked = JSON.stringify(input)
+    const same = `step ${name}\u0000${asked}`
+    const nth = seen.get(same) ?? 0
+    seen.set(same, nth + 1)
+    const key = keyOf(here, `step ${name}`, asked, nth)
+    if (st.replay?.has(key)) {
+      const output = st.replay.get(key)
+      if (!write('step_replayed', { key, trail: here, name, from: o.follows, output })) return hang()
+      o.say(`${pad}= ${name}  as run ${o.follows} had it`)
+      return output
+    }
+    if (st.replay) {
+      st.replay = null
+      log(`from the step "${name}" on, every call runs: run ${o.follows} did not do it, or what it came to there is not known`)
+    }
+    st.pending += 1
+    st.flying += 1
+    try {
+      const t0 = Date.now()
+      if (!write('step_start', { key, trail: here, name, cwd: place(name).cwd })) return hang()
+      let got: StepEnd & { error?: string }
+      try {
+        got = await act(name, input, { signal: st.stop.signal, started: (pid, command, cwd) => void write('step_process', { key, pid, command, cwd }), log, claim: st.claim })
+      } catch (e) {
+        got = { output: { failed: message(e) }, known: false, error: message(e) }
+      }
+      if (got.unended) st.unended += 1
+      if (!write('step_end', { key, name, ms: Date.now() - t0, ...got })) return hang()
+      o.say(`${pad}. ${name}${got.known ? '' : `  not known${got.error ? `: ${got.error}` : ''}`}`)
+      return st.ending ? hang() : got.output
+    } finally {
+      st.flying -= 1
+      settle(st)
+      if (st.ending && st.flying === 0) setImmediate(st.ended)
     }
   }
 
@@ -1375,7 +1492,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
 
   let result: unknown
   try {
-    result = await wf.run(agent, parallel, phase, log, args, workflow, pipeline)
+    result = await wf.run(agent, parallel, phase, log, args, workflow, pipeline, ...(own ? [step] : []))
   } catch (e) {
     write('workflow_end', { trail: here, script: scriptPath, scriptHash: wf.hash, ...named, how: 'threw', error: message(e) })
     throw e

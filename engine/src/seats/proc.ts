@@ -11,7 +11,8 @@ export type ProcResult = {
   ms: number
   pid?: number
   aborted?: boolean // the engine ended it
-  unended?: boolean // the engine tried to end it, on an abort or a timeout, and it did not go
+  unended?: boolean // the engine tried to end it, on an abort, a timeout or too much output, and it did not go
+  tooMuch?: boolean // it printed more than `maxOutput` and was ended for it; what came up to there is kept
 }
 
 // How long a process is given to go after it was ended, before the engine says it could not.
@@ -60,6 +61,9 @@ export type ProcOptions = {
   hide?: string
   input: string
   timeoutMs: number
+  // The most bytes it may print, on both outputs together. One more and it is ended, and nothing after
+  // that is kept, given on or written. No bound where it is not named.
+  maxOutput?: number
   // Standard output is appended here chunk by chunk, so a call that dies leaves what it had.
   outFile?: string
   errFile?: string
@@ -144,6 +148,8 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
     let started = false
     let finished = false
     let aborted = false
+    let tooMuch = false
+    let printed = 0
     // The process itself has exited. Its pipes may stay open for longer, held by something it
     // started; its id is not signalled after this, as it may name another process by then.
     let exited = false
@@ -176,14 +182,22 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
     stderrPipe.setEncoding('utf8')
     const secret = o.hide === undefined ? undefined : o.env[o.hide]
     const [outText, errText] = [hider(secret), hider(secret)]
+    const fits = (d: string): boolean => {
+      if (o.maxOutput === undefined) return true
+      printed += Buffer.byteLength(d)
+      if (tooMuch || printed <= o.maxOutput) return !tooMuch
+      tooMuch = true
+      end()
+      return false
+    }
     const onOut = (d: string): void => {
-      if (!d) return
+      if (!d || !fits(d)) return
       stdout += d
       if (outFd !== null) fs.writeSync(outFd, d)
       o.onStdout?.(d)
     }
     const onErr = (d: string): void => {
-      if (!d) return
+      if (!d || !fits(d)) return
       stderr += d
       if (errFd !== null) fs.writeSync(errFd, d)
     }
@@ -219,7 +233,7 @@ export function runProcess(cmd: string, args: string[], o: ProcOptions): Promise
         closeOut()
         closeErr()
       }
-      resolve({ code, stdout, stderr: stderr + extra, timedOut, started, ms: Date.now() - t0, pid: child.pid, aborted, unended })
+      resolve({ code, stdout, stderr: stderr + extra, timedOut, started, ms: Date.now() - t0, pid: child.pid, aborted, unended, ...(tooMuch ? { tooMuch } : {}) })
     }
     const onAbort = (): void => {
       if (finished) return

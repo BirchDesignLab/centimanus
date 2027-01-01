@@ -113,7 +113,7 @@ export function readsOutside(cwd: string, inputs: string[], extraDirs: string[])
   return [...dirs]
 }
 
-export type SeatsFrom = 'file' | 'kit default' | 'none' | 'brief' | 'branch'
+export type SeatsFrom = 'file' | 'kit default' | 'none' | 'brief' | 'branch' | 'pair'
 
 // The seat map a run is given: the --seats file as it is, else the kit's default for a kit
 // script, else none (every seat Claude, with the script's own models). `--fallback` names where
@@ -132,7 +132,8 @@ const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
 // `web`: the run is a web brief. Its `reader` is shown on a line of its own: the web, read-only, no
 // shell (Claude: READER_TOOLS; Codex: live web search, read-only sandbox). Every other label has no web.
 // `labels`: the label of each changed call, by its key, when they are known (a branch's ask).
-type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; web?: boolean; from?: SeatsFrom; labels?: Record<string, string> }
+// `reads`: the labels whose calls may change nothing, where the run's others may (a pair's readings).
+type Shown = { lean: boolean; permissionMode?: string; readOnly?: boolean; web?: boolean; from?: SeatsFrom; labels?: Record<string, string>; reads?: string[] }
 
 // One launch option sets both vendors' context (seats/claude.ts, seats/codex.ts).
 const context = (o: Shown): string => (o.lean ? 'lean context' : 'default context')
@@ -193,7 +194,7 @@ function mapLines(map: SeatMap, o: Shown): string[] {
   const reader = o.web ? [`  ${READER_LABEL} (reads the web, first): ${seatText(ruleFor(map, READER_LABEL), { ...o, readOnly: true })}`] : []
   const rest: Shown = { ...o, web: false }
   const rules = Object.entries(map.rules ?? {}).filter(([label]) => !(o.web && label === READER_LABEL))
-  const lines = rules.map(([label, r]) => `  ${label}: ${seatText(r, rest)}`)
+  const lines = rules.map(([label, r]) => `  ${label}: ${seatText(r, o.reads?.includes(label) ? { ...rest, readOnly: true } : rest)}`)
   lines.push(`  ${rules.length || reader.length || Object.keys(map.calls ?? {}).length ? 'every other label' : 'every label'}: ${seatText(map.default ?? { seat: DEFAULT_VENDOR }, rest)}`)
   return [...reader, ...lines]
 }
@@ -240,7 +241,7 @@ function dispatchLines(map: SeatMap, dispatched: Dispatched, o: Shown): string[]
 // `dispatched` is every role the kit will call, with the model and effort it resolves from its
 // profile, budget, tier and the args: each is shown as each map seats it.
 export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: SeatsFrom; dispatched?: Dispatched | null; limits?: LimitsRead }): string[] {
-  const whose = o.from === 'branch' ? "that run's seat map, with the one call changed" : o.from === 'brief' ? "the brief's own seat map" : o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
+  const whose = o.from === 'branch' ? "that run's seat map, with the one call changed" : o.from === 'brief' ? "the brief's own seat map" : o.from === 'pair' ? "the pair's own seat map, one vendor to each side" : o.from === 'file' ? 'the seat map given with --seats' : o.from === 'kit default' ? "the kit's default seat map" : 'no seat map: every seat is Claude'
   const out = [`seats: ${whose}; cap: ${o.cap} paid attempts`]
   // One whose account is asked live is held to its room before the run, and its seats may go to a fallback.
   const live = vendorsIn(map).find(isLive)

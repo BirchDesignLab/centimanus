@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?><testsuites name="pytest tests"><testsuite name="pytest" errors="1" failures="3" skipped="2" tests="9" time="0.159" timestamp="2026-12-31T17:56:22.057842-06:00" hostname="(host)"><testcase classname="tests.test_slug_pair" name="test_D1_1_passes" time="0.001" /><testcase classname="tests.test_slug_pair" name="test_D1_2_fails" time="0.002"><failure message="AssertionError: D1.2: an empty name is refused; got 'ok'&#10;assert 'ok' == 'refused'&#10;  &#10;  #x1B[0m#x1B[91m- refused#x1B[39;49;00m#x1B[90m#x1B[39;49;00m&#10;  #x1B[92m+ ok#x1B[39;49;00m#x1B[90m#x1B[39;49;00m">def test_D1_2_fails():
+        got = "ok"
+&gt;       assert got == "refused", "D1.2: an empty name is refused; got %r" % got
+E       AssertionError: D1.2: an empty name is refused; got 'ok'
+E       assert 'ok' == 'refused'
+E         
+E         #x1B[0m#x1B[91m- refused#x1B[39;49;00m#x1B[90m#x1B[39;49;00m
+E         #x1B[92m+ ok#x1B[39;49;00m#x1B[90m#x1B[39;49;00m
+
+tests\test_slug_pair.py:6: AssertionError</failure></testcase><testcase classname="tests.test_slug_pair" name="test_D1_3_crashes" time="0.003"><failure message="ModuleNotFoundError: No module named 'not_there'">def test_D1_3_crashes():
+&gt;       import not_there
+E       ModuleNotFoundError: No module named 'not_there'
+
+tests\test_slug_pair.py:8: ModuleNotFoundError</failure></testcase><testcase classname="tests.test_slug_pair" name="test_D1_4_skipped" time="0.001"><skipped type="pytest.skip" message="no">(path)\tests\test_slug_pair.py:9: no</skipped></testcase><testcase classname="tests.test_slug_pair" name="test_D1_5_setup" time="0.001"><error message="failed on setup with &quot;RuntimeError: setup&quot;">@pytest.fixture
+    def bad():
+&gt;       raise RuntimeError("setup")
+E       RuntimeError: setup
+
+tests\test_slug_pair.py:14: RuntimeError</error></testcase><testcase classname="tests.test_slug_pair" name="test_named[D1.6 a]" time="0.001" /><testcase classname="tests.test_slug_pair" name="test_named[D1.7 &lt;&amp;&quot;'&gt;]" time="0.001" /><testcase classname="tests.test_slug_pair.TestGroup" name="test_D1_8_in_class" time="0.001"><failure message="AssertionError: D1.8: said &lt;so&gt;&#10;second line #x1B[31m">self = &lt;test_slug_pair.TestGroup object at 0x0000016D763DD9A0&gt;
+
+    def test_D1_8_in_class(self):
+&gt;       raise AssertionError("D1.8: said &lt;so&gt;\nsecond line \x1b[31m")
+E       AssertionError: D1.8: said &lt;so&gt;
+E       second line #x1B[31m
+
+tests\test_slug_pair.py:22: AssertionError</failure></testcase><testcase classname="tests.test_slug_pair" name="test_D1_9_xfail" time="0.001"><skipped type="pytest.xfail" message="" /></testcase></testsuite></testsuites>

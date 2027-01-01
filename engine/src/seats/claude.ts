@@ -50,6 +50,7 @@ export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string):
   args.push('--permission-mode', o.permissionMode ?? 'auto')
   for (const d of req.extraDirs) args.push('--add-dir', d)
   args.push('--session-id', session)
+  if (req.noSession) args.push('--no-session-persistence')
   return args
 }
 

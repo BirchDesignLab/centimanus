@@ -77,6 +77,7 @@ Leave it running and open [127.0.0.1:7717](http://127.0.0.1:7717/). One inbox co
 | --- | --- |
 | Find the sessions waiting on you | [Connect the inbox](docs/start.md). Claude Code sends hooks. Centimanus reads recent Codex rollouts from disk: `codex exec` runs and threads you open in the Codex desktop app. Terminal Codex sessions aren't included yet. |
 | Give one agent a task | [Run a brief](docs/runs.md). Choose the vendor, permissions and call cap. A writable brief can commit changes. |
+| Have one vendor check what the other builds | [A pair](docs/runs.md#let-one-vendor-check-what-the-other-builds). One writes the checks before anything is built, the other builds, and the engine runs them. Its account says what was shown and what is only trusted. |
 | Pick up a stopped run | [Continue with an answer](docs/runs.md#answer-a-stop). A new run can reuse matching successful calls from the previous journal. A paired browser can answer it on the page. |
 | Keep two agents from overwriting each other's decisions | [Try a concurrent edit](docs/programs.md#let-two-writers-disagree). Both versions survive in SQLite. |
 | Find which changes, together, made a check fail | [Compare the versions](compare/README.md). Two sessions and you edit one folder; compare builds neither, A, B and both, and only reads the folder. |

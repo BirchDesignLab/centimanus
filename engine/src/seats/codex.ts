@@ -171,6 +171,7 @@ export function codexArgs(req: SeatRequest, last: string, schemaFile: string | n
   }
   args.push('--sandbox', req.writable ? 'workspace-write' : 'read-only', '-C', req.cwd, '--color', 'never', '--skip-git-repo-check')
   for (const d of req.extraDirs) args.push('--add-dir', d)
+  if (req.noSession) args.push('--ephemeral')
   args.push('--json')
   if (schemaFile) args.push('--output-schema', schemaFile)
   args.push('-o', last)
@@ -284,7 +285,8 @@ export function codexSeat(o: CodexOptions = {}): Seat {
         unread = e instanceof Error ? e.message : String(e)
       }
       const res = codexResult(ran, lastText, req, unread)
-      return res.session ? withRollout(res, rolloutOf(o.home ?? codexHome(), res.session, from, clock()), req.outDir) : res
+      // With no file of the call there is none to read: its windows are then read live, and its context is not known.
+      return res.session && !req.noSession ? withRollout(res, rolloutOf(o.home ?? codexHome(), res.session, from, clock()), req.outDir) : res
     },
   }
 }

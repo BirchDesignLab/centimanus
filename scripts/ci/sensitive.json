@@ -100,6 +100,13 @@
       "proofs": ["engine/test/outgoing.test.ts", "engine/test/outgoingpush.test.ts", "engine/test/outgoingstop.test.ts", "engine/test/outgoinglaunch.test.ts"]
     },
     {
+      "id": "S17",
+      "title": "The blind pair: the sealed checks and what they came to",
+      "why": "The engine runs the project's own code here, with the person's rights and no sandbox, and the person believes its word: a crash, a run that never was or a report that somebody else wrote taken for a pass lets a wrong build through, and a key that the command is given is in the hands of code that nobody read. Checks that were changed after they were sealed, or that the builder came across, and a search that is blind and says that nothing was seen, make the account untrue.",
+      "files": ["engine/src/judge.ts", "engine/src/junit.ts", "engine/src/seal.ts", "engine/src/seen.ts", "engine/src/pair.ts", "engine/src/pairsteps.ts", "engine/src/pairaccount.ts", "engine/src/ran.ts"],
+      "proofs": ["engine/test/judge.test.ts", "engine/test/junit.test.ts", "engine/test/seal.test.ts", "engine/test/seen.test.ts", "engine/test/steps.test.ts", "engine/test/pair.test.ts", "engine/test/pairrounds.test.ts", "engine/test/pairfaults.test.ts", "engine/test/paircommand.test.ts", "engine/test/pairgoeson.test.ts", "engine/test/pairkept.test.ts", "engine/test/pairshown.test.ts", "engine/test/pairfolders.test.ts", "engine/test/pairend.test.ts", "engine/test/pairheld.test.ts", "engine/test/pairclaims.test.ts", "engine/test/pairbytes.test.ts", "engine/test/pairreaders.test.ts"]
+    },
+    {
       "id": "S14",
       "title": "Start and answer from the page",
       "why": "The page can spend money here: a start nobody confirmed, one confirmed for another launch, a second one by itself, or one from a program that only found the address cannot be taken back. A plan that goes in from the page says what is started later, and its look reads a file of this machine: neither is for who holds no key, and what is kept is what was seen. A go-ahead starts several by one yes: one more than it covers, over its cap, after its end or past something that is the person's to decide is the same.",

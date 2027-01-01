@@ -11,13 +11,15 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { BRIEF_LEFT, REVIEW } from './reader.ts'
+import { ACCOUNT_FILE, BRIEF_LEFT, REVIEW } from './reader.ts'
 import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
+import { linkId, linksIn, targetOf } from './bring.ts'
 import { envVar } from './env.ts'
+import { realOf, within } from './paths.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
 import { pushArgs } from './outgoing.ts'
-import { againLine, byHand, isFile, nothingAsked, openPull, stoppedAtPush, tail, takeReview, thenNamed, track } from './review.ts'
+import { againLine, byHand, isFile, nothingAsked, openPull, reviewLine, stoppedAtPush, tail, takeReview, thenNamed, track, word } from './review.ts'
 import type { Asked, Held, Left, Runs, Steps } from './review.ts'
 import { noGate, takeGate, wholeGate } from './show.ts'
 import type { Gate } from './show.ts'
@@ -212,6 +214,7 @@ export function whatNow(p: Prior): string[] {
   const go = `npm run engine -- continue ${p.runId}`
   const failed = p.failed > 0 ? [`${p.failed} call(s) failed in it; going on makes only those again: ${go}`] : []
   if (p.how !== 'returned') {
+    if (p.never) return [`it ended ${p.how}: ${p.never}`]
     if (p.how === 'capped') return [`it ended at its cap of ${p.cap} paid attempt(s). To go on with more: ${go} --cap <n>`]
     if (p.reason) return [`it ended ${p.how}: ${p.reason}`, `to go on from where it was: ${go}`]
     return [`it ended ${p.how}. To go on from where it was: ${go}`]
@@ -227,6 +230,7 @@ export function whatNow(p: Prior): string[] {
     moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}${again ? `, checked out: ${again}` : `, write the args with that head: ${go} --args <file>`}` : `to run it again fresh, with nothing answered from this run: ${go}`,
     'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up',
   ]
+  if (p.pair && out) return pairNow(p, out, go, failed)
   if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...fresh]
   // A script nobody can read the result of (a brief): what is known is whether its calls came back.
   if (!out) return failed
@@ -287,6 +291,42 @@ export function whatNow(p: Prior): string[] {
   else if (items) lines.push(`to go on, every finding decided: ${go} ${plain ? items.map(decide).join(' ') : `${decide('<item>')}   (once for each finding)`}`)
   else lines.push(`to go on: ${go} --answer "<your answer>"`)
   return lines
+}
+
+// The same of a pair. Its account says the rest.
+function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: string[]): string[] {
+  const [args, r] = [obj(p.args), obj(p.result)]
+  const account = path.join(p.runDir, ACCOUNT_FILE)
+  const why = typeof out.problem === 'string' ? [`  it says: ${out.problem}`] : []
+  if (p.never && p.never !== out.problem) why.push(`  ${p.never}`)
+  const folder = typeof args.folder === 'string' && fs.existsSync(args.folder) ? folderLeft(p, args.folder, String(args.made)) : []
+  if (out.what === 'complete') {
+    return [
+      `complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}. What was shown, and what is only trusted: ${account}`,
+      `to have the branch reviewed and its pull request opened, which is paid for: ${reviewLine({ repo: p.cwd, plan: typeof args.file === 'string' ? args.file : '<contract.md>', on: null, then: 'pr' })}`,
+      ...folder,
+    ]
+  }
+  if (out.what === 'parked') return ['parked', ...why, `what it came to: ${account}`, 'nothing goes on from here: take the branch as it is, or start a new pair', ...folder]
+  return [
+    `stopped${typeof out.stopPoint === 'string' ? `, at ${out.stopPoint}` : ''}`, ...why, ...strings(r.questions).map((q) => `  it asks: ${q}`),
+    ...(failed.length && !p.never ? failed : r.answer === true ? [`to go on: ${go} --answer "<your answer>"`] : ['nothing goes on from here: start a new pair', ...folder]),
+  ]
+}
+
+// How the second folder is removed. Git empties what is behind a junction as it removes a folder, so the line is only
+// given where no link leads out of it, but for those that the engine made itself (bring.ts): git takes those for files.
+// Each is known as the very link that was made, since one that somebody put in its place may be a junction.
+function folderLeft(p: Prior, folder: string, made: string): string[] {
+  const own = obj([...p.results.values()].map(obj).find((v) => v.folder === folder && v.links)?.links)
+  let out: string[]
+  try {
+    out = linksIn(folder).filter((l) => own[l] !== linkId(path.join(folder, l))).map((l) => [l, targetOf(path.join(folder, l))] as const).filter(([, to]) => !within(realOf(folder), realOf(to))).map(([l, to]) => `${l} leads to ${to}`)
+  } catch (e) {
+    return [`the second folder ${folder} could not be looked through for links that lead out of it (${(e as Error).message}): look yourself before you remove it, since git can empty what is behind one`]
+  }
+  if (out.length) return [`the second folder ${folder} has ${out.length === 1 ? 'a link that leads' : 'links that lead'} out of it, and git can empty what is behind one as it removes the folder: ${out.join('; ')}. Once you are done with it take ${out.length === 1 ? 'it' : 'them'} off first, the link alone. Then "npm run engine -- wait ${p.runId}" prints how the folder is removed`]
+  return [`the second folder is not needed any more once you are done with it: git -C ${word(p.cwd)} worktree remove ${word(folder)} ; git -C ${word(p.cwd)} branch -d ${word(made)}`]
 }
 
 // What is done with a wave that came out complete and is not reviewed, named when it was launched: its

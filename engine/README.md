@@ -24,6 +24,7 @@ Run a single brief or a workflow with roles assigned to Claude Code and Codex. T
 | Going on from a run that ended | `engine/src/continue.ts` |
 | A run paid for again from one of its calls | `engine/src/branch.ts` |
 | One brief on either vendor | `engine/src/brief.ts`, `engine/workflows/brief.js` |
+| A pair: one vendor builds, the other writes the checks | `engine/src/pair.ts`, `engine/src/pairsteps.ts`, `engine/workflows/pair.js` |
 | A wave of a plan's tasks | `engine/src/wave.ts`, `engine/src/kit.ts` |
 | A launch looked at first, and held to what was seen | `engine/src/show.ts` |
 | What a push would take, looked through first | `engine/src/outgoing.ts` |
@@ -103,6 +104,37 @@ Runs one free-form brief (a file, or `-` for stdin) as one call on either vendor
 The seat may stop to ask. The brief workflow tells it to make the last line of its answer `STOP: <question>`. The run then ends stopped at `STOP`, its work committed as above, and the question is printed, kept in the run's end and shown in the inbox. `continue <run id> --answer "<text>"` goes on in the same checkout: the first call is answered from the journal, unpaid, and one new call is made with the brief, what the seat said and the answer. Exit 0 means complete, 3 means the seat stopped to ask, a call failed, or a commit could not be made.
 
 The seat also ends its answer with `LEFT: <what it did not do, and why>`, or `LEFT: nothing` (#110). A run whose seat says it left part of the brief ends stopped at `LEFT`, not finished: its work is committed, nothing is pushed, it exits 3, and it says what was left and both ways on: `continue <run id> --answer "go on with what is left"`, or open the pull request for what is done. The inbox heads it "Returned with part of the brief not done", and the conductor shows the step stopped with what was left. `LEFT: nothing` reads as complete; a seat that says neither is only "returned", as before. The engine takes the seat's word; nothing judges the work.
+
+### pair (paid)
+
+```
+npm run engine -- pair <contract.md | -> --repo <dir> --check <command> --build <command | none> --cap <n>
+                       [--builds claude|codex] [--check-min <n>] [--name <text>] [run's options]
+```
+
+A pair is meant to be blind: who builds does not know the checks, and who writes the checks does not know the build. What is **shown** is that the checks were written and sealed before anything was built, that none was ever in the builder's folder or in git while it worked, and whether what its calls opened has anything of them. What is **only trusted** is that it did not read them in a way its events do not show: nothing on the machine would stop it. So the words at the end are "no access was seen", and no more.
+
+1. Both vendors read the contract, each alone. Whatever only one of them took from it, whatever the two cannot both be right about, and each demand that they give other examples for, or that a line gives none for, is a question to you. The engine compares the lines and the examples by itself, so the seat that sorts them cannot leave a difference out, and a line that it names twice counts once.
+2. One writes checks, one or more for each demand, while nothing is built. The engine seals them and runs them: each must fail at its own assertion, or be true already. It has one repair. A check that the seat put into git by itself ends the pair for good, also where its call failed or was stopped: who builds could find it there.
+3. The other builds in a second folder, `<repo>-build-<id>` beside the repository, on a branch `centimanus/build-<id>`. The engine commits what it built, takes the step's branch along, runs `--build` and then the checks there, and takes them out again. Where `--build` changes a file that git tracks the checks are not run, since they would run on other bytes than the commit has: that is the builder's to put right. A builder is told what `--build` printed at its end where that did not pass, or the id and the message of each check that did not, and nothing else of it. It has two rounds of fixing.
+4. The builder's vendor names one fault for each demand, a mistake to be put in on purpose. The engine puts each in, one at a time, runs `--build` and the checks, and takes it out. A fault counts as caught only when it built, a check of its demand failed at its own assertion, and the line it changed is known to have run. One that only broke the file as it loads is no catch: where no check passes and each says what it said before the build, or where no function of its file ran any more, or of all that was built where none of that file ever did. The account prints what each check said, so that you can tell a wrong result from an error.
+5. The checks are committed over the build, with the project's own commit hooks. Where one of those rewrote them they are run once more as they were committed, and the account says so; not all passing parks the pair. Then what the builder's calls opened is searched, and the account is written: `account.md` in the run's folder.
+
+`--check` runs test files and writes a JUnit report, with `{files}` where they go, for example `"node --test --test-reporter=junit {files}"`. `--build` ends with 0 when the build builds and loads; with `none` no fault can count, and the pair is never complete. **The engine runs both itself, on your machine, with your rights and no sandbox, on code that two seats wrote:** the yes to the launch is the yes to them. They get your environment without what looks like a key or a token by its name and without any address that has a password in it. The look names what was left out. A secret under another name, or in a file, is not known for one. Of the runners only `node --test` was tried whole. pytest and vitest were not.
+
+Both run in two folders, the step's and the second one, and git brings no packages into a new worktree. The look says when `node_modules` or `.venv` will be missing in the second: name it in `worktree.symlinkDirectories`, or install there. Where the build changed a file that names packages (`package.json`, a lock file, `requirements.txt`, `pyproject.toml`) and does not pass, the pair stops once for that commit, so that you can install in the step's folder. Going on judges the same commit again.
+
+It usually makes 6 paid calls and at most 9 without you, so a cap below 6 is refused. A pair takes no `--then`, `--seats`, `--fallback` or `--add-dir`: who does what is fixed, and a fallback would put one vendor on both sides. It pushes nothing.
+
+It ends:
+
+- **complete** (exit 0): every check passes, a fault against each demand was caught, none was missed, and no access was seen. A `review` after it is made by the vendor that wrote the checks, and says so.
+- **parked** (exit 3): the build is on the branch and its checks pass, and something of that could not be shown. The account says what. Nothing goes on from there: take it as it is, or start a new pair.
+- **stopped** (exit 3) at `readings`, `checks` or `build`, with its questions. `continue <run id> --answer "<text>"` goes on. At `readings` one answer goes to all the questions and into every later call, and a line `leave out D3` in it takes a demand out. At `checks` it is one more call to who writes them, at `build` one more round for the builder. What was paid for is answered from the journal.
+
+A run goes on only when both folders are on the branch and at the commit that the run before left, with nothing uncommitted, and the sealed checks are the same bytes. A build that waits for its commit may lie in the second folder, and only as the run wrote it down at its end. The args and seats are held to the first run's launch, and a run whose journal, or one before it, has a gap is not gone on from. Leave the step's folder alone while a pair runs: with a change of yours in it the pair stops before the checks are laid there, names the files, and goes on once they are gone. What you change there just while the checks are written or run is moved into the run's folder, and the log says where. While a pair runs no other run can take either of its folders.
+
+The second folder and its branch are never removed by the engine: the end prints the commands. It does not where a link in that folder leads out of it, since git can empty what is behind one: it names the links, and they come off first. One that the engine made itself is let through only while it is that very link.
 
 ### continue (paid)
 
@@ -234,7 +266,7 @@ npm run engine -- clear <run id> [--release]
 npm run engine -- clear --cwd <dir> [--release]
 ```
 
-Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. A run that died never reached its own end, so `clear` keeps a copy of its folder in the data folder, as a run's end would (see [Files a run leaves](#files-a-run-leaves)). `--release` gives the checkout back, on the developer's word only, and never while a process still holds it.
+Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. A run that died never reached its own end, so `clear` keeps a copy of its folder in the data folder, as a run's end would (see [Files a run leaves](#files-a-run-leaves)). `--release` gives the checkout back, on the developer's word only, and never while a process still holds it. A pair holds two folders: `clear` names both, and gives both back or says which it did not.
 
 ### wait
 
@@ -399,7 +431,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **`folder` never touches what is there.** Proved by `folder.test.ts`, on real git with a bare `origin`.
 - **What goes along into a step's folder comes from the main checkout alone, through no link, and leaves the tree clean.** No link is a junction, so removing the folder leaves what is behind it. Proved by `bring.test.ts`, on real git with real links.
 - **Run folders and declared checkout outputs are checked for containment.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
-- **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. Proved by `guarded.test.ts`, `lifecycle.test.ts` and `checkout.test.ts`.
+- **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. A pair holds its second folder in the same way. Proved by `guarded.test.ts`, `lifecycle.test.ts`, `checkout.test.ts` and `pairclaims.test.ts`.
 - **The journal is append only and survives a torn write.** Lines are numbered from 1 with no gaps, and a write cut short is mended on open. Proved by `journal.test.ts`.
 - **Matching successful calls replay until the first difference.** A continued run answers a call from the journal when its label, prompt and place match, and from the first call that differs every call runs. A failed call is made again. Proved by `continue.test.ts`.
 - **The engine's own failure ends the run, not the script.** A journal that will not take a line ends the run as broke, the seats are ended, and the checkout is given back or left held with a reason. Proved by `lifecycle.test.ts`.
@@ -408,6 +440,14 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **A usage refusal is handled, not failed.** With a fallback named, the vendor's seats go to it for the rest of the run, and the call is made there once that vendor has room; with none, or when the other refuses too, the call is held until the window resets, within `--hold-max-min`. Where the map names a fallback, a reset that a refusal named is kept for the whole run: no other call is made at that vendor before it, whatever its figures say. It waits, or the run is ended, as at a full window. From Codex it is known by its words. From Claude, by a `rate_limit_event` whose status is `rejected` (the shape is from Claude Code's documentation; no refusal has been captured), which names the reset; one that has passed by the time it is read is not waited for, and with no fallback the call is made again at once, one more paid attempt, once for a call. A rejection that asks for usage credits is not held. Proved by `bothways.test.ts`, `bothkept.test.ts`, `continue.test.ts`, `room.test.ts` and `seats.test.ts`.
 - **A finished run's record outlives its worktree.** Its folder is copied to `<data>/engine-runs/<run id>/` when the run ends, or by `clear` when it died, and the inbox, `wait`, `continue` and `conduct status` read the copy once the run folder is gone. The copy never follows a link or junction, and one that fails fails nothing. Proved by `runfolder.test.ts`, `wait.test.ts`, `continue.test.ts`, `server/test/http-engine.test.ts` and `conductor/test/runs.test.ts`.
 - **The post to the inbox carries a run id and nothing else.** A lost post breaks nothing. Proved by `guarded.test.ts`.
+- **The checks of a pair are in no folder of its builder's and in no git object while it works, and no prompt of its says where they are.** Proved by `pair.test.ts` and `pairrounds.test.ts`, on real git with real test runs.
+- **A fault put into a pair's build counts as caught only on all three grounds and where it did not only break the file as it loads, and is out again however the run ends.** A run that is killed outright cannot do that: `clear` says what it left. Proved by `pairfaults.test.ts` and `pairshown.test.ts`.
+- **What the builder's calls opened is searched for the checks: each line, name and path of theirs, and any path into the folder they are run in.** Lines that only import are not looked for, and the path of that folder alone is told and is no access. Proved by `seen.test.ts`, `pairshown.test.ts` and `pairheld.test.ts`.
+- **A pair is complete only with its account beside it, saying what its result says.** Which run is a pair is known by the engine's own script, never by the name. `wait`, the inbox and the conductor say the same of each of its ends. Proved by `pairgoeson.test.ts` and `pairreaders.test.ts`.
+- **A pair goes on only from both folders and the sealed checks as it left them, as it was launched, and over journals with no gap.** Anything else is refused before anything is paid for, and a commit of somebody else's on the step's branch ends a run, as another branch checked out there does. Proved by `pairgoeson.test.ts`, `pairbytes.test.ts`, `pairclaims.test.ts` and `pairheld.test.ts`.
+- **What a pair tested is what it commits.** A `--build` that changes a tracked file is never followed by the checks, and a fault goes in and out without a byte going through a link. Proved by `pairbytes.test.ts`.
+- **A pair cleans its own folders and nothing else.** The step's folder is cleaned only while who writes the checks, or one of the two commands, is at work in it. A change that anybody makes there at another time stays, and no check is run or committed beside it. A link is taken off alone, and what it leads to is not touched. A build that is paid for is left where it is until the engine has committed it. Whatever is moved is said in the log, with where it is. Proved by `pairkept.test.ts`, and the line that removes the second folder by `wave.test.ts`.
+- **The engine runs a project's own command for a pair alone, as it was named in that launch.** `run` and `branch` refuse a pair, and another command is another digest. Proved by `paircommand.test.ts` and `pairgoeson.test.ts`.
 - **A brief's commits are the engine's.** A read-only brief commits nothing, and what it left changed is kept as `left.diff` and reported. Proved by `seatcommit.test.ts` and `brief.test.ts`.
 
 ## Files a run leaves
@@ -424,6 +464,10 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
   review-plan.md          the plan as it was at the launch, for a wave whose branch is reviewed after it
   journal.jsonl           one JSON object per line, append only
   result.json             what the script returned (or { "error": ... })
+  account.md              a pair's: what was asked, caught, missed and not known, and whether an access was seen
+  sealed-<n>/             a pair's checks as they were sealed
+  planted.json            the fault that is in the second folder just now
+  draft-<n>/, left-<n>/   what a pair's seat or command left in a folder, moved out of it
   agents/
     01-<label>/           one folder per call, numbered in order
       argv.json           the exact command line the seat was started with
@@ -437,7 +481,7 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
       left.diff           what a failed or read-only call left changed in the tree
 ```
 
-Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. When a reader knew the script, `run_end` has its `outcome` and `next` (`nothing`, `answer`, `rule`, `new-wave`, `fresh-review` or `adjudicate`). A review's `outcome` may add `residual` (findings left), `residualBlocking` (how many are critical or important, when every severity could be read), `strayArtifact` (the path) and `checkedOut` (the commit checked out when the run ended, when the review approves another). A run that is continued names the one it follows in `run_start`. A branch's `run_start` also has `branch`: `{ n, label, key, commit, how, was, now, prompt }`, `how` being `journal` or `named` and `prompt` whether the call's prompt was changed.
+Journal lines include `run_start`, `preflight_ok`, `workflow_start`, `phase`, `log`, `agent_reserved`, `agent_start`, `agent_session`, `agent_end`, `agent_replayed`, a pair's own free steps (`step_start`, `step_process`, `step_end`, `step_replayed`), `seat_commit`, `capped`, `files_added`, `workflow_end` and `run_end`. When a reader knew the script, `run_end` has its `outcome` and `next` (`nothing`, `answer`, `rule`, `new-wave`, `fresh-review` or `adjudicate`). A review's `outcome` may add `residual` (findings left), `residualBlocking` (how many are critical or important, when every severity could be read), `strayArtifact` (the path) and `checkedOut` (the commit checked out when the run ended, when the review approves another). A run that is continued names the one it follows in `run_start`. A branch's `run_start` also has `branch`: `{ n, label, key, commit, how, was, now, prompt }`, `how` being `journal` or `named` and `prompt` whether the call's prompt was changed.
 
 In a checked run, every `agent_reserved` carries `tree`: `{ head, changed }`, HEAD's sha and the count of changed or untracked paths in the run's working folder, read just before the reservation with `git --no-optional-locks`. It is `null` when git cannot say within three seconds, which is said once per run and stops nothing. A later attempt of the same call carries its own, since an attempt made after a hold may find another tree. A call answered from a journal (`agent_replayed`) carries none. `branch` reads a call's first attempt: `changed` 0 gives the commit the call found, more than 0 means no commit holds what it saw, and `null` is not known.
 
@@ -485,6 +529,16 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 
 `--fallback` works both ways ([#102](https://github.com/BirchDesignLab/centimanus/issues/102)), and it changes the model, the permissions and the account used. The Claude usage refusal is read from the documented event shape, not from a capture, and no run with real seats has gone from Claude to Codex yet. See [vendor coverage](../docs/roadmap.md#vendor-coverage) before assuming two configurations are interchangeable.
 
+**What a pair does not show.**
+
+- That two readers who read the contract wrong in the same way did so. Only you can see that.
+- That the builder's seat did not find the checks unseen, that who wrote the checks had not seen an earlier try, and what the code under test does to the report: both run with your rights in one process tree.
+- Whether a fault that no check caught is a hole in the checks or makes no difference.
+- Whether a check would come out otherwise with other line endings. Where git puts those right as it commits, a file that `--build` wrote with others counts as unchanged.
+- That a check is steady. One that fails now and then can fail just while a fault is in, and then looks like a catch.
+- Whether a line ran, for anything but Node's own JavaScript and TypeScript. A fault counts there only when another check of the same file, red before the build, still passes with it in.
+- It has not been run with real seats yet: its tests are stand-ins for both vendors, with real git and real `node --test`.
+
 **What a branch cannot do.**
 
 - The kit's runs (`sdd-task`, `sdd-wave`, `branch-review`) are refused. The kit writes the checkout's path, branch and work folder into its prompts, which differ in another worktree, and its reviewers read report files no commit holds.
@@ -510,7 +564,7 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 
 | File | What it does |
 | --- | --- |
-| `main.ts` | The command line: `run`, `continue`, `branch`, `wave`, `brief`, `seats`, `room`, `clear`, `wait`, `stop`, `folder`. Launches a run and says what it came to. |
+| `main.ts` | The command line: `run`, `continue`, `branch`, `wave`, `brief`, `pair`, `seats`, `room`, `clear`, `wait`, `stop`, `folder`. Launches a run and says what it came to. |
 | `launch.ts` | Parses a launch's options, picks the seat map, and describes the seats before anything is paid for. |
 | `preflight.ts` | The free checks before the first paid call, and the run folder's claim and checks. |
 | `runtime.ts` | Runs a script: `agent`, `parallel`, `pipeline`, `phase`, `log`, `workflow`. Reserves, calls, journals, caps, ends. |
@@ -528,10 +582,15 @@ Privacy: `text` is one of the engine's own sentences with numbers put in, and `d
 | `budget.ts` | Claude's windows as last heard, and the calls out on each vendor across all runs. |
 | `hold.ts` | `room --hold`: one paid call let through and marked as out for a program that is not a run. |
 | `brief.ts` | The `brief` command's options, seat map and args, and what a brief came to. |
+| `pair.ts` | The `pair` command's options, seat map and look, and its arithmetic: the two readings laid together, the list of checks, what a fault comes to. |
+| `pairsteps.ts` | What the engine does in a pair: the second folder, the seal, the two commands, the commits, the faults, the search. And whether a run left all that as it says. |
+| `pairaccount.ts` | The account of a pair, and the word it comes to. |
+| `judge.ts`, `junit.ts` | Runs a pair's check command and reads its report: each check by itself, and a crash is never a failed check. |
+| `seal.ts`, `seen.ts`, `ran.ts` | The sealed checks; the search of the builder's events for them; whether a changed line ran. |
 | `wave.ts` | The `wave` command: installs the kit, builds the args, and says what to do next. |
 | `kit.ts` | What the kit's scripts are and which roles they dispatch, known from data, never by running them. |
 | `seatcommit.ts` | Commits made by the engine for a seat, and what a brief's calls left in the tree. |
-| `reader.ts` | Reads a kit script's result into an outcome. A script with no reader only "returned". A review's approval is complete only when every field it stands on is there and agrees. |
+| `reader.ts` | Reads a kit script's result into an outcome. A script with no reader only "returned". A review's approval is complete only when every field it stands on is there and agrees, and a pair only with its account. |
 | `post.ts` | Tells the inbox to look at a run now, with the run id and nothing else. |
 | `paths.ts` | The data folder (and why it is that one), its subfolders, and path and git helpers. |
 | `env.ts` | Reads a `CENTIMANUS_*` variable, or its old `ONETOOL_*` name with a notice. |

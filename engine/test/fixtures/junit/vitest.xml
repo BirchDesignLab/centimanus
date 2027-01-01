@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<testsuites name="vitest tests" tests="5" failures="2" errors="0" time="0.412">
+    <testsuite name="src/slug.pair.test.ts" timestamp="2026-12-31T00:00:00.000Z" hostname="(host)" tests="5" failures="2" errors="0" skipped="1" time="0.011">
+        <testcase classname="src/slug.pair.test.ts" name="D1.1 a name with a space gets a dash" time="0.002">
+        </testcase>
+        <testcase classname="src/slug.pair.test.ts" name="slug &gt; D1.2 an empty name is refused" time="0.004">
+            <failure message="D1.2: an empty name is refused; got &quot;ok&quot;: expected &apos;ok&apos; to be &apos;refused&apos; // Object.is equality" type="AssertionError">
+AssertionError: D1.2: an empty name is refused; got &quot;ok&quot;: expected &apos;ok&apos; to be &apos;refused&apos; // Object.is equality
+
+- Expected
++ Received
+
+- refused
++ ok
+
+ ❯ src/slug.pair.test.ts:9:57
+            </failure>
+        </testcase>
+        <testcase classname="src/slug.pair.test.ts" name="slug &gt; D1.3 a long name is cut" time="0.001">
+            <failure message="cut is not a function" type="TypeError">
+TypeError: cut is not a function
+ ❯ src/slug.pair.test.ts:12:12
+            </failure>
+        </testcase>
+        <testcase classname="src/slug.pair.test.ts" name="slug &gt; D1.4 not today" time="0">
+            <skipped/>
+        </testcase>
+        <testcase classname="src/slug.pair.test.ts" name="slug &gt; joins D1.1 and D9.9" time="0.001">
+        </testcase>
+    </testsuite>
+</testsuites>
