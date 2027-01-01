@@ -14,7 +14,9 @@ import { pathToFileURL } from 'node:url'
 import { ACCOUNT_FILE, BRIEF_LEFT, PAIR, REVIEW } from './reader.ts'
 import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
+import { linksIn, targetOf } from './bring.ts'
 import { envVar } from './env.ts'
+import { realOf, within } from './paths.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
 import { pushArgs } from './outgoing.ts'
 import { againLine, byHand, isFile, nothingAsked, openPull, reviewLine, stoppedAtPush, tail, takeReview, thenNamed, track, word } from './review.ts'
@@ -295,7 +297,7 @@ function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: str
   const [args, r] = [obj(p.args), obj(p.result)]
   const account = path.join(p.runDir, ACCOUNT_FILE)
   const why = typeof out.problem === 'string' ? [`  it says: ${out.problem}`] : []
-  const folder = typeof args.folder === 'string' && fs.existsSync(args.folder) ? [`the second folder is not needed any more once you are done with it: git -C ${word(p.cwd)} worktree remove ${word(args.folder)} ; git -C ${word(p.cwd)} branch -d ${word(String(args.made))}`] : []
+  const folder = typeof args.folder === 'string' && fs.existsSync(args.folder) ? folderLeft(p, args.folder, String(args.made)) : []
   if (out.what === 'complete') {
     return [
       `complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}. What was shown, and what is only trusted: ${account}`,
@@ -308,6 +310,20 @@ function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: str
     `stopped${typeof out.stopPoint === 'string' ? `, at ${out.stopPoint}` : ''}`, ...why, ...strings(r.questions).map((q) => `  it asks: ${q}`),
     ...(failed.length ? failed : r.answer === true ? [`to go on: ${go} --answer "<your answer>"`] : ['nothing goes on from here: start a new pair', ...folder]),
   ]
+}
+
+// How the second folder is removed. Git empties what is behind a junction as it removes a folder, so the line is only
+// given where no link leads out of it, but for those that the engine made itself (bring.ts): git takes those for files.
+function folderLeft(p: Prior, folder: string, made: string): string[] {
+  const placed = [...p.results.values()].map(obj).find((v) => v.folder === folder && Array.isArray(v.linked))
+  let out: string[]
+  try {
+    out = linksIn(folder).filter((l) => !strings(placed?.linked).includes(l)).map((l) => [l, targetOf(path.join(folder, l))] as const).filter(([, to]) => !within(realOf(folder), realOf(to))).map(([l, to]) => `${l} leads to ${to}`)
+  } catch (e) {
+    return [`the second folder ${folder} could not be looked through for links that lead out of it (${(e as Error).message}): look yourself before you remove it, since git can empty what is behind one`]
+  }
+  if (out.length) return [`the second folder ${folder} has ${out.length === 1 ? 'a link that leads' : 'links that lead'} out of it, and git can empty what is behind one as it removes the folder: ${out.join('; ')}. Once you are done with it take ${out.length === 1 ? 'it' : 'them'} off first, the link alone. Then "npm run engine -- wait ${p.runId}" prints how the folder is removed`]
+  return [`the second folder is not needed any more once you are done with it: git -C ${word(p.cwd)} worktree remove ${word(folder)} ; git -C ${word(p.cwd)} branch -d ${word(made)}`]
 }
 
 // What is done with a wave that came out complete and is not reviewed, named when it was launched: its

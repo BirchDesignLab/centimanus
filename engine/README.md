@@ -130,7 +130,9 @@ It ends:
 - **parked** (exit 3): the build is on the branch and its checks pass, and something of that could not be shown. The account says what. Nothing goes on from there: take it as it is, or start a new pair.
 - **stopped** (exit 3) at `readings`, `checks` or `build`, with its questions. `continue <run id> --answer "<text>"` goes on. At `readings` one answer goes to all the questions and into every later call, and a line `leave out D3` in it takes a demand out. At `checks` it is one more call to who writes them, at `build` one more round for the builder. What was paid for is answered from the journal.
 
-A run goes on only when both folders are on the branch and at the commit that the run before left, with nothing uncommitted, and the sealed checks are the same bytes. The second folder and its branch are never removed by the engine: the end prints the commands.
+A run goes on only when both folders are on the branch and at the commit that the run before left, with nothing uncommitted, and the sealed checks are the same bytes. Leave the step's folder alone while a pair runs: with a change of yours in it the pair stops before the checks are laid there, names the files, and goes on once they are gone. What you change there just while the checks are written or run is moved into the run's folder, and the log says where.
+
+The second folder and its branch are never removed by the engine: the end prints the commands. It does not where a link in that folder leads out of it, since git can empty what is behind one: it names the links, and they come off first.
 
 ### continue (paid)
 
@@ -440,6 +442,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **A fault put into a pair's build counts as caught only on all three grounds, and is out again however the run ends.** A run that is killed outright cannot do that: `clear` says what it left. Proved by `pairfaults.test.ts`.
 - **A pair is complete only with its account beside it, saying what its result says.** Proved by `pairgoeson.test.ts`.
 - **A pair goes on only from both folders and the sealed checks as it left them.** Anything else is refused before anything is paid for. Proved by `pairgoeson.test.ts`.
+- **A pair cleans its own folders and nothing else.** The step's folder is cleaned only while who writes the checks, or one of the two commands, is at work in it. A change that anybody makes there at another time stays, and no check is run or committed beside it. A link is taken off alone, and what it leads to is not touched. A build that is paid for is left where it is until the engine has committed it. Whatever is moved is said in the log, with where it is. Proved by `pairkept.test.ts`.
 - **The engine runs a project's own command for a pair alone, as it was named in that launch.** `run` and `branch` refuse a pair, and another command is another digest. Proved by `paircommand.test.ts` and `pairgoeson.test.ts`.
 - **A brief's commits are the engine's.** A read-only brief commits nothing, and what it left changed is kept as `left.diff` and reported. Proved by `seatcommit.test.ts` and `brief.test.ts`.
 

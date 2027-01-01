@@ -1,7 +1,10 @@
 // What the engine itself does in a pair, as free steps of its run (runtime.ts, Own): the second folder, the seal,
-// the two commands, the commits, the faults, the search and the account. Each leaves both folders as git knows
-// them. The checks lie in a folder only while the command runs there, and a fault is out again before the step is
-// over. What a seat or a command left besides is moved into the run's folder, never thrown away.
+// the two commands, the commits, the faults, the search and the account. The checks lie in a folder only while the
+// command runs there, and a fault is out again before the step is over. What a seat or a command left besides is
+// moved into the run's folder and said, never thrown away, and no link is gone through for it.
+//
+// The step's folder is the person's. It is cleaned only for the time that the one who writes the checks, or a command
+// of ours, is at work in it. What is changed in it at any other time is left, and no check is laid beside it.
 //
 // A step is handed what the steps before it came to, so a run that goes on from another needs nothing but its
 // journal. What cannot be told throws, or comes back as not known: then it is done again.
@@ -9,7 +12,7 @@
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { bring } from './bring.ts'
+import { bring, linkOn, linksIn, targetOf } from './bring.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
 import { judge, runCommand } from './judge.ts'
@@ -24,7 +27,7 @@ import { KEPT_ARGS } from './preflight.ts'
 import { lineRan, loadedIn } from './ran.ts'
 import { ACCOUNT_FILE } from './reader.ts'
 import type { Own, Place, StepContext, StepEnd } from './runtime.ts'
-import { MESSAGE_FILE, commitForSeat, headOf } from './seatcommit.ts'
+import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, headOf } from './seatcommit.ts'
 import { NotSealed, copyProblem, layOut, placeProblem, seal } from './seal.ts'
 import type { Seal, SealedFile } from './seal.ts'
 import { seen } from './seen.ts'
@@ -38,6 +41,8 @@ const known = (output: unknown): StepEnd => ({ output, known: true })
 const LONGEST_DIFF = 120_000
 const LARGEST_READ = 1024 * 1024
 const ALL_READ = 256 * 1024 * 1024
+const message = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const listed = (names: string[]): string => `${names.slice(0, 20).join(', ')}${names.length > 20 ? ` and ${names.length - 20} more` : ''}`
 
 // `from`: the environment the two commands are given theirs from, for a test.
 export type StepsOptions = { args: PairArgs; cwd: string; runDir: string; runId: string; data: string; from?: NodeJS.ProcessEnv }
@@ -62,8 +67,17 @@ export function pairSteps(o: StepsOptions): Own {
     spawned(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']).toString('utf8').split('\0').filter(Boolean).map((l) => ({ state: l.slice(0, 2), name: l.slice(3) }))
 
   // ---------- keeping a folder clean ----------
+  let say: (line: string) => void = () => {} // into the run's log
+  // The link alone. What is behind it is not in this folder.
+  const offLink = (cwd: string, at: string): void => {
+    const to = targetOf(path.join(cwd, at))
+    fs.unlinkSync(path.join(cwd, at))
+    say(`${at} in ${cwd} was a link to ${to}. The link was taken off, and what it leads to was not touched`)
+  }
   // Takes a file away, and the folders that are empty then.
   const away = (cwd: string, name: string): void => {
+    const link = linkOn(cwd, name)
+    if (link !== null) return offLink(cwd, link)
     fs.rmSync(path.join(cwd, name), { recursive: true, force: true, maxRetries: 3 })
     for (let up = path.dirname(name); up !== '.'; up = path.dirname(up)) {
       try {
@@ -75,22 +89,50 @@ export function pairSteps(o: StepsOptions): Own {
   }
   // Everything that git does not know goes into the run's folder, and what it tracks is put back as it was.
   const putAway = (cwd: string, name: string): Draft => {
-    const all = changed(cwd)
-    if (!all.length) return { folder: null, files: [] }
     const folder = own(name)
-    for (const f of all) {
-      const [from, to] = [path.join(cwd, f.name), path.join(folder, f.name)]
-      if (fs.lstatSync(from, { throwIfNoEntry: false })?.isFile()) {
-        fs.mkdirSync(path.dirname(to), { recursive: true })
-        fs.copyFileSync(from, to)
-      } else if (fs.statSync(from, { throwIfNoEntry: false })?.isDirectory()) fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+    try {
+      let all = changed(cwd)
+      // Git lists what is behind a junction as files of this folder.
+      for (let link: string | null | undefined; (link = all.map((f) => linkOn(cwd, f.name)).find((l) => l !== null)); all = changed(cwd)) offLink(cwd, link)
+      if (!all.length) return { folder: null, files: [] }
+      for (const f of all) {
+        const [from, to] = [path.join(cwd, f.name), path.join(folder, f.name)]
+        const stat = fs.lstatSync(from, { throwIfNoEntry: false })
+        if (stat?.isFile()) {
+          fs.mkdirSync(path.dirname(to), { recursive: true })
+          fs.copyFileSync(from, to)
+        } else if (stat?.isDirectory()) {
+          // A repository of its own: git says nothing of what is in it.
+          if (f.state === '??') for (const l of linksIn(from)) offLink(cwd, path.posix.join(f.name, l))
+          fs.cpSync(from, to, { recursive: true, verbatimSymlinks: true })
+        }
+      }
+      const fresh = all.filter((f) => f.state === '??')
+      if (fresh.length < all.length) asked(cwd, 'restore', '--source=HEAD', '--staged', '--worktree', '--', ':/')
+      for (const f of fresh) away(cwd, f.name)
+      const still = changed(cwd)
+      if (still.length) throw new Error(`${still[0]?.name} is still changed`)
+      say(`${cwd === step ? "the step's folder" : `the second folder ${cwd}`} had changes that are in no commit. They are in ${folder} now, and it is as git knows it: ${listed(all.map((f) => (f.state === '??' ? f.name : `${f.name} (put back as it was)`)))}`)
+      return { folder, files: fresh.map((f) => f.name) }
+    } catch (e) {
+      throw new Error(`${cwd} could not be put back as git knows it: ${message(e)}. ${fs.existsSync(folder) ? `What was changed in it was copied first, into ${folder}` : 'Nothing of it was copied'}`)
     }
-    const fresh = all.filter((f) => f.state === '??')
-    if (fresh.length < all.length) asked(cwd, 'restore', '--source=HEAD', '--staged', '--worktree', '--', ':/')
-    for (const f of fresh) away(cwd, f.name)
-    const still = changed(cwd)
-    if (still.length) throw new Error(`${cwd} could not be put back as git knows it: ${still[0]?.name} is still changed. What was there is kept in ${folder}`)
-    return { folder, files: fresh.map((f) => f.name) }
+  }
+  // The step's folder is taken for us where nobody has changed it, and is given back clean.
+  let ours = false
+  const notOurs = (): string | null => {
+    const all = changed(step)
+    return all.length ? `${step} has changes that nothing of this pair made, and they are left as they are: ${listed(all.map((f) => f.name))}` : null
+  }
+  const take = (): void => {
+    const why = notOurs()
+    if (why) throw new Error(`${why}. Once that folder is as git knows it, this can be gone on from`)
+    ours = true
+  }
+  const giveBack = (name: string): Draft => {
+    const d = putAway(step, name)
+    ours = false
+    return d
   }
   const layBack = (d: Draft): void => {
     for (const name of d.files) {
@@ -106,17 +148,19 @@ export function pairSteps(o: StepsOptions): Own {
 
   // The checks are laid into the folder, run there and taken out again, whatever comes of it.
   const judged = async (cwd: string, s: Sealed, checks: Check[], c: StepContext, from = env): Promise<Judged> => {
-    layOut({ ...s, tree: cwd, again: false })
-    let got: Judged | null = null
+    if (cwd === step) take()
+    let [got, laid]: [Judged | null, boolean] = [null, false]
     try {
+      layOut({ ...s, tree: cwd, again: false })
+      laid = true
       const scratch = path.join(o.runDir, 'reports')
       fs.mkdirSync(scratch, { recursive: true })
       got = await judge({ ...limits(cwd, c, args.check, from), command: args.check, checks, scratch, held: () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd) })
       return got
     } finally {
       try {
-        for (const f of s.files) away(cwd, f.path)
-        if (cwd === step) putAway(cwd, 'left')
+        if (laid) for (const f of s.files) away(cwd, f.path)
+        if (cwd === step) giveBack('left')
       } catch (e) {
         // Under a process that would not go there is nothing more to do: that is what is said.
         if (!got?.unended) throw e
@@ -157,7 +201,6 @@ export function pairSteps(o: StepsOptions): Own {
   const ofBuild = (base: string, head: string): string[] => asked(build, 'diff', '--name-only', '--no-renames', '-z', base, head).split('\0').filter(Boolean)
 
   // ---------- the steps ----------
-  let landing = false // a build is in the second folder, and its commit is not on the step's branch yet
   const steps: Record<string, (input: any, c: StepContext) => StepEnd | Promise<StepEnd>> = {
     place() {
       const base = asked(step, 'rev-parse', 'HEAD')
@@ -166,10 +209,12 @@ export function pairSteps(o: StepsOptions): Own {
       const all = [...asked(step, 'worktree', 'list', '--porcelain').matchAll(/^worktree (.*)$/gm)].map((m) => m[1] as string)
       const got = bring({ main: all[0] as string, at: build, worktrees: all, env })
       // What of the step's folder the builder is led to, by git or by a link.
-      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], notes: got.notes })
+      return known({ folder: build, branch: args.made, base, but: [...new Set(['.git', 'node_modules', ...got.linked, ...got.leftLinks])], linked: got.linked, notes: got.notes })
     },
 
     cover(input) {
+      take() // for who writes the checks
+      ours = false
       return known(cover({ ...input, names: { check: VENDORS[challenger(args.builds)].name, build: VENDORS[args.builds].name } }))
     },
 
@@ -189,7 +234,7 @@ export function pairSteps(o: StepsOptions): Own {
         if (!(e instanceof NotSealed)) throw e
         why.push(...e.why)
       }
-      const draft = putAway(step, 'draft')
+      const draft = giveBack('draft')
       const never = inGit && `the seat that wrote the checks ${inGit}, where who builds could find them, and that cannot be taken back. Nothing goes on from here: start a new pair${committed ? `, once the commit ${head.slice(0, 12)} is off the branch` : ''}`
       return known({ seal: made && !why.length ? { ...made, copy } : null, why, never, draft })
     },
@@ -203,7 +248,6 @@ export function pairSteps(o: StepsOptions): Own {
 
     // The engine commits what was built, and the step's branch goes along to it.
     land(input: { label: string; message: string; head: string }) {
-      landing = true
       const on = git(build, ['branch', '--show-current']).out
       if (on !== args.made) throw new Error(`${build} is on ${on || 'no branch'} and not on ${args.made}: what was built is there and was not taken`)
       const before = asked(build, 'rev-parse', 'HEAD')
@@ -220,7 +264,6 @@ export function pairSteps(o: StepsOptions): Own {
         if (now !== input.head) throw new Error(`the step's branch is at ${now.slice(0, 12)} and not at ${input.head.slice(0, 12)}: somebody else committed there`)
         asked(step, 'merge', '--ff-only', '--quiet', head)
       }
-      landing = false
       return known({ head, files: ofBuild(input.head, head) })
     },
 
@@ -261,7 +304,7 @@ export function pairSteps(o: StepsOptions): Own {
       if (!files.includes(fault.file)) return not(`it could not be put in: ${fault.file} is no file that the build changed`)
       if (isTest(fault.file)) return not(`it was not put in: ${fault.file} is a test`)
       const file = path.join(build, fault.file)
-      if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return not(`it could not be put in: ${fault.file} is no file`)
+      if (linkOn(build, fault.file) !== null || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return not(`it could not be put in: ${fault.file} is no file`)
       const bytes = fs.readFileSync(file)
       const text = bytes.toString('utf8')
       if (!Buffer.from(text).equals(bytes)) return not(`it could not be put in: ${fault.file} is no text`)
@@ -291,16 +334,21 @@ export function pairSteps(o: StepsOptions): Own {
     'commit the checks'(input: { seal: Sealed; head: string }) {
       if (headOf(step) !== input.head) throw new Error(`the step's branch is not at ${input.head.slice(0, 12)} any more`)
       const names = input.seal.files.map((f) => f.path)
-      layOut({ ...input.seal, tree: step, again: false })
-      asked(step, 'add', '--', ...names)
-      const staged = asked(step, 'diff', '--cached', '--name-only', '--no-renames', '-z').split('\0').filter(Boolean)
-      if ([...staged].sort().join('\0') !== [...names].sort().join('\0')) throw new Error(`git would commit other files than the checks: ${staged.join(', ')}`)
-      const message = path.join(own('commit'), MESSAGE_FILE)
-      fs.mkdirSync(path.dirname(message), { recursive: true })
-      fs.writeFileSync(message, `Checks for: ${args.name}\n\nWritten by a ${VENDORS[challenger(args.builds)].name} seat from the contract, before the build was there.\nSealed: sha-256 ${input.seal.digest}\n`)
-      asked(step, 'commit', '--quiet', '-F', message)
-      const wrong = placeProblem(input.seal.files, step)
-      if (wrong) throw new Error(`the checks are committed, and not as they were sealed: ${wrong}`)
+      const messageFile = path.join(own('commit'), MESSAGE_FILE)
+      fs.mkdirSync(path.dirname(messageFile), { recursive: true })
+      fs.writeFileSync(messageFile, `Checks for: ${args.name}\n\nWritten by a ${VENDORS[challenger(args.builds)].name} seat from the contract, before the build was there.\nSealed: sha-256 ${input.seal.digest}\n`)
+      take()
+      try {
+        layOut({ ...input.seal, tree: step, again: false })
+        asked(step, 'add', '--', ...names)
+        const staged = asked(step, 'diff', '--cached', '--name-only', '--no-renames', '-z').split('\0').filter(Boolean)
+        if ([...staged].sort().join('\0') !== [...names].sort().join('\0')) throw new Error(`git would commit other files than the checks: ${staged.join(', ')}`)
+        asked(step, 'commit', '--quiet', '-F', messageFile)
+        const wrong = placeProblem(input.seal.files, step)
+        if (wrong) throw new Error(`the checks are committed, and not as they were sealed: ${wrong}`)
+      } finally {
+        giveBack('left')
+      }
       return known({ head: asked(step, 'rev-parse', 'HEAD') })
     },
 
@@ -341,24 +389,36 @@ export function pairSteps(o: StepsOptions): Own {
     step: async (name, input, c) => {
       const act = steps[name.startsWith('plant ') ? 'plant' : name]
       if (!act) throw new Error(`a pair has no step "${name}"`)
+      say = c.log
       return act(input, c)
     },
     place(name, opts): Place {
       if (opts === undefined) return { cwd: ['land', 'diff', 'original', 'look'].includes(name) || name.startsWith('plant ') ? build : step, writable: true }
       const checks = CHECKS_LABEL.test(name)
+      if (checks) ours = true
       if (checks && opts.lay) layBack(opts.lay as Draft)
       const here = checks || name === 'reading-check' || name === 'compare'
       return { cwd: here ? step : build, writable: !READS.includes(name), ...(here ? {} : { aside: true }), ...(checks || name === 'reading-check' ? { noSession: true } : {}) }
     },
     end() {
       const out: string[] = []
-      const say = (what: string, d: Draft): void => void (d.folder && out.push(`${what} had changes that are in no commit. They are in ${d.folder} now, and it is as git knows it`))
-      say("the step's folder", putAway(step, 'left'))
+      say = (line) => void out.push(line)
+      try {
+        if (ours) giveBack('left')
+        const why = notOurs()
+        if (why) say(why)
+      } catch (e) {
+        say(message(e))
+      }
       if (!fs.existsSync(build)) return out
-      if (landing) return [...out, `what was built is in ${build}, in no commit of the step's branch, and is left there for the run that goes on`]
-      say(`the second folder ${build}`, putAway(build, 'left'))
-      const head = headOf(build)
-      return [...out, `the second folder is ${build}, on branch ${args.made}, at ${head?.slice(0, 12) ?? 'a commit that cannot be read'}, with nothing uncommitted in it`]
+      if (landingIn(readJournal(fs.readFileSync(path.join(o.runDir, JOURNAL_FILE), 'utf8')))) return [...out, `what was built is in ${build}, in no commit of the step's branch, and is left there for the run that goes on`]
+      try {
+        putAway(build, 'left')
+        say(`the second folder is ${build}, on branch ${args.made}, at ${headOf(build)?.slice(0, 12) ?? 'a commit that cannot be read'}, with nothing uncommitted in it`)
+      } catch (e) {
+        say(message(e))
+      }
+      return out
     },
   }
 }
@@ -446,16 +506,23 @@ const lastOf = (lines: Line[], name: string): unknown => lines.findLast((l) => l
 const lastSeal = (lines: Line[]): Sealed | null => (lines.findLast((l) => l.name === 'seal' && wasKnown(l) && (l.output as { seal: unknown }).seal !== null)?.output as { seal: Sealed } | undefined)?.seal ?? null
 const first = (sha: string | null | undefined): string => sha?.slice(0, 12) ?? 'no commit'
 
+// A build is in the second folder that the step's branch does not have yet: the call that made it is back and answered,
+// and no `land` after it is known to have taken it.
+function landingIn(lines: Line[]): boolean {
+  const labels = new Map(lines.filter((l) => l.type === 'agent_reserved').map((l) => [l.key, l.label]))
+  const at = lines.findLastIndex((l) => ((l.type === 'agent_end' && l.ok === true) || l.type === 'agent_replayed') && BUILD_LABEL.test(String(l.label ?? labels.get(l.key))))
+  return at >= 0 && !lines.slice(at).some((l) => l.name === 'land' && wasKnown(l))
+}
+
 /** Why what a pair's run left is not used again: both folders are held to the branch, the commit and the clean tree
- *  that its journal says, and the sealed checks to their digest. A build that could not be committed is the one
+ *  that its journal says, and the sealed checks to their digest. A build that `land` has not taken is the one
  *  thing that may lie there. `lines`: the run's journal. */
 export function notAsLeft(o: { args: PairArgs; cwd: string; runId: string; lines: Line[] }): string[] {
   const began = o.lines.find((l) => l.type === 'preflight_ok') as { head?: string; branch?: string } | undefined
   const place = lastOf(o.lines, 'place') as { base: string } | undefined
   const built = (lastOf(o.lines, 'land') as { head: string } | undefined)?.head ?? place?.base
   const whole = (lastOf(o.lines, 'commit the checks') as { head: string } | undefined)?.head ?? built ?? began?.head
-  const land = o.lines.findLast((l) => l.name === 'land' && (l.type === 'step_start' || l.type === 'step_end' || l.type === 'step_replayed'))
-  const landing = land !== undefined && !wasKnown(land)
+  const landing = landingIn(o.lines)
   const why: string[] = []
   const held = (cwd: string, branch: string | undefined, heads: Array<string | null | undefined>, dirty: boolean): void => {
     const now = headOf(cwd)

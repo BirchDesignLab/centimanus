@@ -40,7 +40,7 @@ const nul = (out: string): string[] => out.split('\0').filter(Boolean)
 const there = (p: string): fs.Stats | undefined => fs.lstatSync(p, { throwIfNoEntry: false })
 
 // The first link on the way from a folder down to a path in it, the path itself included; null: none.
-function linkOn(root: string, rel: string, known = new Map<string, boolean>()): string | null {
+export function linkOn(root: string, rel: string, known = new Map<string, boolean>()): string | null {
   const parts = rel.split('/').filter((part) => part && part !== '.')
   for (let i = 1; i <= parts.length; i++) {
     const at = parts.slice(0, i).join('/')
@@ -52,6 +52,15 @@ function linkOn(root: string, rel: string, known = new Map<string, boolean>()): 
     if (link) return at
   }
   return null
+}
+/** What a link leads to, one step on. */
+export const targetOf = (link: string): string => path.resolve(path.dirname(link), fs.readlinkSync(link).replace(/^\\\\\?\\(?=[a-z]:)/i, ''))
+/** Every link in a folder but for git's own, as paths from its top. None is gone through. */
+export function linksIn(root: string, rel = ''): string[] {
+  return fs.readdirSync(path.join(root, rel), { withFileTypes: true }).filter((e) => e.name !== '.git').flatMap((e) => {
+    const at = rel ? `${rel}/${e.name}` : e.name
+    return e.isSymbolicLink() ? [at] : e.isDirectory() ? linksIn(root, at) : []
+  })
 }
 const leads = (main: string, link: string): string => (within(main, realOf(path.join(main, link))) ? '' : ' that leads outside the main checkout')
 

@@ -40,6 +40,7 @@
     "engine/test/paircommand.test.ts": 15,
     "engine/test/pairfaults.test.ts": 35,
     "engine/test/pairgoeson.test.ts": 30,
+    "engine/test/pairkept.test.ts": 35,
     "engine/test/pairrounds.test.ts": 30,
     "engine/test/preflight.test.ts": 70,
     "engine/test/review.test.ts": 15,

@@ -82,7 +82,7 @@ export type Own = {
 // and is counted with the calls that failed. `anew`: known, and done again there all the same. `unended`: it left
 // a process that the engine could not end.
 export type StepEnd = { output: unknown; known: boolean; anew?: boolean; unended?: boolean }
-export type StepContext = { signal: AbortSignal; started: (pid: number, command: string, cwd: string) => void }
+export type StepContext = { signal: AbortSignal; started: (pid: number, command: string, cwd: string) => void; log: (line: string) => void }
 // `aside`: what the seat is given to write its answer to, and its raw output, lie outside the run's folder while it
 // works, so that no path into that is told to it. They are in the run's folder once it is back.
 // `noSession`: as a seat is asked it (seats/types.ts).
@@ -1411,7 +1411,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       if (!write('step_start', { key, trail: here, name, cwd: place(name).cwd })) return hang()
       let got: StepEnd & { error?: string }
       try {
-        got = await act(name, input, { signal: st.stop.signal, started: (pid, command, cwd) => void write('step_process', { key, pid, command, cwd }) })
+        got = await act(name, input, { signal: st.stop.signal, started: (pid, command, cwd) => void write('step_process', { key, pid, command, cwd }), log })
       } catch (e) {
         got = { output: { failed: message(e) }, known: false, error: message(e) }
       }
