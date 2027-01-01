@@ -21,6 +21,9 @@
 //                 outcome's problem, residual, residualBlocking, strayArtifact, head and checkedOut, and the
 //                 result's fixCommits, are read as engine/src/continue.ts branchMoved and engine/src/wave.ts
 //                 whatNow read them. args.json is the run's kept args (KEPT_ARGS, engine/src/preflight.ts).
+//                 One that its journal calls complete is held to its kept result as againOf there does, and
+//                 approves only by that (approvedBy, engine/src/review.ts). conductor/test/approval.test.ts holds
+//                 both to the engine.
 //   result.json   a stopped or parked wave keeps its questions in `stop.questions`, a task's in
 //                 `questions`: engine/src/continue.ts, whatNow.
 //   lock          engine-locks/<hash>.json = { runId, repo, runDir, pid, startedAt, touchedAt }:
@@ -79,7 +82,16 @@ export type Run = {
   // There for a branch review that ended. `head`: the commit its result is about. `all`: every one it is known to
   // have had, with the one it was given and the one it ended at.
   commits?: { head: string | null; all: string[] }
+  // There for a branch review that came to complete.
+  approval?: Approval
 }
+
+// What an approval stands on. `sha`: the commit that the review's kept result approves, the one its journal names,
+// or null where that result is not there. The rest is of what it read: from which commit its args have it read on,
+// whether they cut it into slices, and whether the engine itself saw to it that it reads all of what a pull request
+// into origin's default branch would hold: it starts no review that it is to push after on anything less (`partOf`,
+// engine/src/review.ts), and says so in the launch (`goesOn`).
+export type Approval = { sha: string | null; base: string | null; sliced: boolean; held: boolean }
 
 export type RunsFrom = {
   // The inbox's data folder (the engine's `dataDir()`): its engine-runs folder holds the registrations.
@@ -216,13 +228,31 @@ function folderNow(data: string, fileId: string, runDir: string): string {
 
 const shaOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null)
 
-// The commit that a review's kept args name, or null where they are not there, cannot be read or name none.
-function givenTo(runDir: string): string | null {
+// A run's kept args, or null where they are not there or cannot be read.
+function argsOf(runDir: string): Obj | null {
   try {
-    return shaOf(obj(JSON.parse(fs.readFileSync(path.join(runDir, 'args.json'), 'utf8')))?.head)
+    return obj(JSON.parse(fs.readFileSync(path.join(runDir, 'args.json'), 'utf8')))
   } catch {
     return null
   }
+}
+// The commit that a review's kept args name, or null where they name none.
+const givenTo = (runDir: string): string | null => shaOf(argsOf(runDir)?.head)
+
+const SHA = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/
+const isMinor = (f: unknown): boolean => obj(f)?.severity === 'minor'
+/**
+ * The commit that a review's kept result approves, or null where it approves none. Copy of `review` and `doubt` in
+ * engine/src/reader.ts, as far as an approval goes: an approve is one only with everything it stands on.
+ */
+export function approvedIn(r: Obj): string | null {
+  const { artifactPath: at, artifactWritten: written, findings, residual } = r
+  const whole = (at === null || (typeof at === 'string' && at.trim() !== '')) && typeof written === 'boolean' && Array.isArray(findings) && Array.isArray(residual)
+  const stopped = ['stopped', 'strayArtifact', 'problem', 'stopPoint'].some((k) => r[k] !== undefined) || ['escalated', 'questions'].some((k) => r[k] !== undefined && !(Array.isArray(r[k]) && r[k].length === 0))
+  if (r.verdict !== 'approve' || !whole || stopped || (at !== null) !== written || !residual.every(isMinor)) return null
+  if (r.fixCommits === undefined ? !findings.every(isMinor) : !Array.isArray(r.fixCommits)) return null
+  const sha = shaOf(r.reviewedSha)
+  return sha !== null && SHA.test(sha) ? sha : null
 }
 
 // Why a review is not approved, and what a `continue` of it takes, from the run's end, its kept args and
@@ -274,6 +304,16 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   // counts what is left (`residual`) in every review it calls complete, so without the count the word is
   // the old engine's.
   if (root === 'branch-review' && what.known && what.value === 'complete' && typeof outcome?.residual !== 'number') what = notKnown('it is a review called complete by an engine that could not tell an approval whose artifact was not written: the engine\'s wait command reads its result again')
+  let approval: Approval | undefined
+  if (root === 'branch-review' && end.how === 'returned' && what.known && what.value === 'complete') {
+    const result = resultOf(runDir)
+    const sha = result.known ? approvedIn(result.value) : null
+    if ((sha === null || sha !== shaOf(outcome?.head)) && fs.existsSync(path.join(runDir, 'result.json'))) what = notKnown('its journal calls the review approved, and its kept result does not say the same')
+    else {
+      const args = argsOf(runDir)
+      approval = { sha: end.next === 'nothing' ? sha : null, base: shaOf(args?.base), sliced: (args?.slices ?? null) !== null, held: obj(start.launch)?.goesOn === true }
+    }
+  }
   const review = end.how === 'returned' && outcome && typeof end.next === 'string' && notApproved(end.next) ? reviewOf(runDir, end.next, outcome) : undefined
   let asks: Known<string[]> = known([])
   if (!review && what.known && (what.value === 'stopped' || what.value === 'parked')) {
@@ -294,7 +334,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   const toReview = obj(start.launch)?.review
   const head = shaOf(outcome?.head)
   const commits = root === 'branch-review' ? { commits: { head, all: [...new Set([givenTo(runDir), head, shaOf(outcome?.checkedOut), shaOf(left)].filter((c) => c !== null))] } } : {}
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...commits, ...(review ? { review } : {}) }
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...commits, ...(approval ? { approval } : {}), ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any

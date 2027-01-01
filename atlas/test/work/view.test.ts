@@ -55,7 +55,7 @@ const held = (o: { step?: string; ago?: number; request?: string; by?: string; m
   return [say('lead', `offer ${request}; to: ${by}`, o), say(by, `accept ${request}${o.more ?? ''}`, o)]
 }
 
-type With = { prs?: PullRequest[] | string; standings?: [number, Standing][]; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>>; tip?: string }
+type With = { prs?: PullRequest[] | string; standings?: [number, Standing][]; cut?: boolean; complete?: string[]; runs?: Record<string, Known<Run[]>>; said?: Known<Statement[]> | Statement[]; program?: Program; problem?: string; rulings?: Known<string[]>; in?: Record<string, Known<Run[]>>; tip?: string; cover?: 'whole' | 'part' | null }
 // A folder as the tests write it: C:/work/... whatever drive or slash path.resolve gives it.
 const plain = (folder: string): string => path.resolve(folder).replace(/\\/g, '/').toLowerCase()
 function look(w: With = {}): View {
@@ -78,6 +78,7 @@ function look(w: With = {}): View {
     at: NOW,
     runsIn: (folder) => Object.entries(w.in ?? {}).find(([f]) => plain(f) === plain(folder))?.[1] ?? known([]),
     sameFolder: plain,
+    coverOf: () => (w.cover === null ? notKnown('whether it read all of it is not known') : known(w.cover ?? 'whole')),
     tipOf: (branch) => (w.tip === undefined ? notKnown(`the commit of ${branch} is not known`) : known(w.tip)),
   })
   // The comparison of two observations holds a view to its own rules, and refuses none that is made here.
@@ -624,7 +625,7 @@ const WAVE = (over: Record<string, unknown> = {}): Program => program({ plan: 'd
 const red = (over: Partial<Standing> = {}): [number, Standing][] => [[7, { head: REV, conflicts: 'no', checks: { is: 'failed', running: false, failed: [{ name: 'unit', url: 'https://github.com/o/r/actions/runs/5/job/1' }] }, ...over }]]
 const over = (runId: string, more: Partial<Run> = {}): Run => run(runId, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...more })
 // A review that read REV: approved, or with findings left.
-const review = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isReview: true, commits: { head: REV, all: [REV] }, ...more })
+const review = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isReview: true, commits: { head: REV, all: [REV] }, approval: { sha: REV, base: NEXT, sliced: false, held: true }, ...more })
 const LEFT: Partial<Run> = { what: known('stopped'), next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'new', head: REV } }
 const A = (w: With): StepView => step(look({ program: WAVE(), tip: REV, ...w }))
 const RED: With = { prs: [pr(7, 'site-a')], standings: red() }
@@ -702,4 +703,24 @@ test('a commit that a review approved is not reviewed again: what opens its pull
   const open = A({ ...RED, runs }).review
   assert.deepEqual([said(open), open?.answer === 'withheld' && open.commands], [`review en_2 approved ${REV.slice(0, 12)}, where the branch is`, []], 'nor over a pull request that is red for it')
   assert.match(said(A({ runs: { A: known([review('en_2', { commits: { head: null, all: [REV] } }), over('en_1')]) } }).review), /which commit review en_2 approved is not known/)
+})
+
+test('an approval is enough to push by only where its kept result says so, of all of the branch: else what is not known is said with the way to see it, and a review of a part is made of the whole', () => {
+  const of = (w: With, more: Partial<Run> = {}): StepView['review'] => A({ runs: { A: known([review('en_2', more), over('en_1')]) }, ...w }).review
+  const WAIT = ['npm run engine -- wait en_2']
+  const held = (r: StepView['review'], why: RegExp, name: string): void => {
+    assert.match(said(r), why, name)
+    assert.deepEqual(r?.answer === 'withheld' && r.commands, WAIT, name)
+  }
+  const gone = { approval: { sha: null, base: NEXT, sliced: false, held: true } }
+  for (const w of [{}, RED]) {
+    held(of(w, gone), /^review en_2 approved a{12} by its journal alone: its kept result is gone, so whether it did is not known$/, 'its result is gone')
+    held(of(w, { approval: undefined }), /by its journal alone/, 'nothing is said of it')
+    held(of({ ...w, cover: null }), /^review en_2 approved a{12}, where the branch is, and whether it read all of it is not known$/, 'of what is not known')
+    assert.equal(said(of({ ...w, cover: 'part' })), 'clear', 'of a part only')
+    assert.equal(said(of({ ...w, tip: NEXT }, gone)), 'clear', 'over another commit it does not count')
+  }
+  const other = { what: notKnown('its journal calls the review approved, and its kept result does not say the same'), approval: undefined }
+  assert.match(said(of(RED, other)), /^what review en_2 came to is not known: its journal calls the review approved, and its kept result does not say the same$/)
+  held(of(RED, other), /not known/, 'its result says another thing')
 })

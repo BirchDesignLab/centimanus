@@ -196,7 +196,7 @@ export function ReviewStep({ at, step, review, onChanged }: { at: At; step: stri
     <section className="go" aria-label="Review the branch">
       {review && (
         <>
-          <p className="build__text">Its work is complete, and its branch has no review at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is pushed and a pull request is opened.</p>
+          <p className="build__text">Its work is complete, and its branch has no review of all of it at {review.head.slice(0, 12)}. A review is paid for with a cap of its own. Once it approves, the branch is pushed and a pull request is opened.</p>
           <LookFirst id={id} box={box} again={box.seen !== null} step asked={() => reviewAsked({ ...at, id: step })} />
           <Confirm id={id} box={box} act="Review the branch" onStarted={onChanged} />
         </>

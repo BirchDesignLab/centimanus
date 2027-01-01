@@ -417,11 +417,11 @@ test('a red pull request is mended from its step and from what waits: who does i
 test("a complete wave's branch is reviewed from its step; one that is approved shows what is free", async (t) => {
   const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, cap: 8, then: 'pr' }, ticket: 'the-ticket' }) })
   const d = await b.detail(UNREVIEWED)
-  assert.match(d, /aria-label="Review the branch">.*no review at a{12}.*cap of its own.*>Look first</s)
+  assert.match(d, /aria-label="Review the branch">.*no review of all of it at a{12}.*cap of its own.*>Look first</s)
   assert.match(d, /npm run engine -- review --repo C:\/work\/example-b-a --plan C:\/plans\/p\.md --cap 8 --then pr/)
   await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
   assert.match(await b.detail(UNREVIEWED), />Review the branch, at most 8 paid calls</)
-  const approved = await b.detail({ ...UNREVIEWED, runs: { a: [over({ runId: 'en_review', isReview: true, commits: { head: HEAD, all: [HEAD] } }), over()] } })
+  const approved = await b.detail({ ...UNREVIEWED, runs: { a: [over({ runId: 'en_review', isReview: true, commits: { head: HEAD, all: [HEAD] }, approval: { sha: HEAD, base: HEAD, sliced: false, held: true } }), over()] } })
   assert.match(approved, /not reviewed from here: engine runs: review en_review approved/)
   assert.match(approved, /engine -- outgoing --repo C:\/work\/example-b-a<.*git -C C:\/work\/example push --no-follow-tags.*gh pr create --base main --head b-a</s)
   assert.doesNotMatch(approved, /Look first|engine -- review/)

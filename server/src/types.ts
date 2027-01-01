@@ -825,7 +825,8 @@ export interface WorkStep {
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
   // Its pull request mended, where that is red. `on`: who does it, null where the person is to say. `run`: the step's newest run.
   mend: { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: WorkStanding; run: string | null; place: WorkLaunch['place'] } | { answer: 'withheld'; reasons: WorkReason[] } | null
-  // Its branch reviewed, where a wave is complete. `head`: the commit that is read. `commands`: what opens the pull request of one that is approved.
+  // Its branch reviewed, where a wave is complete. `head`: the commit that is read. `commands`: free ones, what opens the pull request of one that is
+  // approved or what shows a review of which it is not known.
   review: { answer: 'clear'; command: string; launch: WorkLaunch; head: string; run: string } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
 }
 // One thing that waits on the developer. `red`: a pull request that cannot be merged as it stands. `commands` are the lines `conduct status` prints for it.

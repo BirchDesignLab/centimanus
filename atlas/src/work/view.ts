@@ -17,7 +17,7 @@ import type { PullRequest } from '../../../conductor/src/facts.ts'
 import { known, notKnown } from '../../../conductor/src/known.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import type { Need, Program, Step } from '../../../conductor/src/program.ts'
-import type { Run } from '../../../conductor/src/runs.ts'
+import type { Approval, Run } from '../../../conductor/src/runs.ts'
 import { mayStart, queue, stateOf, unsettled } from '../../../conductor/src/state.ts'
 import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/state.ts'
 import { isRevision, keyOf } from '../ids.ts'
@@ -147,6 +147,8 @@ export type Input = {
   sameFolder: (folder: string) => string
   // The commit a branch of the program's repository is at.
   tipOf: (branch: string) => Known<string>
+  // Whether a review of a branch read all that its pull request would hold, or a part of it.
+  coverOf: (branch: string, a: Approval) => Known<'whole' | 'part'>
 }
 
 /** The conductor's state in its own words, which begin with the state in some and not in others. */
@@ -398,7 +400,7 @@ export function viewOf(i: Input): View {
     const against = reasons.slice(Number(state.kind !== 'ready'))
     const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
 
-    const of = { step, program, state, runs: got, unsure: open.unsure, against, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch) }
+    const of = { step, program, state, runs: got, unsure: open.unsure, against, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
 
     return {
       step: step.id,

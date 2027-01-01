@@ -71,6 +71,7 @@ export function viewWith(w: With): WorkView {
     at: NOW,
     runsIn: () => known([]),
     sameFolder: (f) => f.replaceAll('\\', '/').toLowerCase(),
+    coverOf: () => known('whole'),
     tipOf: (branch) => (w.tips?.[branch] === undefined ? notKnown(`the commit of branch ${branch} is not known`) : known(w.tips[branch])),
   })
 }

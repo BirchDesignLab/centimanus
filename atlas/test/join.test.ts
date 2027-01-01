@@ -33,7 +33,7 @@ function read(prs: PullRequest[] | null, at = NOW): View {
   return viewOf({
     project, program: parsed.program, version: 1, problem: null, at,
     facts: { prs: prs === null ? notKnown('gh is not signed in') : known({ byBranch, truncated: false, complete: new Set() }), rulings: known([]), done: known([]), runs: new Map() },
-    statements: known(said), read: { records: at, pulls: at, runs: at }, runsIn: () => known([]), sameFolder: (f) => f, tipOf: () => notKnown('no git here'),
+    statements: known(said), read: { records: at, pulls: at, runs: at }, runsIn: () => known([]), sameFolder: (f) => f, tipOf: () => notKnown('no git here'), coverOf: () => notKnown('no git here'),
   })
 }
 

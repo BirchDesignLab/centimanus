@@ -258,6 +258,7 @@ export function createDemoWork({ start = Date.now(), data = null, away = process
       at,
       runsIn: () => known([]),
       sameFolder: (folder) => folder.replaceAll('\\', '/').toLowerCase(),
+      coverOf: () => known('whole'),
       tipOf: () => (k.tip ? known(k.tip) : notKnownFact('there is no repository in the demo')),
     })
   }
