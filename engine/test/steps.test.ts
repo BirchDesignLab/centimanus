@@ -71,11 +71,13 @@ test('a step is free, is in the journal from its start to its end, and is asked 
   const r = await go("return [await step('one', { a: 1 }), await step('away two')]", (name, input, c) => {
     given.push(input)
     c.started(77, 'npm test', 'there')
+    c.log(`${name} says`)
     return known(name)
   }, { over: { cap: 1 } })
   assert.deepEqual(r.end, { how: 'returned', result: ['one', 'away two'] })
   assert.deepEqual(given, [{ a: 1 }, null])
   assert.equal(r.of('agent_reserved').length, 0)
+  assert.equal(r.logs, 'one says\naway two says')
   const [start, second] = r.of('step_start')
   assert.deepEqual([start?.name, second?.cwd], ['one', r.elsewhere])
   const ran = r.of('step_process')[0]
