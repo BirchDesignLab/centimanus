@@ -427,6 +427,18 @@ test("a complete wave's branch is reviewed from its step; one that is approved s
   assert.doesNotMatch(approved, /Look first|engine -- review/)
 })
 
+test('a mending whose push failed is shown with the free push, once, and "Mend it" is not there as if nothing had been done', async (t) => {
+  const b = await browser(t)
+  const red: With = { ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: { ...RED, head: 'b'.repeat(40) } } }
+  for (const w of [red, { ...red, steps: [step('a')], runs: { a: [over()] } }]) {
+    const d = await b.detail(w)
+    assert.match(d, /Not mended from here: pull requests: its branch is at a{12} here, and pull request #7 at b{12}\./)
+    assert.equal(d.split('if it is ahead (a push that failed), unless the engine held it back for what is in it').length - 1, 1, d)
+    assert.match(d, /<code>git -C C:\/work\/example-b-a push origin b-a<\/code>/)
+    assert.doesNotMatch(d, /Look first/)
+  }
+})
+
 test('where a pull request is open, what is pushed goes to that one, by its number, and none is said to be opened', async (t) => {
   const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr' }, ticket: 'the-ticket' }) })
   const red: With = { ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: RED } }

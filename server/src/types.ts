@@ -824,7 +824,8 @@ export interface WorkStep {
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: WorkLaunch } | { answer: 'withheld'; reasons: WorkReason[]; again?: { run: string; launch: WorkLaunch } }
   // Its pull request mended, where that is red. `on`: who does it, null where the person is to say. `run`: the step's newest run.
-  mend: { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: WorkStanding; run: string | null; place: WorkLaunch['place'] } | { answer: 'withheld'; reasons: WorkReason[] } | null
+  // `commands`: what settles a branch that is not at the commit of its pull request.
+  mend: { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: WorkStanding; run: string | null; place: WorkLaunch['place'] } | { answer: 'withheld'; reasons: WorkReason[]; commands: string[] } | null
   // Its branch reviewed, where a wave is complete. `on`: who reviews, where the step names one. `builds`: who it says builds
   // it. `pull`: its red pull request, which the push updates. `head`: the commit that is read, the one that pull request
   // stands at. `commands`: free ones, each with what it is for after a `#`.

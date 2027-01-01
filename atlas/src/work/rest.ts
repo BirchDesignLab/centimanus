@@ -19,12 +19,14 @@ import type { Launch, Reason } from './view.ts'
 
 // `on`: who mends it, null where the person is to say: with conflicts Claude, since a Codex seat cannot end a
 // merge from a worktree, else the vendor that built it. `standing`: what is to be mended, at which commit.
+// `commands`: the free ones that settle a branch that is not at that commit.
 type Vendor = 'claude' | 'codex'
-export type Mend = { answer: 'clear'; on: Vendor | null; pull: number; standing: Standing; run: string | null; place: Launch['place'] } | { answer: 'withheld'; reasons: Reason[] }
+export type Mend = { answer: 'clear'; on: Vendor | null; pull: number; standing: Standing; run: string | null; place: Launch['place'] } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
 // `on`: who reviews, where the step names one, else null: the engine goes by who built, and where it cannot tell it
 // asks. `builds`: who the step says builds it. `pull`: its red pull request, which the push updates, with the commit
-// it stands at. `head`: the commit that would be reviewed, the same one where there is a pull request. `commands`: the free ones: what opens the pull request of a commit that is
-// approved already, or what the engine says of a review of which it is not known.
+// it stands at. `head`: the commit that would be reviewed, the same one where there is a pull request. `commands`: the
+// free ones: what opens the pull request of a commit that is approved already, what settles a branch that is not where
+// its pull request is, or what the engine says of a run of which it is not known or that is to be gone on from.
 export type ReviewBranch = { answer: 'clear'; command: string; launch: Launch; on: Vendor | null; builds: Vendor | null; pull: { number: number; head: string } | null; head: string; run: string } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
 
 export type Of = {
@@ -50,9 +52,16 @@ const builderOf = (step: Step): Vendor | null => {
 }
 const says = (text: string, source: Reason['source'] = 'engine runs'): Reason => ({ source, text })
 
+// A branch that is not where its red pull request is, in the words and with the commands of a mending, for both.
+function apartOf({ step, program }: Of, pull: number, head: string, tip: string): { answer: 'withheld'; reasons: Reason[]; commands: string[] } {
+  const { says: where, commands } = apart(step, program, pull, head, tip)
+  return { answer: 'withheld', reasons: [says(where, 'pull requests')], commands }
+}
+
 const noHead = (pull: number): Reason => says(`gh did not say which commit pull request #${pull} stands at`, 'pull requests')
 
-export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend | null {
+export function mendOf(o: Of): Mend | null {
+  const { step, state, runs, unsure, against, place, tip } = o
   const red = redOf(state)
   if (!red?.standing) return null
   const { standing, after, pr } = red
@@ -60,7 +69,9 @@ export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend 
   if (after) reasons.push(says(`its newest run, ${after.runId}, ${after.died ? 'died' : `ended without finishing (${after.how})`}: that is settled first`))
   if (unsure !== null) reasons.push(says(unsure))
   if (standing.head === null) reasons.push(noHead(pr.number))
-  if (reasons.length > 0) return { answer: 'withheld', reasons }
+  if (reasons.length > 0) return { answer: 'withheld', reasons, commands: [] }
+  // A tip that is not known is left to the look, which makes the folder first, and the branch with it.
+  if (tip.known && standing.head !== null && tip.value !== standing.head) return apartOf(o, pr.number, standing.head, tip.value)
   const on = standing.conflicts === 'yes' ? 'claude' : builderOf(step)
   return { answer: 'clear', on, pull: pr.number, standing, run: (runs.known && runs.value.find(began)?.runId) || null, place }
 }
@@ -78,7 +89,8 @@ const same = (a: string, b: string): boolean => Math.min(a.length, b.length) >= 
  * it read the whole branch. Where one of the two is not known, that is said and neither is offered; a review that read a
  * part only is none of the branch.
  */
-export function reviewOf({ step, program, state, runs, against, place, tip, coverOf }: Of): ReviewBranch | null {
+export function reviewOf(o: Of): ReviewBranch | null {
+  const { step, program, state, runs, against, place, tip, coverOf } = o
   if (step.kind !== 'wave' || !runs.known) return null
   const noPull = state.kind === 'waits' && state.blockers.some((b) => b.on === 'pull-request')
   if (!noPull && redOf(state) === null && !(state.kind === 'stopped' && state.isReview) && !(state.kind === 'not known' && state.ended !== undefined)) return null
@@ -97,10 +109,7 @@ export function reviewOf({ step, program, state, runs, against, place, tip, cove
   const red = redOf(state)
   const pull = red && { number: red.pr.number, head: red.standing?.head ?? null }
   if (pull?.head === null) return no([noHead(pull.number)])
-  if (pull && pull.head !== head) {
-    const { says: where, commands } = apart(step, program, pull.number, pull.head as string, head)
-    return no([says(where, 'pull requests')], commands)
-  }
+  if (pull && pull.head !== head) return apartOf(o, pull.number, pull.head as string, head)
   if (seen) {
     const got = cameTo(seen)
     const commits = seen.commits ?? { head: null, all: [] }

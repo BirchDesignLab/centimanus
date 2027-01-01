@@ -663,6 +663,19 @@ test('it is not mended where it is not red, where somebody holds the step, where
   assert.match(as({ standings: red({ head: null }) }), /did not say which commit/)
 })
 
+test('a branch that is not where its red pull request is is not mended: a mending whose push failed is there to be pushed, which is free', () => {
+  const as = (w: With) => A({ ...RED, runs: { A: known([over('en_2'), wave('en_1')]) }, ...w }).mend
+  const ahead = as({ tip: NEXT })
+  assert.equal(said(ahead), 'its branch is at bbbbbbbbbbbb here, and pull request #7 at aaaaaaaaaaaa')
+  assert.deepEqual(ahead?.answer === 'withheld' && ahead.commands, APART)
+  // Where the branch is not here, or that is not known, the look makes the folder first and then compares.
+  assert.equal(said(as({ tip: undefined })), 'clear')
+  // What stands against any work comes alone: nothing is pushed beside somebody else's.
+  const beside = as({ tip: NEXT, said: held() })
+  assert.match(said(beside), /^lane two says they hold it[^\n]*$/)
+  assert.deepEqual(beside?.answer === 'withheld' && beside.commands, [])
+})
+
 test("a complete wave's branch may be reviewed: none came of it, or none of the commit it is at", () => {
   const { review: r } = A({ runs: { A: known([wave('en_1')]) } })
   const place = { repo: 'C:/work/example', branch: 'site-a', base: 'main', at: 'C:/work/example-site-a' }

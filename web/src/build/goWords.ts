@@ -104,7 +104,8 @@ export function restOf(s: WorkStep, old: boolean): Rest {
     mend: s.mend?.answer === 'clear' ? s.mend : null,
     review: s.review?.answer === 'clear' ? s.review : null,
     why: [...(s.mend?.answer === 'withheld' ? [no('Not mended from here', s.mend.reasons)] : []), ...(s.review?.answer === 'withheld' ? [no('Its branch is not reviewed from here', s.review.reasons)] : [])],
-    commands: s.review?.answer === 'withheld' ? s.review.commands : [],
+    // Once each: where the branch is not at its pull request's commit, both say the same.
+    commands: [...new Set([s.mend, s.review].flatMap((x) => (x?.answer === 'withheld' ? x.commands : [])))],
   }
 }
 
