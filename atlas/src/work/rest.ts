@@ -1,0 +1,90 @@
+// The two ways on in the middle of a step that are not its start: its pull request is mended, and its branch is
+// reviewed. Each is clear, or withheld with why, or null where there is nothing of the kind to do. Pure: the
+// runs, what stands against any work on the step, and the commit its branch is at are passed in.
+//
+// Both are a paid run in the step's folder, so neither is clear while somebody holds the step, while a run is out
+// there or a stopped one is not settled, or while any of that is not known. `run` is the step's newest run: whoever
+// goes by an answer from a moment ago sees by it that another one has come and gone since.
+
+import { isRed } from '../../../conductor/src/checks.ts'
+import type { Standing } from '../../../conductor/src/checks.ts'
+import { openLines, reviewArgs, reviewCommand } from '../../../conductor/src/main.ts'
+import type { Program, Step } from '../../../conductor/src/program.ts'
+import type { Known } from '../../../conductor/src/known.ts'
+import { vendorOf } from '../../../conductor/src/forecast.ts'
+import type { Run } from '../../../conductor/src/runs.ts'
+import { began, cameTo, isReviewRun } from '../../../conductor/src/state.ts'
+import type { StepState } from '../../../conductor/src/state.ts'
+import type { Launch, Reason } from './view.ts'
+
+// `on`: who mends it, null where the person is to say: with conflicts Claude, since a Codex seat cannot end a
+// merge from a worktree, else the vendor that built it. `standing`: what is to be mended, at which commit.
+export type Mend = { answer: 'clear'; on: 'claude' | 'codex' | null; pull: number; standing: Standing; run: string | null; place: Launch['place'] } | { answer: 'withheld'; reasons: Reason[] }
+// `head`: the commit that would be reviewed. `commands`: the free ones, where that commit is approved already and only its pull request is
+// missing.
+export type ReviewBranch = { answer: 'clear'; command: string; launch: Launch; head: string; run: string } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
+
+export type Of = {
+  step: Step
+  program: Program
+  state: StepState
+  runs: Known<Run[]>
+  // Why it is not known whether the step's runs left something open beside its pull request (unsettled, state.ts).
+  unsure: string | null
+  // What stands against any work on the step but the conductor's state of it: who holds it, runs elsewhere.
+  against: Reason[]
+  place: Launch['place']
+  // The commit the step's branch is at.
+  tip: Known<string>
+}
+
+const redOf = (s: StepState): Extract<StepState, { kind: 'in review' }> | null => (s.kind === 'in review' && isRed(s.standing) ? s : null)
+const says = (text: string, source: Reason['source'] = 'engine runs'): Reason => ({ source, text })
+
+export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend | null {
+  const red = redOf(state)
+  if (!red?.standing) return null
+  const { standing, after, pr } = red
+  const reasons = [...against]
+  if (after) reasons.push(says(`its newest run, ${after.runId}, ${after.died ? 'died' : `ended without finishing (${after.how})`}: that is settled first`))
+  if (unsure !== null) reasons.push(says(unsure))
+  if (standing.head === null) reasons.push(says(`gh did not say which commit pull request #${pr.number} stands at`, 'pull requests'))
+  if (reasons.length > 0) return { answer: 'withheld', reasons }
+  const built = vendorOf(step)
+  const on = standing.conflicts === 'yes' ? 'claude' : built === 'not said' ? null : built
+  return { answer: 'clear', on, pull: pr.number, standing, run: (runs.known && runs.value.find(began)?.runId) || null, place }
+}
+
+// Whether two words name one commit: a review's args may have it in short.
+const same = (a: string, b: string): boolean => Math.min(a.length, b.length) >= 7 && (a.startsWith(b) || b.startsWith(a))
+
+/**
+ * Of a wave whose work is complete, and whose branch has no review of the commit it is at, with no pull request or
+ * one that is red. A review that did not approve is made anew once the branch has another commit than those it
+ * had; until then what it left is the person's to settle. One that died is made again as it is.
+ */
+export function reviewOf({ step, program, state, runs, against, place, tip }: Of): ReviewBranch | null {
+  if (step.kind !== 'wave' || !runs.known) return null
+  const noPull = state.kind === 'waits' && state.blockers.some((b) => b.on === 'pull-request')
+  if (!noPull && redOf(state) === null && !(state.kind === 'stopped' && state.isReview) && !(state.kind === 'not known' && state.ended !== undefined)) return null
+  const all = runs.value.filter(began)
+  const [newest, built, seen] = [all[0], all.find((r) => !isReviewRun(r)), all.find(isReviewRun)]
+  if (!newest || !built?.what.known || built.what.value !== 'complete') return null
+  const no = (reasons: Reason[], commands: string[] = []): ReviewBranch => ({ answer: 'withheld', reasons, commands })
+  if (against.length > 0) return no(against)
+  if (!tip.known) return no([says(tip.why)])
+  const head = tip.value
+  if (seen) {
+    const got = cameTo(seen)
+    const commits = seen.commits ?? { head: null, all: [] }
+    if (got.is === 'not known') return no([says(`what review ${seen.runId} came to is not known`)])
+    if (got.is === 'approved' && commits.head === null) return no([says(`which commit review ${seen.runId} approved is not known`)])
+    if (got.is === 'approved' && same(commits.head as string, head)) return no([says(`review ${seen.runId} approved ${head.slice(0, 12)}, where the branch is${noPull ? ': what is missing is its pull request, which is free' : ''}`)], noPull ? openLines(program, place.branch, head) : [])
+    if (got.is !== 'approved' && !(seen.ended.known && !seen.ended.value)) {
+      if (commits.all.length === 0) return no([says(`which commit review ${seen.runId} read is not known`)])
+      if (commits.all.some((c) => same(c, head))) return no([says(`the branch is at ${head.slice(0, 12)}, which review ${seen.runId} had: ${got.is === 'not approved' ? 'settle what it left first. With a new commit the branch is reviewed anew' : 'go on from that one'}`)])
+    }
+  }
+  const { args, missing } = reviewArgs(step, program)
+  return { answer: 'clear', command: reviewCommand(step, program), launch: { args, missing, then: 'pr', place }, head, run: newest.runId }
+}

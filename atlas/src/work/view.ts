@@ -23,6 +23,8 @@ import type { Facts, PrRef, QueueItem, StepState } from '../../../conductor/src/
 import { isRevision, keyOf } from '../ids.ts'
 import type { ChangeRef } from '../ids.ts'
 import type { Listing } from '../nav/index.ts'
+import { mendOf, reviewOf } from './rest.ts'
+import type { Mend, ReviewBranch } from './rest.ts'
 import { settle } from './assignments.ts'
 import type { Holder, Named, Offer, Ownership, Statement } from './assignments.ts'
 
@@ -84,6 +86,10 @@ export type StepView = {
   // `again`: only its newest run, which died, keeps it from being clear, and this is the launch it would have.
   // Never after a review or over finished work: the step's work is there then, and would be paid for twice.
   dispatch: { answer: 'clear'; reasons: []; command: string; launch: Launch } | { answer: 'withheld'; reasons: Reason[]; again?: { run: string; launch: Launch } }
+  // The two other ways on, in the middle of a step (rest.ts): a red pull request mended, and a complete wave's
+  // branch reviewed. Null where there is nothing of the kind to do.
+  mend: Mend | null
+  review: ReviewBranch | null
 }
 
 export type Read = { source: 'records' | 'pull requests' | 'engine runs'; at: number; known: boolean; cut: boolean; why?: string }
@@ -139,6 +145,8 @@ export type Input = {
   // The runs of a folder, and a name for it that is the same however the folder is written.
   runsIn: (folder: string) => Known<Run[]>
   sameFolder: (folder: string) => string
+  // The commit a branch of the program's repository is at.
+  tipOf: (branch: string) => Known<string>
 }
 
 /** The conductor's state in its own words, which begin with the state in some and not in others. */
@@ -387,7 +395,10 @@ export function viewOf(i: Input): View {
     const again = state.kind === 'stopped' && state.died && !state.isReview && !state.before && reasons.length === 1 && free > 0 && stateOf(program, { ...facts, runs: new Map([...facts.runs].filter(([id]) => id !== step.id)) }).find((s) => s.step === step.id)?.kind === 'ready'
       ? { again: { run: state.runId, launch: launchOf(step, program) } }
       : {}
+    const against = reasons.slice(Number(state.kind !== 'ready'))
     const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
+
+    const of = { step, program, state, runs: got, unsure: open.unsure, against, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch) }
 
     return {
       step: step.id,
@@ -408,6 +419,8 @@ export function viewOf(i: Input): View {
       process: processOf(folder === null ? [] : [folder, ...named.folders], runs),
       freshness: { ...i.read, statements: told },
       dispatch: reasons.length === 0 ? { answer: 'clear', reasons: [], command: commandFor(step, program), launch: launchOf(step, program) } : { answer: 'withheld', reasons, ...again },
+      mend: mendOf(of),
+      review: reviewOf(of),
     }
   })
 

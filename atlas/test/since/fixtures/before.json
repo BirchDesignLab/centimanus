@@ -149,7 +149,9 @@
        "text": "done: pull request #1 is merged into main"
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "writers",
@@ -303,7 +305,9 @@
        ]
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "receipt",
@@ -432,7 +436,9 @@
        "at": "C:/work/lab-receipt"
       }
      }
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "docs",
@@ -556,7 +562,9 @@
        "at": "C:/work/lab-docs"
       }
      }
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "release",
@@ -632,7 +640,9 @@
        "text": "it is the developer's own to do, and is never dispatched"
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    },
    {
     "step": "format",
@@ -744,7 +754,9 @@
        "text": "waits: the ruling \"one-format\" has not been made"
       }
      ]
-    }
+    },
+    "mend": null,
+    "review": null
    }
   ],
   "waiting": {
