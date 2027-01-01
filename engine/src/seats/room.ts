@@ -263,23 +263,26 @@ export type Refusal = { error?: string; wall?: { until: number | null } }
 // A call the vendor refused for usage, so nothing ran. How that is known is in the vendor's row.
 export const isUsageWall = (vendor: Vendor, r: Refusal): boolean => VENDORS[vendor].wall.is(r)
 
-// When a call the vendor refused for usage can be made again, with a minute to spare (`spare`): the
-// last reset among the refusal's own and the windows the figures show used up; else the time of day
-// its message names, the next such time; else the short window's reset. Null when nothing says. Pure.
-export function wallUntil(vendor: Vendor, r: Refusal, limits: Limits | null, now: number, spare = 60_000): number | null {
-  const ahead = (limits?.windows ?? []).filter((w) => w.resetsAt > now)
+// The reset still to come that a vendor named as it refused a call for usage: the last one among the refusal's own
+// and the windows its figures show used up; else the time of day its message names, the next such time. Pure.
+export function wallNamed(vendor: Vendor, r: Refusal, limits: Limits | null, now: number): number | null {
   const { reset, clock } = VENDORS[vendor].wall
   const named = reset(r)
-  const full = [...(named !== null && named > now ? [named] : []), ...ahead.filter((w) => w.usedPercent >= 99).map((w) => w.resetsAt)]
-  if (full.length) return Math.max(...full) + spare
+  const full = [...(named !== null && named > now ? [named] : []), ...(limits?.windows ?? []).filter((w) => w.resetsAt > now && w.usedPercent >= 99).map((w) => w.resetsAt)]
+  if (full.length) return Math.max(...full)
   const said = clock(r)
-  if (said) {
-    const at = new Date(now)
-    at.setHours(said.hour, said.minute, 0, 0)
-    if (at.getTime() <= now) at.setDate(at.getDate() + 1)
-    return at.getTime() + spare
-  }
-  const short = ahead.sort((a, b) => a.windowMinutes - b.windowMinutes)[0]
+  if (!said) return null
+  const at = new Date(now)
+  at.setHours(said.hour, said.minute, 0, 0)
+  if (at.getTime() <= now) at.setDate(at.getDate() + 1)
+  return at.getTime()
+}
+// When such a call can be made again, with a minute to spare (`spare`): the reset it named, else the short
+// window's. Null when nothing says. Pure.
+export function wallUntil(vendor: Vendor, r: Refusal, limits: Limits | null, now: number, spare = 60_000): number | null {
+  const named = wallNamed(vendor, r, limits, now)
+  if (named !== null) return named + spare
+  const short = (limits?.windows ?? []).filter((w) => w.resetsAt > now).sort((a, b) => a.windowMinutes - b.windowMinutes)[0]
   return short ? short.resetsAt + spare : null
 }
 

@@ -24,12 +24,12 @@ import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommit
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
 import type { Beat } from './seats/heartbeat.ts'
-import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallUntil } from './seats/room.ts'
+import { admit, inForce, isUsageWall, limitsFile, readLimits, refusal, wallNamed, wallUntil } from './seats/room.ts'
 import type { Budget, Limits, RoomSettings } from './seats/room.ts'
 import { isModelTier } from './seats/tiers.ts'
 import type { ModelTier } from './seats/tiers.ts'
 import type { Seat, SeatResult } from './seats/types.ts'
-import { DEFAULT_VENDOR, VENDORS, isLive, isVendor, rowOf } from './seats/vendors.ts'
+import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { CONTEXT_SAID, feedbackWriter } from './signals.ts'
 import type { Writer } from './signals.ts'
@@ -271,6 +271,9 @@ type State = {
   o: RunSpec
   seatMap: SeatMap // as settled at the start, and then as it is once seats went to a fallback
   away: Map<Vendor, number | null> // those whose seats went to a fallback, and when their window opens, where that is known
+  // The reset each vendor named as it refused a call for usage: no call is made there before it, whatever its figures
+  // say. Kept only where the map given names a fallback: with none, each call finds out for itself, as it always did.
+  shut: Map<Vendor, number>
   asked: Set<Vendor> // those whose program and sign-in were looked at: every one with a seat at the start
   journal: Journal
   reserved: number // paid attempts written down, against the cap
@@ -477,7 +480,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
-    o, seatMap: checked?.seatMap ?? o.seatMap, away: new Map(checked?.fell.map((v) => [v, checked?.[v]?.until ?? null])), asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
+    o, seatMap: checked?.seatMap ?? o.seatMap, away: new Map(checked?.fell.map((v) => [v, checked?.[v]?.until ?? null])), shut: new Map(), asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
     pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
@@ -845,6 +848,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     }
   }
 
+  // Whether a vendor refused a call of this run and its reset is still to come.
+  const shut = (vendor: Vendor): boolean => (st.shut.get(vendor) ?? 0) > nowAt()
+
   const max = o.maxAtOnce ?? MAX_AT_ONCE
   const free = (): void => {
     const next = st.waiting.shift()
@@ -1022,7 +1028,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           // The limits are the default, then limits.json (read again before every call, so one the
           // developer changes while a run waits is taken up), then this run's own seat map.
           const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
-          const a = admit(VENDORS[vendor].name, limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
+          const by = admit(VENDORS[vendor].name, limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
+          // Nothing starts before the reset that a refusal named, nor in the spare time a held call waits after it.
+          const until = st.shut.get(vendor) ?? 0
+          const a = until + (o.holdSpareMs ?? 60_000) > at && (by.ok || (by.until ?? 0) < until) ? { ok: false as const, plain: `${VENDORS[vendor].name} refused a call for usage`, fix: '', until } : by
           if (a.ok) {
             heldEnds(at)
             release = markOut(data, vendor, o.runId, n, at)
@@ -1136,6 +1145,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         } finally {
           clearInterval(ticker)
         }
+        // The vendor refused the call for usage. Its reset is kept before anything is waited for, so that no other
+        // call starts there meanwhile.
+        const walled = !res.ok && isVendor(seat.name) && isUsageWall(seat.name, res) ? seat.name : null
+        if (walled && VENDOR_NAMES.some((v) => fallbackOf(o.seatMap, v))) st.shut.set(walled, Math.max(wallNamed(walled, res, res.limits ?? windows[walled](), nowAt()) ?? 0, st.shut.get(walled) ?? 0))
         if (res.unended && !kept) {
           // Given up on: it may still be working, so it keeps its slot. Counted before anything
           // else is written, so nothing that fails after can lose it.
@@ -1154,8 +1167,6 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           points = st.meter.finish(flight, res, limits)
           flight = null
         }
-        // The vendor refused the call for usage: known before its end is written, so the end says so.
-        const wall = !res.ok && isVendor(seat.name) && isUsageWall(seat.name, res)
         write('agent_end', {
           key, attempt, ok: res.ok, usageKnown: res.usage !== null, usage: res.usage, costUsd: res.costUsd, ms: res.ms, denials: res.denials,
           error: res.error, output: res.ok ? res.output : null,
@@ -1167,7 +1178,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           ...(res.unended ? { unended: true } : {}),
           // The kind of failure, from the seat (seats/types.ts, Failure), and a usage wall: for the feedback signals.
           ...(!res.ok && res.failure ? { failure: res.failure } : {}),
-          ...(wall ? { wall: true } : {}),
+          ...(walled ? { wall: true } : {}),
         })
         // The run's sign-in is gone: it ends as at a window too long to wait for. No second try, and no later
         // call, on either vendor, is reserved.
@@ -1178,26 +1189,21 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         // The vendor refused the call for usage, so nothing ran. Its seats go to the fallback the seat map
         // names, for the rest of the run; with none, the call waits for the window to reset. Either way
         // the call is made again, as one more paid attempt. Twice at most for one call.
-        const walled = isVendor(seat.name) ? seat.name : null
         const who = walled && VENDORS[walled].name
         // A branch exists for its one changed call: refused for usage and not to be made again, it ends
         // the run, on either vendor, before anything after it is reserved.
         const gone = (why: string): void => st.interrupt(`"${label}", the call this run changes, was refused for usage by ${who}${why}: nothing more is started. Go on from this run once there is room`)
-        if (wall && changed && !st.ending && holds >= 2) gone(` each of the ${holds + 1} times it was made`)
-        if (wall && walled && !st.ending && st.reserved < o.cap && holds < 2) {
+        if (walled && changed && !st.ending && holds >= 2) gone(` each of the ${holds + 1} times it was made`)
+        // Whether the vendor it goes to now is to be asked for room: another one, or one that refused a call meanwhile.
+        let asks = false
+        if (walled && !st.ending && st.reserved < o.cap && holds < 2) {
           const fell = falls(walled, () => wallUntil(walled, res, limits ?? windows[walled](), nowAt(), 0))
           let m: string
           if (fell) {
+            asks = true
             m = `${who} refused "${label}" for usage: its seats go to the fallback ${fell}`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
-            for (may = mayStart(); typeof may !== 'boolean'; may = mayStart(true)) await may
-            if (!may) return hang()
-            if (st.reserved >= o.cap) {
-              cap()
-              return hang()
-            }
-            ;({ commitsFor, engineMode, sent, headBefore } = asSeated())
           } else {
             const at = (o.guard?.now ?? Date.now)()
             // Claude's windows as its refusal's own stream gave them, else as last kept.
@@ -1225,22 +1231,29 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             if (passed) atOnce = true
             else await sleep(until - at, st.stop.signal)
             if (st.ending && st.ending !== 'capped') break
-            // Others may have been reserved while it waited: past the cap it is not made again, and
-            // ends as any call at the cap does. No await from here to the count.
-            if (st.reserved >= o.cap) {
-              cap()
-              return hang()
-            }
+            // It waited for the reset it knew of. Another call may have been refused meanwhile, until later.
+            asks = (st.shut.get(walled) ?? 0) > until
           }
           holds += 1
-          st.reserved += 1
-          continue
+        } else {
+          // One more try, and only for a process that could not be started at all: nothing ran, so
+          // nothing is repeated. Anything else is a failed call, and the script decides.
+          if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
+          asks = isVendor(seat.name) && shut(seat.name)
+          o.say(`${pad}  ${label} could not be started; trying once more`)
         }
-        // One more try, and only for a process that could not be started at all: nothing ran, so
-        // nothing is repeated. Anything else is a failed call, and the script decides.
-        if (res.started || attempt > 1 || st.ending || st.reserved >= o.cap) break
+        if (asks) {
+          for (may = mayStart(); typeof may !== 'boolean'; may = mayStart(true)) await may
+          if (!may) return hang()
+        }
+        // Others may have been reserved while it waited: past the cap it is not made again, and
+        // ends as any call at the cap does. No await from here to the count.
+        if (st.reserved >= o.cap) {
+          cap()
+          return hang()
+        }
+        if (asks) ({ commitsFor, engineMode, sent, headBefore } = asSeated())
         st.reserved += 1
-        o.say(`${pad}  ${label} could not be started; trying once more`)
       }
       if (!res.ok && !res.started && beside()) {
         const m = `"${label}" could not be started${beside()}`
