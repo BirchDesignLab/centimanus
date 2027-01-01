@@ -350,6 +350,17 @@ test('brief --on claude --fallback: the look says where the seat would go, now o
   assert.match(seats, /^limits in force: Claude .*; Codex /m)
   assert.doesNotMatch(later.notes.join('\n'), /has no room/)
   assert.notEqual((await lookAt(w, briefCommand, flags(w))).digest, later.digest)
+  // Another effort there since the look, or no fallback named: refused before a ping or a call.
+  const to = VENDORS.claude.models.fallback.brief
+  const was = to.effort
+  to.effort = 'low'
+  try {
+    assert.equal(await briefCommand([...argv, '--expect', later.digest]), 1, w.out.join('\n'))
+  } finally {
+    to.effort = was
+  }
+  assert.equal(await briefCommand([...flags(w), '--expect', later.digest]), 1, w.out.join('\n'))
+  assert.deepEqual(paid(w), [])
 
   keepClaudeLimits(w.r.data, limits(Date.now(), 95, 20))
   const now = await lookAt(w, briefCommand, argv)
