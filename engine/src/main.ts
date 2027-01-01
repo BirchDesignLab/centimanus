@@ -1179,7 +1179,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
     planned, says: [...(follows?.says ?? []), ...(own.says ?? [])],
-    seats: [...describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits }), ...(planned?.lines ?? [])],
+    seats: describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits }),
   }
 }
 
@@ -1205,7 +1205,7 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
     repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap + more,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
-    seats: [...(review ? [`cap: at most ${facts.cap + more} paid attempts in all, ${facts.cap} of the wave and ${more} of the review after it`] : []), ...p.seats], problems: c.reasons,
+    seats: [...(review ? [`cap: at most ${facts.cap + more} paid attempts in all, ${facts.cap} of the wave and ${more} of the review after it`] : []), ...c.fell.map((v) => `${VENDORS[v].name} has no room now: its seats go to the fallback for the whole run`), ...p.seats, ...(p.planned?.lines(c.fell) ?? [])], problems: c.reasons,
     notes: [...p.says, ...(own.then && !readList(dataDir()).problem ? [noteOf(dataDir(), p.spec.cwd)] : []), ...c.notes, ...(p.planned?.notes ?? []), ...c.fell.map((v) => `${VENDORS[v].name} has no room (${c[v]?.why}): its seats go to the fallback for the whole run`)],
     notChecked: p.spec.guard.ping ? [
       ...ping,
@@ -1245,7 +1245,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
   }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
-  if (!own.asked) for (const line of [...limits.problems, ...seats, ...(planned?.notes ?? [])]) say(line)
+  if (!own.asked) for (const line of [...limits.problems, ...seats, ...(planned?.lines([]) ?? []), ...(planned?.notes ?? [])]) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({ ...spec, signal: own.whole ? AbortSignal.any([stopper.signal, own.whole.signal]) : stopper.signal, strays: strays.strays })

@@ -273,3 +273,35 @@ test("a wave's next try keeps the command its first was launched with for the re
   assert.doesNotMatch(String(one), /--on/)
   assert.equal(two, one)
 })
+
+for (const [from, to] of [['claude', 'codex'], ['codex', 'claude']] as const) test(`the look names the reviewer as planned, and where the builder has no room now it says first who reviews then: ${from} builds`, async () => {
+  const [a, b] = [VENDORS[from].name, VENDORS[to].name]
+  const s = knownWave(undefined, from)
+  const look = async (...more: string[]): Promise<string[]> => {
+    s.said.length = 0
+    assert.equal(await waveCommand([...s.argv, ...more, '--show']), 0, text(s).slice(-3000))
+    return (JSON.parse(s.said.find((l) => l.startsWith('{')) as string) as { seats: string[] }).seats
+  }
+  const at = (seats: string[], start: string): number => {
+    const n = seats.findIndex((l) => l.startsWith(start))
+    assert.ok(n >= 0, `${start}\n${seats.join('\n')}`)
+    return n
+  }
+  const open = await look()
+  assert.ok(at(open, `as planned, the review of the whole branch, before its pull request into main: ${b} reviews, since ${a} builds here`) < at(open, `if ${a}'s seats went to ${b}, ${b} reviews a branch it built in`))
+  assert.doesNotMatch(open.join('\n'), /has no room now/)
+
+  if (from === 'claude') keepClaudeLimits(s.data, farOff())
+  else seams.codexLimits = farOff
+  const full = await look()
+  assert.equal(full.filter((l) => l === `${a} has no room now: its seats go to the fallback for the whole run`).length, 1, full.join('\n'))
+  const now = at(full, `then the review of the whole branch, before its pull request into main: ${a} has no room now, so ${b} builds. Where it built every commit of the branch, ${a} reviews and ${b} fixes; else ${b} reviews, and the review is not independent`)
+  const then = at(full, `as planned, where ${a} builds: ${b} reviews, since ${a} builds here`)
+  assert.ok(now < then)
+  assert.match(full.slice(now, then).join('\n'), new RegExp(`reviewer.*: ${from} `))
+  assert.match(full.slice(now, then).join('\n'), new RegExp(`fixer.*: ${to} `))
+  assert.match(full.slice(then).join('\n'), new RegExp(`reviewer.*: ${to} `))
+  // One that was named reviews also what it built.
+  const named = await look('--review', to)
+  assert.match(String(named[at(named, 'then the review')]), new RegExp(`: ${a} has no room now, so ${b} builds and reviews: the review is not independent`))
+})

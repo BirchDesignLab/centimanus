@@ -218,7 +218,7 @@ export type Planned = {
   review: (Reviewer & { cap: number; script: string; plan: string; text: Buffer; copy: string; onto: string; instead: Reviewer | null; again: string }) | null
   reasons: string[] // what would stop it later, and so stops the launch now
   notes: string[]
-  lines: string[] // its seats, as a look and a start print them
+  lines: (fell: Vendor[]) => string[] // its seats, as a look and a start print them. `fell`: whose seats go to the fallback now
   facts: () => unknown // for the digest; the script is read anew each time
   changed: () => boolean // the kit's script is another one than as the wave was launched: it lies in the repo the wave works in
 }
@@ -229,7 +229,7 @@ export async function planReview(o: {
   signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
   shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }
 }): Promise<Planned> {
-  if (o.asked.by === 'none') return { review: null, reasons: [], notes: ['no one reviews the whole branch before its pull request is opened (--review none)'], lines: [], facts: () => 'none', changed: () => false }
+  if (o.asked.by === 'none') return { review: null, reasons: [], notes: ['no one reviews the whole branch before its pull request is opened (--review none)'], lines: () => [], facts: () => 'none', changed: () => false }
   const cap = o.asked.cap ?? REVIEW_CAP
   const problems: string[] = []
   const who = whoReviews(o.map, o.asked.by)
@@ -243,7 +243,7 @@ export async function planReview(o: {
   if (o.plan !== null && !text) problems.push(noPlan(o.plan))
   // With no branch to open it into there is no pull request either, so doing without the review is no way on there.
   const said = (): string[] => [...('problem' in place ? [`the review before the pull request: ${place.problem}`] : []), ...problems.map((p) => `the review before the pull request: ${p}. Or --review none, for none`)]
-  if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: [], facts: () => null, changed: () => false }
+  if ('problem' in who) return { review: null, reasons: said(), notes: [], lines: () => [], facts: () => null, changed: () => false }
 
   const reviewer = (w: Who): Reviewer => ({ ...w, seatMap: reviewSeats(w.by, w.builder), line: reviewLine({ repo: o.repo, plan: o.plan ?? '', on: w.by, then: 'pr' }) })
   const first = reviewer(who)
@@ -268,8 +268,14 @@ export async function planReview(o: {
   const dispatched = problem ? null : (await declaredDispatch(REVIEW, script, args)) ?? kitDispatch(REVIEW, script, args)
   const onto = 'problem' in place ? null : place.onto
   const seats = (map: SeatMap): string[] => describeSeats(map, { cap, from: 'file', dispatched, ...o.shown }).slice(1)
-  const lines = [
-    `then the review of the whole branch, before its pull request${onto ? ` into ${onto}` : ''}: ${who.why}${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`,
+  const head = `the review of the whole branch, before its pull request${onto ? ` into ${onto}` : ''}: `
+  const ends = `${own.includes(who.by) ? ' (--review none for none)' : ''}; cap: ${cap} paid attempts of its own`
+  const lines = (fell: Vendor[]): string[] => goes && fell.includes(who.builder) ? [
+    `then ${head}${builds} has no room now, so ${reviews} ${instead ? `builds. Where it built every commit of the branch, ${builds} reviews and ${reviews} fixes; else ${reviews} reviews, and the review is not independent` : 'builds and reviews: the review is not independent'}${ends}`,
+    ...(instead ? [...seats(instead.seatMap), `as planned, where ${builds} builds: ${who.why}`] : []),
+    ...seats(seatMap),
+  ] : [
+    `${goes ? 'as planned,' : 'then'} ${head}${who.why}${ends}`,
     ...seats(seatMap),
     ...(goes ? [`if ${builds}'s seats went to ${reviews}, ${reviews} reviews a branch it built in, and that is said: the review is not independent${instead ? `. But where it built every commit of the branch, ${builds} reviews and ${reviews} fixes:` : ''}`] : []),
     ...(instead ? seats(instead.seatMap) : []),
