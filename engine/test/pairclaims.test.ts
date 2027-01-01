@@ -2,6 +2,7 @@
 // git and real `node --test`, stand-ins for both vendors.
 
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { heldReason, readLock, lockFile, whoHolds } from '../src/checkout.ts'
@@ -68,21 +69,24 @@ test('a command that would not go leaves both folders held, each with why, and c
   const next = await pair({ after: r })
   assert.match(why(next.end), new RegExp(`${path.basename(r.args.folder)}: the checkout's lock was left by run ${r.runId}`))
 
+  // As git and the disk name a folder: the temporary one may be given by its short name.
+  const full = (f: string): string => fs.realpathSync.native(f)
   const out: string[] = []
   seams.say = (l) => void out.push(l)
   process.env.CENTIMANUS_DATA = r.w.data
   const clear = async (...argv: string[]): Promise<[number, string]> => {
     out.length = 0
-    return [await clearCommand(argv), out.join('\n')]
+    const code = await clearCommand(argv)
+    return [code, [r.w.dir, r.args.folder].reduceRight((l, f) => l.replaceAll(f, full(f)), out.join('\n'))]
   }
   const [code, said] = await clear(r.runId)
   assert.equal(code, 0)
-  assert.ok(said.startsWith(`run ${r.runId} holds ${r.w.dir}\n`), said)
-  assert.ok(said.includes(`it holds ${r.args.folder} too, on purpose: 1 process(es) the engine could not end may still be running`), said)
+  assert.ok(said.startsWith(`run ${r.runId} holds ${full(r.w.dir)}\n`), said)
+  assert.ok(said.includes(`it holds ${full(r.args.folder)} too, on purpose: 1 process(es) the engine could not end may still be running`), said)
   assert.deepEqual([(await holders(r)).every((h) => h !== null)], [true])
   const [gave, told] = await clear(r.runId, '--release')
   assert.deepEqual([gave, await holders(r)], [0, [null, null]], told)
-  assert.ok(told.includes(`Released ${r.args.folder}.\nReleased. Going again`), told)
+  assert.ok(told.includes(`Released ${full(r.args.folder)}.\nReleased. Going again`), told)
   assert.match((await clear(r.runId))[1], /no checkout is held by run/)
   sh(r.args.folder, 'status')
 })
