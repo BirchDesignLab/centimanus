@@ -344,8 +344,8 @@ export interface Run {
   source: RunSource
   // The run's own start, when its record has one: an engine run's first line. Null for a workflow run.
   openedAt: number | null
-  // How an engine run ended, by its last line: returned, threw, precondition, capped or interrupted.
-  // Null until it has, and for a workflow run.
+  // How an engine run ended, in its last line's own word: returned, threw, precondition, capped,
+  // interrupted, unkept, broke, or one this inbox does not know. Null until it has, and for a workflow run.
   how: string | null
   // Why the engine ended an engine run, in its own words: the reason of its end, when it gave one.
   // Null otherwise, and for a workflow run.

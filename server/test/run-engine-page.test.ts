@@ -229,14 +229,13 @@ test('every way the engine says a run ended has its own words, with and without 
   assert.equal(said('interrupted', 'first line\nsecond line'), 'The engine ended the run: first line.')
   assert.equal(said('interrupted', '\nsecond line'), 'The engine ended the run.')
   assert.equal(said('somethingnew'), 'The run ended in a way this inbox does not know.')
+  // A reason belongs to the engine's own end of a run. Beside any other way it changes nothing.
+  for (const how of ['returned', 'threw', 'precondition', 'capped', 'broke', 'unkept', 'somethingnew']) assert.equal(said(how, 'some reason'), said(how), how)
 })
 
 test('a long reason is cut at 200 characters with one full stop', () => {
   const line = sayNow(momentOf(endedAs('interrupted', 'x'.repeat(500))))[0]!
-  assert.ok(line.startsWith('The engine ended the run: x'), line)
-  assert.ok(line.endsWith('.') && !line.endsWith('..'), line)
-  assert.ok(line.length <= 'The engine ended the run: '.length + 201, String(line.length))
-  assert.ok(!line.includes('x'.repeat(201)))
+  assert.equal(line, `The engine ended the run: ${'x'.repeat(200)}.`)
 })
 
 const withUnended = (n: number, failed = false) => {
@@ -313,7 +312,8 @@ test('the readout of each agent that left a process says so, with or without ref
   // One that was refused nothing still says it.
   const m = momentOf(withUnended(2))
   const bare = m.agents.find((a) => a.unended && !readout(m, a)!.parts.some((p) => p.startsWith('refused')))
-  if (bare) assert.ok(readout(m, bare)!.parts.includes('its process may still be running'))
+  assert.ok(bare, 'one of the two was refused nothing')
+  assert.ok(readout(m, bare)!.parts.includes('its process may still be running'))
   assert.deepEqual(toLookAt(momentOf(withUnended(2))).items.filter((i) => i.includes('process')), ['Two agents left processes that may still be running.'])
   assert.deepEqual(toLookAt(momentOf(withUnended(1))).items.filter((i) => i.includes('process')), ['One agent left a process that may still be running.'])
 })

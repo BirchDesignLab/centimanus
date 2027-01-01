@@ -52,7 +52,7 @@ export interface EngineRunInput {
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
 // How the engine's way of ending reads as a run's status.
-const STATUS: Record<string, Run['status']> = {
+const STATUS: Record<string, NonNullable<Run['status']>> = {
   returned: 'completed',
   threw: 'failed',
   precondition: 'failed',
@@ -61,6 +61,8 @@ const STATUS: Record<string, Run['status']> = {
   unkept: 'failed',
   broke: 'failed',
 }
+// A way that is not known, or none, is a failure. Only the names above count, and not what every object has.
+const statusOf = (how: string | null): NonNullable<Run['status']> => (how !== null && Object.hasOwn(STATUS, how) ? STATUS[how]! : 'failed')
 
 const word = (v: unknown): string | null => (typeof v === 'string' && v ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null)
 
@@ -227,7 +229,7 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
   // A run may name itself in its first line (a brief does): that is the row's name, from the start. Else
   // the script's own name, known once the run has ended.
   const own = word(p.open?.name)
-  const wake: RunWake | null = closedAt === null ? null : { at: closedAt, status: STATUS[how ?? ''] ?? 'failed', name: p.root }
+  const wake: RunWake | null = closedAt === null ? null : { at: closedAt, status: statusOf(how), name: p.root }
 
   // A run's slices count from its own start; with none read yet, from its first agent's.
   const starts = p.attempts.map((a) => time(a.reserved))

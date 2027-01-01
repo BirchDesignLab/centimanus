@@ -487,6 +487,16 @@ test("a run's status follows how it ended, and one ended in a way not known, or 
   for (const [close, status] of want) assert.equal(endedWith(close).run.status, status, JSON.stringify(close))
 })
 
+// An object has these names without being given them: a plain look-up found them, and the ended run was drawn as running.
+test('a way to end that is the name of something every object has is not known either: the run has ended, and failed', () => {
+  const known = endedWith({ how: 'broke' }).run
+  for (const how of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+    const { run } = endedWith({ how })
+    assert.deepEqual([run.state, run.status, run.endedAt], ['ended', 'failed', known.endedAt], how)
+  }
+  assert.notEqual(known.endedAt, null)
+})
+
 test('endedWhy is the reason of the end, and null for an empty or no reason, and before the end in a cut', () => {
   const { run } = endedWith({ how: 'interrupted', reason: 'Claude has no room' })
   assert.equal(run.endedWhy, 'Claude has no room')
