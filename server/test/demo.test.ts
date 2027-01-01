@@ -123,10 +123,14 @@ async function controls(port: number): Promise<void> {
   assert.equal(row?.engine?.then, 'pr')
   const who = (await post('/api/go/look', { what: { step: { ...tide, id: 'sync' }, review: true } })) as { ok: boolean; asks?: string }
   assert.deepEqual([who.ok, who.asks], [false, 'on'], 'who built it cannot be told here, so the page asks who reviews it')
-  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true, on: 'codex' }, 8, 'pr'], [{ run: 'en_demothen00000001', cap: 4, push: true, of: { ...tide, id: 'export' } }, 4, 'pr']] as const) {
+  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true, on: 'codex' }, 8, 'pr'], [{ run: 'en_demothen00000001', cap: 4, push: true, of: { ...tide, id: 'export' } }, 12, 'pr']] as const) {
     const look = await post('/api/go/look', { what })
     assert.ok(look.ticket, JSON.stringify(look))
     assert.deepEqual(look.look?.dest?.pull, 'mend' in what ? { number: 21, head: 'a1b2c3d4e5'.repeat(4) } : null)
+    // A wave's pull request has a review before it, a second run: who makes it and its own cap are in the one yes, as in the engine's look.
+    const seats = look.look?.seats.join('\n') ?? ''
+    if ('run' in what) assert.match(seats, /^cap: at most 12 paid attempts in all, 4 of the wave and 8 of the review after it\n.*claude.*\nthen the review of the whole branch, before its pull request into main: Codex reviews, since Claude builds here; cap: 8 paid attempts of its own\n.*codex gpt/s)
+    else assert.doesNotMatch(seats, /then the review/)
     assert.deepEqual([look.look?.cap, look.look?.then, 'mend' in what === (look.look?.brief ?? '').includes('the evening tide')], [cap, then, true])
     assert.match((await post('/api/go/start', { key: 'x', ticket: look.ticket })).error ?? '', /not the key/)
   }

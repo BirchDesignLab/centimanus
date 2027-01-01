@@ -81,12 +81,17 @@ export function writeStoppedRuns(data, now) {
 }
 
 const valueOf = (args, flag) => (args.includes(flag) ? args[args.lastIndexOf(flag) + 1] : null)
+// The run that is gone on from, and whether it is a wave's.
+const regOf = (data, run) => JSON.parse(fs.readFileSync(path.join(data, 'engine-runs', `${path.basename(run)}.json`), 'utf8'))
+const isWave = (args, data) => args[0] === 'wave' || (args[0] === 'continue' && JSON.parse(fs.readFileSync(path.join(regOf(data, args[1]).runDir, 'journal.jsonl'), 'utf8').split('\n')[0]).script === 'sdd-wave.js')
+// The cap of the review that comes before a wave's pull request.
+const REVIEW = 8
 const digestOf = (args) => crypto.createHash('sha256').update(JSON.stringify(args)).digest('hex')
 
 // What the command would start, from its arguments alone.
 function launchOf(args, data) {
   const going = args[0] === 'continue'
-  const repo = going ? JSON.parse(fs.readFileSync(path.join(data, 'engine-runs', `${path.basename(args[1])}.json`), 'utf8')).repo : valueOf(args, '--repo')
+  const repo = going ? regOf(data, args[1]).repo : valueOf(args, '--repo')
   const on = going || args[0] === 'wave' ? 'claude' : valueOf(args, '--on')
   const cap = Number(valueOf(args, '--cap') ?? 8)
   const model = valueOf(args, '--model') ?? (on === 'codex' ? 'gpt-6.3-astra' : 'sonnet')
@@ -95,15 +100,21 @@ function launchOf(args, data) {
 
 function look(args, data) {
   const l = launchOf(args, data)
-  const seat = l.on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
+  const seatOf = (on) => on === 'codex' ? `sandbox workspace-write, no web search` : `permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep`
+  const reviewed = l.then === 'pr' && isWave(args, data)
   return {
-    digest: digestOf(args), title: l.title, name: args[0] === 'wave' ? (valueOf(args, '--name') ?? `w${Date.now().toString(36)}`) : null, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-|^tide-log-/, ''), head: HEAD, cap: l.cap,
+    digest: digestOf(args), title: l.title, name: args[0] === 'wave' ? (valueOf(args, '--name') ?? `w${Date.now().toString(36)}`) : null, repo: l.repo, branch: path.basename(l.repo).replace(/^harbor-site-|^field-kit-|^tide-log-/, ''), head: HEAD, cap: l.cap + (reviewed ? REVIEW : 0),
     follows: l.going ? { run: args[1], answered: 1 } : null, then: l.then, wait: args.includes('--wait'),
-    seats: [`every label: ${l.on} ${l.model}/${l.effort}, ${seat}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)'],
+    // As the engine says it: a wave's review is a second run, and one yes covers both.
+    seats: [
+      ...(reviewed ? [`cap: at most ${l.cap + REVIEW} paid attempts in all, ${l.cap} of the wave and ${REVIEW} of the review after it`] : []),
+      `every label: ${l.on} ${l.model}/${l.effort}, ${seatOf(l.on)}, lean context`, 'limits in force: five-hour 90 (default), weekly 90 (default)',
+      ...(reviewed ? [`then the review of the whole branch, before its pull request into main: Codex reviews, since Claude builds here; cap: ${REVIEW} paid attempts of its own`, `reviewer: codex gpt-6.3-astra/high, ${seatOf('codex')}, lean context`] : []),
+    ],
     problems: args.some((a) => a.includes('sync-2')) ? ['the tree is not clean: 2 files are changed in it. Commit or put them away first'] : [],
     notes: ['A demo: nothing real is started, and nothing is paid for'],
     notChecked: l.on === 'claude' ? ["Claude's figures are 71 min old: the start first makes one small paid Haiku call for newer ones, not counted in the cap, and goes by what they show"] : [],
-    room: [{ vendor: l.on, ok: true, why: null, until: null }],
+    room: [...new Set([l.on, ...(reviewed ? ['codex'] : [])])].map((vendor) => ({ vendor, ok: true, why: null, until: null })),
   }
 }
 

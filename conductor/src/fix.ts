@@ -226,12 +226,12 @@ export function fix(argv: string[], io: Io): number {
   const digest = createHash('sha256').update(body).digest('hex')
   const file = path.join(io.env.data, 'briefs', `${kept.id}-${`${program.name}-${step.id}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80)}-${digest.slice(0, 12)}-fix.md`).replace(/\\/g, '/')
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  try {
-    fs.writeFileSync(file, body, { flag: 'wx' })
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-    if (fs.readFileSync(file, 'utf8') !== body) return wrong(`${file} is there with other words. It was left as it is, and no command is printed: move it away and ask again`)
-  }
+  if (!fs.existsSync(file)) {
+    // Whole or not at all: one that ends in the middle leaves no file of this name, and the next one makes it.
+    const part = `${file}.${process.pid}.part`
+    fs.writeFileSync(part, body)
+    fs.renameSync(part, file)
+  } else if (fs.readFileSync(file, 'utf8') !== body) return wrong(`${file} is there with other words. It was left as it is, and no command is printed: move it away and ask again`)
 
   const none = jobless(standing, pr.url)
   const pull = `git -C ${at} pull --ff-only origin ${branch}`

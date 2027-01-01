@@ -150,9 +150,10 @@ export function mendOf(o: Of): Mend | null {
  * part only is none of the branch.
  *
  * The questions, in this order, and the first that stands against it is the answer. Who holds the step, and whether the
- * rulings it needs are made. Whose the pull request is that is open. Whether its wave is complete, and whether a later run is settled. Which commit the branch is at. What the newest review says of that very
- * commit: what it left, or whether its approval holds. Only then where the pull request is, since what settles that is a
- * push, and nothing is pushed that a review left open. Last, that the commit is approved already.
+ * rulings it needs are made. Whose the pull request is that is open. Whether its wave is complete, and whether a later
+ * run is settled. Which commit the branch is at. What the newest review says of that very commit: what it left, or whether
+ * its approval holds. Only then where the pull request is, since what settles that is a push, and nothing is pushed that a
+ * review left open. Last, that the commit is approved already.
  */
 export function reviewOf(o: Of): ReviewBranch | null {
   const { step, program, state, runs, against, rulings, place, tip } = o

@@ -268,6 +268,37 @@ test('fix: a file that is there with other words is refused and stays as it is; 
   assert.match(got.err, /-fix\.md is there with other words\. It was left as it is, and no command is printed/)
 })
 
+test('fix: one that ends between keeping the brief and writing its file, or in the middle of that, names no command; the next one makes the brief whole, of the same version', (t) => {
+  const real = fs.writeFileSync
+  t.after(() => void (fs.writeFileSync = real))
+  for (const half of [false, true]) {
+    for (const how of [[], ['--json']]) {
+      const w = world()
+      // The process is gone as it writes the brief: nothing of it, or the first half.
+      fs.writeFileSync = ((file: string, text: string, o?: object) => {
+        if (!slash(String(file)).includes('/briefs/')) return real(file, text, o)
+        if (half) real(file, text.slice(0, text.length / 2), o)
+        throw new Error('it was ended')
+      }) as typeof fs.writeFileSync
+      let out = ''
+      assert.throws(() => (out = w.cli('fix', 'site', 'A', ...how).out), /it was ended/)
+      fs.writeFileSync = real
+      assert.equal(out, '', 'no command, and nothing a page could start')
+      assert.deepEqual(w.briefs().filter((f) => f.endsWith('-fix.md')), [], 'no file of its name with half of the words')
+      const db = open(path.join(w.root, 'records.db'))
+      const kept = get(db, { project: 'app', kind: 'brief', name: 'site/A/fix' })
+      db.close()
+      const head = kept?.form === 'versioned' ? kept.heads[0] : undefined
+      assert.ok(head, 'the record was kept')
+      const again = w.cli('fix', 'site', 'A', '--json')
+      assert.equal(again.code, 0, again.err + again.out)
+      const made = JSON.parse(again.out) as Extract<FixJson, { ok: true }>
+      assert.deepEqual([made.version, made.brief, fs.readFileSync(made.file, 'utf8')], [head.id, head.body, head.body])
+      assert.equal(createHash('sha256').update(fs.readFileSync(made.file)).digest('hex'), made.digest)
+    }
+  }
+})
+
 test('fix: the brief says which pull request, branch and base, what failed, the end of each log, and what to do', () => {
   const w = world({ logs: (job) => line(`job ${job} says no`) + line('\u001b[31mred\u001b[0m\u0007') })
   w.cli('fix', 'site', 'A')
