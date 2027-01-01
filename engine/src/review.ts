@@ -146,16 +146,24 @@ export function whoReviews(map: SeatMap, named: Vendor | null): Who | { problem:
 // ---------- on what ----------
 export type Place = { branch: string; onto: string; base: string }
 
-// The branch checked out, the one of origin a pull request would go into (its default), and where they part.
+// The branch of origin a pull request would go into: its default.
+function intoOf(cwd: string): { onto: string } | { problem: string } {
+  const said = git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
+  if (!said.ok || !said.out) return { problem: `the branch a pull request would go into cannot be told, since origin's default branch is not known here. Set it: git -C "${cwd}" remote set-head origin --auto` }
+  return { onto: said.out.replace(/^origin\//, '') }
+}
+
+// The branch checked out, the one a pull request would go into, and where they part.
 export function placeOf(cwd: string): Place | { problem: string } {
   const branch = git(cwd, ['branch', '--show-current']).out
   if (!branch) return { problem: `no branch is checked out in ${cwd}, so there is none to review or push` }
-  const said = git(cwd, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'])
-  if (!said.ok || !said.out) return { problem: `the branch a pull request would go into cannot be told, since origin's default branch is not known here. Set it: git -C "${cwd}" remote set-head origin --auto` }
-  if (said.out === `origin/${branch}`) return { problem: `${branch} is checked out, which is the branch a pull request would go into: nothing is reviewed or pushed from it` }
-  const base = git(cwd, ['merge-base', said.out, 'HEAD'])
-  if (!base.ok || !base.out) return { problem: `${branch} and ${said.out} have no commit in common here. Bring it up to date: git -C "${cwd}" fetch origin` }
-  return { branch, onto: said.out.replace(/^origin\//, ''), base: base.out }
+  const into = intoOf(cwd)
+  if ('problem' in into) return into
+  const { onto } = into
+  if (onto === branch) return { problem: `${branch} is checked out, which is the branch a pull request would go into: nothing is reviewed or pushed from it` }
+  const base = git(cwd, ['merge-base', `origin/${onto}`, 'HEAD'])
+  if (!base.ok || !base.out) return { problem: `${branch} and origin/${onto} have no commit in common here. Bring it up to date: git -C "${cwd}" fetch origin` }
+  return { branch, onto, base: base.out }
 }
 
 // Why a branch may not go out into `onto`, the branch that the look named: by `now`, its pull request would go
@@ -224,17 +232,19 @@ export type Planned = {
 }
 
 // `map`, `script`, `args`, `runDir`: the wave's own. `options`: the run's options the review is started with too.
+// `seatsOnly`: its branch may not be there yet, so it is not asked for, and no vendor is asked anything.
 export async function planReview(o: {
   asked: Asked; map: SeatMap; script: string; args: unknown; plan: string | null; runDir: string; repo: string; options: Record<string, unknown>
   signIn: (v: Vendor) => Promise<SignIn>; noRoom: (v: Vendor) => string | null
-  shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }
+  shown: { lean: boolean; permissionMode?: string; limits: LimitsRead }; seatsOnly?: boolean
 }): Promise<Planned> {
-  if (o.asked.by === 'none') return { review: null, reasons: [], notes: ['no one reviews the whole branch before its pull request is opened (--review none)'], lines: () => [], facts: () => 'none', changed: () => false }
+  if (o.asked.by === 'none') return { review: null, reasons: [], notes: [], lines: () => ['no one reviews the whole branch before its pull request is opened (--review none)'], facts: () => 'none', changed: () => false }
   const cap = o.asked.cap ?? REVIEW_CAP
   const problems: string[] = []
   const who = whoReviews(o.map, o.asked.by)
   if ('problem' in who) problems.push(who.problem)
-  const place = placeOf(o.repo)
+  const into = o.seatsOnly ? intoOf(o.repo) : placeOf(o.repo)
+  const place = 'problem' in into ? into : { branch: '', base: '', ...into }
   const { script, problem } = scriptIn(path.dirname(o.script))
   if (problem) problems.push(problem)
   if (o.plan === null) problems.push('the run before kept no plan, which a review reads: name it with --plan <plan.md>')
@@ -256,7 +266,7 @@ export async function planReview(o: {
   // A vendor the wave has a seat for is checked with the wave, but for one whose seats may go to a fallback:
   // the wave then does without it, and its review does not.
   const own = vendorsIn(seatMap).filter((v) => !vendorsIn(o.map).includes(v) || fallbackOf(o.map, v))
-  for (const v of own) {
+  for (const v of o.seatsOnly ? [] : own) {
     const state = await o.signIn(v)
     if (!isSignedIn(state)) problems.push(signInRefusal(v, state))
     else {

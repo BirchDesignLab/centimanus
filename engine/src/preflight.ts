@@ -17,7 +17,7 @@ import { git, landing, nearest, realOf, within } from './paths.ts'
 import { ruleFor } from './runtime.ts'
 import type { Fallback, SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
-import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
+import { ROOM_DEFAULTS, admit, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignIn, SignInOptions } from './seats/room.ts'
 import { MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from './seats/vendors.ts'
@@ -79,6 +79,7 @@ export type Checked = {
   roomRefused?: Array<{ vendor: Vendor; until: number | null }>
   fallback: boolean // a vendor's seats went to the named fallback
   fell: Vendor[] // and whose they were
+  unready: Vendor[] // may get seats later in the run, and no call could be made there now
   sameVendor: boolean // after settling, every seat is one vendor's
   marks: string[] // folders whose added files are marked at the run's end, relative to the top
 }
@@ -455,6 +456,31 @@ export async function canRun(seat: string, cwd: string, g: Guard): Promise<{ why
   return isSignedIn(state) ? { why: null, state } : { why: signInRefusal(seat, state) }
 }
 
+// Whether a vendor has room for a launch with this map now: by its own limits, which are the default, then
+// limits.json, then what the map names.
+export function roomNow(vendor: Vendor, limits: Limits | null, map: SeatMap, data: string, now: number): Room {
+  const s: NonNullable<SeatMap['codex']> = map[vendor] ?? {}
+  const f = inForce(readLimits(limitsFile(data))[vendor], s)
+  const origin = { vendor, from: f.from }
+  return isLive(vendor) ? codexRoom(limits, now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, origin) : claudeRoom(limits, now, f.budget, origin)
+}
+
+// The same for one call of that launch, which the run asks before each: what a call is allowed is left too. Else it
+// would start and then wait. The calls that are out now are not counted, since they come back. Where the reset is
+// further off than a run waits, a vendor's seats go to the fallback that the map names, so that is no reason where the
+// other one has room for it. It has none where it cannot be called (`unready`).
+export function roomForCall(vendor: Vendor, figures: (v: Vendor) => Limits | null, map: SeatMap, data: string, now: number, longest: number, unready: Vendor[] = []): Room {
+  const limits = figures(vendor)
+  const room = roomNow(vendor, limits, map, data, now)
+  if (!room.ok) return room
+  const f = inForce(readLimits(limitsFile(data))[vendor], map[vendor])
+  const a = admit(VENDORS[vendor].name, limits, 0, now, f.budget, { vendor, from: f.from })
+  if (a.ok) return room
+  const to = a.until !== null && a.until - now > longest && !changedOn(map, vendor) ? fallbackOf(map, vendor) : undefined
+  if (to && isVendor(to.seat) && !unready.includes(to.seat) && roomForCall(to.seat, figures, swapSeats(map, vendor, to), data, now, longest).ok) return room
+  return { ...room, ok: false, why: a.why, plain: a.plain, fix: a.fix, ...(a.until === null ? {} : { until: a.until }) }
+}
+
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
@@ -476,13 +502,8 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   // then the launch waits or is refused.
   const settle = (vendor: Vendor): void => {
     const { name } = VENDORS[vendor]
-    // The same limits the run's budget takes: the default, then limits.json, then this seat map.
-    const f = inForce(readLimits(limitsFile(g.data))[vendor], seatMap[vendor])
-    const origin = { vendor, from: f.from }
     const live = isLive(vendor)
-    const room = live
-      ? codexRoom(windows[vendor](), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: seatMap[vendor]?.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, origin)
-      : claudeRoom(windows[vendor](), now, f.budget, origin)
+    const room = roomNow(vendor, windows[vendor](), seatMap, g.data, now)
     rooms[vendor] = room
     if (room.ok || ownFallback(o.seatMap, vendor)) return
     const to = fallbackOf(seatMap, vendor)
@@ -642,12 +663,15 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   }
   // One that may get seats later in the run is looked at now, and what is wrong is said: it is asked again when
   // it gets them (runtime.ts). A Claude seat asks by itself as its call is made (main.ts).
+  const unready: Vendor[] = []
   for (const vendor of VENDOR_NAMES.filter((v) => isLive(v) && !rooms[v] && vendorsIn(seatMap).some((x) => fallbackOf(seatMap, x)?.seat === v))) {
     const { why } = await canRun(vendor, o.cwd, g)
-    if (why) notes.push(`the fallback goes to ${VENDORS[vendor].name}, and no call could be made there now: ${why}`)
+    if (!why) continue
+    unready.push(vendor)
+    notes.push(`the fallback goes to ${VENDORS[vendor].name}, and no call could be made there now: ${why}`)
   }
   const sameVendor = new Set(rulesOf(seatMap).map(([, r]) => r.seat)).size === 1
-  return { reasons, notes, top, head, branch, seatMap, codex: rooms.codex ?? null, claude: rooms.claude ?? null, fallback: fell.length > 0, fell, sameVendor, marks, roomRefused }
+  return { reasons, notes, top, head, branch, seatMap, codex: rooms.codex ?? null, claude: rooms.claude ?? null, fallback: fell.length > 0, fell, unready, sameVendor, marks, roomRefused }
 }
 
 export type Added = { path: string; mark: 'work' | 'scripts' | null }

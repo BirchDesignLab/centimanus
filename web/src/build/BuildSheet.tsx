@@ -4,10 +4,12 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { WorkProgramRow, WorkView } from '../../../server/src/types.ts'
 import { clock } from '../time.ts'
+import { Ahead, goToAhead } from './Ahead.tsx'
+import { useAhead } from './aheadStore.ts'
 import { BuildDetail } from './BuildDetail.tsx'
 import type { Rows } from './BuildDetail.tsx'
 import { lay } from './plan.ts'
-import { doneWords, freeWords, itemKey, itemTitle, looksOf, notes, pickOf, sentence, sinceWords, staleOf, stepName, unsureWords } from './words.ts'
+import { aheadOf, doneWords, freeWords, itemKey, itemTitle, looksOf, notes, pickOf, sentence, sinceWords, staleOf, stepName, stopWaits, unsureWords } from './words.ts'
 import type { BuildName, Held, Is, Look, Stale } from './words.ts'
 import './build.css'
 
@@ -20,6 +22,8 @@ const useNarrow = (): boolean =>
       return () => q.removeEventListener('change', changed)
     },
     () => window.matchMedia(NARROW).matches,
+    // Drawn with no window, as a test does.
+    () => false,
   )
 
 // A shape for each state, so that none is told by color alone.
@@ -96,7 +100,7 @@ export function BuildSheet({ build, row, held, reading, now, rows, onRead, onBac
         </button>
       </header>
       {answer?.known ? (
-        <Read view={answer.view} stale={staleOf(held as Held)} now={now} rows={rows} onChanged={onRead} />
+        <Read view={answer.view} build={build} stale={staleOf(held as Held)} now={now} rows={rows} onChanged={onRead} />
       ) : (
         <>
           {row?.trouble && !answer && <p className="build__away">{row.trouble.why}</p>}
@@ -108,13 +112,14 @@ export function BuildSheet({ build, row, held, reading, now, rows, onRead, onBac
           ) : (
             <p className="build__unread">{held?.away != null ? 'Nothing of this build is known.' : 'Reading. This asks GitHub and can take a few seconds.'}</p>
           )}
+          <Ahead view={null} build={build} stale={null} now={now} onChanged={onRead} />
         </>
       )}
     </article>
   )
 }
 
-function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }) {
+function Read({ view, build, stale, now, rows, onChanged }: { view: WorkView; build: BuildName; stale: Stale | null; now: number; rows: Rows; onChanged: () => void }) {
   const [chosen, setChosen] = useState<string | null>(null)
   const pick = pickOf(view, chosen)
   // What is shown as chosen stays chosen over the next reading.
@@ -123,7 +128,10 @@ function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: St
   }, [pick, chosen])
   const narrow = useNarrow()
   const looks = looksOf(view, stale)
-  const said = sentence(view, new Set(), stale)
+  // A go-ahead that stopped waits on you like the rest here.
+  const last = aheadOf(useAhead().ahead, build)
+  const stopped = last !== null && stopWaits(last, view)
+  const said = sentence(view, new Set(), stale, stopped ? 1 : 0)
   const detail = useRef<HTMLDivElement>(null)
   const goTo = useRef(false)
   useEffect(() => {
@@ -159,10 +167,18 @@ function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: St
       </p>
       {said.under && <p className="build__under">{said.under}</p>}
 
-      {(view.waiting.items.length > 0 || view.waiting.unsure.length > 0) && (
+      {(stopped || view.waiting.items.length > 0 || view.waiting.unsure.length > 0) && (
         <section className="build__waiting">
           <h2 className="caps">Waiting on you</h2>
           <ul>
+            {stopped && (
+              <li>
+                <button type="button" onClick={() => goToAhead(build)}>
+                  <span className="build__entry">The go-ahead stopped</span>
+                  <span className="build__sub">{last.ended?.step ? `${last.ended.step} · ` : ''}Give a new one for the rest, or start them by hand</span>
+                </button>
+              </li>
+            )}
             {view.waiting.items.map((w) => {
               const step = w.step === null ? undefined : view.steps.find((s) => s.step === w.step)
               const to = step ? `step:${step.step}` : `item:${itemKey(w)}`
@@ -191,6 +207,8 @@ function Read({ view, stale, now, rows, onChanged }: { view: WorkView; stale: St
           )}
         </section>
       )}
+
+      <Ahead view={view} build={build} stale={stale} now={now} onChanged={onChanged} />
 
       {narrow ? (
         <>

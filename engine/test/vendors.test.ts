@@ -658,7 +658,7 @@ for (const [name, c] of Object.entries(COMMANDS)) test(`a whole brief, from its 
   try {
     const got = await withHome(async () => ({ exit: await briefCommand(['b.md', '--repo', r.dir, '--cap', '3', ...c.flags]), said: said.map((l) => (l.startsWith('{') ? JSON.parse(l) as unknown : l)), programs }))
     const names = { [r.dir]: '<repo>', [r.data]: '<data>', [r.head]: '<head>', [r.head.slice(0, 12)]: '<head>' }
-    const text = JSON.stringify(scrubbed(got, names)).replace(new RegExp(SESSION, 'g'), '<session>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>').replace(/en_[0-9a-z]{12,}/g, '<run id>').replace(/\b\d+(\.\d+)?s\b/g, '<n>s').replace(/[0-9a-f]{64}\.[0-9a-f]+/, '<digest>')
+    const text = JSON.stringify(scrubbed(got, names)).replace(new RegExp(SESSION, 'g'), '<session>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>').replace(/en_[0-9a-z]{12,}/g, '<run id>').replace(/\b\d+(\.\d+)?s\b/g, '<n>s').replace(/[0-9a-f]{64}\.[0-9a-f]+/, '<digest>').replace(/"until":\d+/g, '"until":"<time>"')
     holds('commands', JSON.parse(text), name)
   } finally {
     if (was === undefined) delete process.env.CENTIMANUS_DATA

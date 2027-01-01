@@ -27,7 +27,7 @@ import type { With } from './build-fixtures.ts'
 const KEY = 'k'.repeat(32)
 const DIGEST = `${'a'.repeat(64)}.${'b'.repeat(44)}`
 const RUN = 'en_abcdefgh00000001'
-const LOOK = { digest: DIGEST, title: 'Say hello', name: 'Say hello', repo: 'C:\\work\\example-b-a', branch: 'b-a', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex'], problems: [], notes: [], notChecked: ['a ping'] }
+const LOOK = { digest: DIGEST, title: 'Say hello', name: 'Say hello', repo: 'C:\\work\\example-b-a', branch: 'b-a', head: 'c'.repeat(40), cap: 3, follows: null, then: null, wait: false, seats: ['every label: codex'], problems: [], notes: [], notChecked: ['a ping'], room: [] }
 const FOLDER = { folder: 'C:\\work\\example-b-a', made: true, branch: 'b-a', head: 'c'.repeat(40), from: 'origin/main' }
 const PLAN = { folder: { stdout: FOLDER }, show: { stdout: LOOK }, start: { id: RUN }, stop: { stdout: 'taken\n' }, clear: { stdout: `${liveness({ owner: null } as ClearReport)}\nwhat it left\n` } }
 
@@ -231,7 +231,7 @@ test('a folder that cannot be made ends the look with the engine\'s words, and s
   assert.equal(b.calls().length, 1)
   b.plan({ ...PLAN, show: { code: 2, stderr: 'the kit is not installed: name it with CENTIMANUS_KIT\n' } })
   no(await b.look(), /name it with CENTIMANUS_KIT/)
-  for (const stdout of ['nonsense', 'null', { ...LOOK, digest: '' }, { ...LOOK, cap: '3' }, { ...LOOK, problems: 'none' }, { ...LOOK, seats: [7] }]) {
+  for (const stdout of ['nonsense', 'null', { ...LOOK, digest: '' }, { ...LOOK, cap: '3' }, { ...LOOK, problems: 'none' }, { ...LOOK, seats: [7] }, { ...LOOK, room: undefined }, { ...LOOK, room: [{ vendor: 'codex', ok: 'yes', why: null, until: null }] }, { ...LOOK, room: [{ vendor: 'codex', ok: false, why: null }] }]) {
     b.plan({ ...PLAN, show: { stdout } })
     no(await b.look(), /could not be read/)
   }
@@ -337,6 +337,80 @@ test('a run is gone on from as it is, or with each decision: no shell, and the e
   assert.deepEqual(said.filter((x) => x !== '--decide').map(decisionIn), DECISIONS)
   assert.ok((await b.start(ticket)).ok)
   assert.deepEqual(b.starts()[0]?.slice(0, 8), ['continue', RUN, ...said, '--cap', '2'])
+})
+
+test('each step says the start it would have, and nothing is started from that: only from a clear `dispatch`', async (t) => {
+  const b = bench(t)
+  const ticket = await b.ticket()
+  const had = b.calls().length
+  const two = [step('a', [], { on: 'codex', cap: 3, brief: 'C:/briefs/a.md' }), step('b', ['merged:a'], { on: 'codex', cap: 3, brief: 'C:/briefs/b.md' })]
+  const cases: [string, With][] = [
+    ['a', { ...STEPS, held: { a: 'lane two' } }],
+    ['a', { ...STEPS, runs: { a: [run(RUN)] } }],
+    ['b', { steps: two }],
+  ]
+  for (const [id, now] of cases) {
+    const s = viewWith(now).steps.find((x) => x.step === id)
+    assert.deepEqual([s?.dispatch.answer, s?.launch?.missing], ['withheld', []], 'withheld, with a launch that leaves out nothing')
+    b.build(now)
+    no(await b.look({ step: { ...WHAT.step, id } }), /not clear to start/)
+    assert.equal(b.calls().length, had)
+  }
+  b.build({ ...STEPS, held: { a: 'lane two' } })
+  no(await b.start(ticket), /not clear to start/)
+  assert.equal(b.calls().length, had)
+})
+
+// ---------- the way in for a start without a click (ahead.ts) ----------
+
+test('what is asked beside the look and the go can only refuse them, on the very answer they go by, and before anything is run', async (t) => {
+  const b = bench(t)
+  const { way } = b.go
+  const asked: WorkProgramAnswer[] = []
+  no(await way.lookAt(WHAT, { ask: (a) => (asked.push(a), 'not now') }), /^not now$/)
+  assert.deepEqual([asked.length, b.seen.reads, b.calls()], [1, 1, []])
+  const l = await way.lookAt(WHAT, { ask: () => null })
+  assert.ok(l.ok && l.ticket)
+  let told = 0
+  no(await way.startOf(l.ticket, { ask: () => 'not now', out: () => void told++ }), /^not now$/)
+  assert.deepEqual([b.starts().length, told], [0, 0])
+  no(await way.startOf(l.ticket), /no longer/)
+  // A yes of it takes nothing away from what is asked anyway.
+  b.build({ ...STEPS, held: { a: 'lane two' } })
+  no(await way.lookAt(WHAT, { ask: () => null }), /lane two says they hold it/)
+  b.build(STEPS)
+  const again = await way.lookAt(WHAT)
+  assert.ok(again.ok && again.ticket)
+  const out: number[] = []
+  assert.deepEqual(await way.startOf(again.ticket, { out: (s) => void out.push(s.pid) }), { ok: true, run: RUN })
+  assert.equal(out.length, 1)
+})
+
+test('it waits for a look and a go of a person\'s, and they are told to wait for it', async (t) => {
+  const b = bench(t)
+  const { way } = b.go
+  const said: string[] = []
+  const person = b.look()
+  await new Promise((r) => setTimeout(r, 0))
+  let done = (): void => {}
+  const first = way.turn(async () => {
+    said.push('the first')
+    await new Promise<void>((r) => (done = r))
+  })
+  const second = way.turn(async () => void said.push('the second'))
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(said, [], 'the look of a person is on its way')
+  const l = await person
+  assert.ok(l.ok && l.ticket)
+  await new Promise((r) => setTimeout(r, 0))
+  assert.deepEqual(said, ['the first'])
+  no(await b.look(), /another one is on its way/)
+  no(await b.start(l.ticket), /another one is on its way/)
+  assert.ok((await b.go.stop({ key: KEY, run: RUN })).ok, 'a stop waits for nothing')
+  done()
+  await Promise.all([first, second])
+  assert.deepEqual(said, ['the first', 'the second'])
+  assert.ok((await b.start(l.ticket)).ok, 'and their ticket is still good')
 })
 
 // ---------- every way through, held to the same ----------

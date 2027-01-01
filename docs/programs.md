@@ -46,6 +46,12 @@ Look for the reason next to each step. The notes can become eligible once both d
 
 The inbox [draws the same states](../web/README.md#builds) for the programs in the machine's own records. It does not read this lab's `--db` file.
 
+## Let a build run until it needs you
+
+A step can be started from [the build's sheet](../web/README.md#builds) one at a time, or several with one yes. Open **Run until it needs me**, choose the steps, say how many paid calls all of them may make and for how many hours, and look first. The look names who would be paid for each step and makes nothing. After **Go ahead** each step is started when it becomes clear. You merge each pull request, and the next steps go on after it. At anything else that is yours to decide it stops and says why. A pull request may show two minutes late before it does.
+
+It is **paid**, and there is no click for each start. It goes on only while the inbox runs, and a new start of the inbox ends it. There is one at a time, also for two inboxes over one data folder. A step with no `then`, or with `then: push`, opens no pull request, so it stops there. For a step with no `then` you can tick the box that opens one. [What stops it](../server/README.md#run-until-it-needs-me).
+
 ## Turn a plan into a program
 
 A plan that you approved can say its own steps, in one table under a heading `Steps` ([the form](../conductor/README.md#a-plan-becomes-a-program)). In the inbox, open **Add a plan** under Builds, paste the full path of the plan's file, name the program, and for a new one unfold the rest and give the repository. **Look first** shows the steps and keeps nothing. **Keep** makes the program and opens it. It needs a [paired browser](../web/README.md#the-wire), and it starts nothing. In a terminal the same is `npm run conduct -- plan <program> <plan.md> --repo <dir>`, with `--show` for the look.

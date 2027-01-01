@@ -55,16 +55,16 @@ function statementsIn(db: DatabaseSync, project: string, program: Program): Know
   }
 }
 
-type Kept = Pick<Input, 'project' | 'program' | 'problem' | 'statements'> & Pick<Input['facts'], 'rulings' | 'done'>
+type Kept = Pick<Input, 'project' | 'program' | 'version' | 'problem' | 'statements'> & Pick<Input['facts'], 'rulings' | 'done'>
 
 // All that is wanted of the records file, in one short read, or the refusal.
 function keptIn(file: string, name: string, only: string | undefined): Kept | string {
   const got = readRecords(file, (db): Kept | string => {
     try {
-      const { project, program } = findProgram(db, name, only)
+      const { project, program, id } = findProgram(db, name, only)
       const kept = get(db, { project, kind: PROGRAM_KIND, name })
       const split = kept?.form === 'versioned' && kept.split
-      return { project, program, problem: split ? splitText(name) : null, statements: statementsIn(db, project, program), rulings: rulings(known(db), project), done: saidDone(known(db), project, program) }
+      return { project, program, version: id, problem: split ? splitText(name) : null, statements: statementsIn(db, project, program), rulings: rulings(known(db), project), done: saidDone(known(db), project, program) }
     } catch (e) {
       if (e instanceof Usage) return e.message
       throw e
@@ -97,6 +97,7 @@ export function readWork(name: string, only: string | undefined, env: Env, now: 
   return viewOf({
     project,
     program,
+    version: late.version,
     problem: changed ?? late.problem,
     // The server names its file always and is told another data folder by its environment, so the two are compared.
     ...(path.relative(env.usual, env.records) === '' ? {} : { db: env.records }),

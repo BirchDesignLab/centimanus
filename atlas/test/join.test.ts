@@ -31,7 +31,7 @@ function read(prs: PullRequest[] | null, at = NOW): View {
   const byBranch = new Map((prs ?? []).map((p) => [p.headRefName, [p]]))
   const said = ['offer r-1; to: another session', 'accept r-1; worktree: ../lab-receipt'].map((body, i) => statementOf({ id: i + 1, at: at - 60_000, project, name: 'first/receipt', how: 'add', body, meta: { who: i === 0 ? 'lead' : 'another session' } }))
   return viewOf({
-    project, program: parsed.program, problem: null, at,
+    project, program: parsed.program, version: 1, problem: null, at,
     facts: { prs: prs === null ? notKnown('gh is not signed in') : known({ byBranch, truncated: false, complete: new Set() }), rulings: known([]), done: known([]), runs: new Map() },
     statements: known(said), read: { records: at, pulls: at, runs: at }, runsIn: () => known([]), sameFolder: (f) => f,
   })

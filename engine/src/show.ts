@@ -13,10 +13,17 @@ import { pathsOf } from './preflight.ts'
 import { modelsOf } from './runtime.ts'
 import type { SeatMap } from './runtime.ts'
 import { pingName } from './seats/claudeping.ts'
+import type { Vendor } from './seats/vendors.ts'
 
 // ---------- the three options ----------
-export type Gate = { show: boolean; expect?: string; runIdFile?: string }
+// `seatsOnly`: with --show, of a wave or a brief: who would be paid and no more, for a step that cannot start
+// yet (`SeatsOnly` below). Their parsers take it themselves, so any other command refuses it.
+export type Gate = { show: boolean; seatsOnly?: true; expect?: string; runIdFile?: string }
 export const noGate = (): Gate => ({ show: false })
+export function wholeGate(g: Gate): Gate {
+  if (g.seatsOnly && !g.show) throw new Error('--seats-only goes with --show, and starts nothing')
+  return g
+}
 
 const DIGEST = /^[0-9a-f]{64}(?:\.[0-9a-f]{48}(?:\.ping)?)?$/
 
@@ -141,7 +148,17 @@ export type Look = {
   problems: string[]
   notes: string[]
   notChecked: string[]
+  // Whether each vendor with a seat, in the run or in the review after it, has room now: by the check of a launch,
+  // whatever --wait says, and with what one call is allowed left, so that the first call does not wait. `until`: when
+  // its window resets, in ms, where that is known.
+  room: Array<{ vendor: Vendor; ok: boolean; why: string | null; until: number | null }>
 }
+
+// What `--show --seats-only` prints. `seats` and `cap` are those of a look, by the same code. `problems`: why
+// they cannot be told, or what in the options would refuse the launch. There is no digest: it holds no start.
+// `small`: the most small calls beside the cap that a start held to its look (--expect), the runs that go on from
+// it by themselves and its review can make; 0 where no Claude seat and no fallback on Claude is in any of them.
+export type SeatsOnly = Pick<Look, 'seats' | 'problems'> & { cap: number | null; small: number | null }
 
 // How long after a look its start may still be made: the ten minutes the inbox's ticket is good for
 // (TICKET_MS in server/src/go.ts; a test holds the two the same).
