@@ -529,6 +529,13 @@
   margin: 8px 0 12px;
 }
 
+/* It says the whole yes, which is longer than a phone is wide. One line of it is as high as any button. */
+.go__confirm .btn {
+  padding-block: 7.4px;
+  line-height: 1.5;
+  white-space: normal;
+}
+
 .go__confirm dd,
 .go__error {
   overflow-wrap: anywhere;
@@ -595,6 +602,59 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
   }
+}
+
+/* ---------- run until it needs me ---------- */
+
+.ahead {
+  margin: 22px 0;
+}
+
+.ahead .group__head {
+  padding: 0 0 6px;
+}
+
+.ahead .go__check {
+  margin: 0;
+}
+
+.ahead__steps,
+.ahead__runs {
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ahead__steps li {
+  padding: 8px 0;
+  border-top: 1px solid var(--hair);
+  overflow-wrap: anywhere;
+}
+
+.ahead__given {
+  margin: 8px 0 4px 26px;
+}
+
+.ahead__runs {
+  margin: 0;
+}
+
+.ahead__runs li + li {
+  margin-top: 4px;
+}
+
+.ahead__runs a {
+  overflow-wrap: anywhere;
+}
+
+.ahead__is {
+  margin: 8px 0;
+  font-size: 17px;
+  color: var(--ink);
+}
+
+.ahead__act {
+  margin: 10px 0;
 }
 
 /* ---------- a plan goes in ---------- */

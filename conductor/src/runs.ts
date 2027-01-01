@@ -55,6 +55,9 @@ export type Run = {
   ended: Known<boolean>
   // run_end's `how` when it ended; null while it has not.
   how: Known<string | null>
+  // run_end's `reason`: why the engine itself ended it, which says when to go on where that was a window. Left
+  // out where it gives none.
+  why?: string
   // What the run came to as the kit's reader worded it (outcome.what: complete, parked or stopped);
   // null when it has not ended or its script has no reader.
   what: Known<string | null>
@@ -281,7 +284,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
   // `launch.review` as main.ts of engine/src writes it.
   const toReview = obj(start.launch)?.review
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...(review ? { review } : {}) }
+  return { runId, ended: known(true), how, ...(typeof end.reason === 'string' && end.reason ? { why: end.reason } : {}), what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any

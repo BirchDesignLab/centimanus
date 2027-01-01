@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import type { WorkProgramsAnswer } from '../../../server/src/types.ts'
 import { clock } from '../time.ts'
+import { useAhead } from './aheadStore.ts'
 import { barOf, buildKey, rowWords, sinceWords } from './words.ts'
 import type { BuildName, Held } from './words.ts'
 import './build.css'
@@ -27,6 +28,7 @@ type Props = {
 
 export function BuildRows({ list, listAway, held, now, open, onOpen }: Props) {
   const [folded, setFolded] = useState(recallFolded)
+  const { ahead } = useAhead()
   if (!list) return null
   // With no records file, as with no programs, there is nothing to draw a group for.
   if (list.known ? list.programs.length === 0 : list.reason.includes('there is no records file')) return null
@@ -56,7 +58,7 @@ export function BuildRows({ list, listAway, held, now, open, onOpen }: Props) {
               {list.programs.map((row) => {
                 const key = buildKey(row)
                 const mine = held[key]
-                const words = rowWords(row, mine)
+                const words = rowWords(row, mine, ahead)
                 const view = mine?.answer?.known ? mine.answer.view : null
                 return (
                   <li key={key}>

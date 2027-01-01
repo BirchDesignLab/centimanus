@@ -52,14 +52,14 @@
  "claude: opus, high": "-p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
  "claude: opus, xhigh": "-p --model opus --effort xhigh --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
  "claude: opus, max": "-p --model opus --effort max --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
- "claude: not writable": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+ "claude: not writable": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
  "claude: the web": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep,WebFetch,WebSearch --permission-mode auto --session-id <session>",
  "claude: the web and the pen": "refused: a seat that may read the web may not also write (#113): a web brief runs a reader, then a writer without the web",
  "claude: a schema": "-p --model haiku --output-format stream-json --verbose --json-schema {\"type\":\"object\",\"properties\":{\"ok\":{\"type\":\"boolean\"},\"why\":{\"type\":\"string\"}},\"required\":[\"ok\"]} --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
  "claude: folders": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --add-dir /a --add-dir /b c --session-id <session>",
  "claude: the default context": "-p --model haiku --output-format stream-json --verbose --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
  "claude: a permission mode": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode default --session-id <session>",
- "claude: all of them together": "576 starts, sha256 7c9245faf3cfe41d32f9b702f8b0b76b265297dad0ff435656c017b9f8826a6c",
+ "claude: all of them together": "576 starts, sha256 919dc6da61d85d07d05cf2941f73bdf195c484d7eaa4c5e0f46e621e6538b16d",
  "codex: the whole start": {
   "bin": "/bin/codex",
   "args": [

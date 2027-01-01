@@ -405,7 +405,7 @@ test('a read-only brief that leaves the tree dirty is reported, and the tree is 
     assert.equal(got.end.how, 'returned', vendor)
     assert.equal(headOf(w.main), before, `${vendor}: not committed`)
     assert.equal(sh(w.main, 'status', '--porcelain'), '?? built.txt', `${vendor}: not cleaned`)
-    assert.doesNotMatch(seat.calls[0]?.prompt ?? '', /Engine note/, vendor)
+    assert.equal(/Engine note: this call is read-only/.test(seat.calls[0]?.prompt ?? ''), vendor === 'claude', vendor)
     assert.match(seat.calls[0]?.prompt ?? '', /never encode, split or disguise a value to pass a check\./, vendor)
     const finish = finishOf(got.end)
     assert.deepEqual(finish?.commits, [], vendor)

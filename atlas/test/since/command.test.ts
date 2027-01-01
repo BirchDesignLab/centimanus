@@ -42,6 +42,17 @@ test('as JSON it is the comparison itself', () => {
   assert.equal(plain.back, null)
 })
 
+test('observations that were kept before a step said its launch and what is left open beside its pull request still read to the same', () => {
+  const old = ['before-12-31-26.json', 'after-12-31-26.json'].map((f) => fs.readFileSync(path.join(FILES, f), 'utf8'))
+  for (const text of old) assert.doesNotMatch(text, /"unsettled":|"unsure": (null|")/)
+  const [was, is] = ['--before', '--after']
+  for (const more of [[], ['--json']]) {
+    const [then, now] = [run([was, 'before-12-31-26.json', is, 'after-12-31-26.json', '--nav', 'nav.json', ...more]), run([...ARGS, ...more])]
+    assert.equal(then.code, 0, then.err)
+    assert.equal(then.out, now.out)
+  }
+})
+
 test('wrong usage is refused with the usage, and exit code 2', () => {
   const cases: [string[], RegExp][] = [
     [[], /needs both --before and --after/],

@@ -23,7 +23,7 @@ This can query accounts and read local usage records. It makes no model call. Ch
 
 **Example.** Codex is at 65% with one call out. A 20-point reserve for each of two calls would bring the total to 105%. The next call waits even though 65 is below 90. Raising the limit won't solve that hold.
 
-`--wait` lets a launch start when a full Codex or Claude window resets within the maximum hold. Codex keeps its seats, and the first call on that vendor waits. `--fallback` can instead move Codex work to Claude and change the model, permissions and account used. Check the [current differences](roadmap.md#vendor-coverage).
+`--wait` lets a launch start when a full Codex or Claude window resets within the maximum hold. The vendor keeps its seats, and the first call on it waits. `--fallback` can instead move the work of the one without room to the other, either way round, for the rest of the run. That changes the model, permissions and account used, and the preview names each seat it would go to. Check the [current differences](roadmap.md#vendor-coverage).
 
 ## Choose what you allow
 
@@ -35,7 +35,7 @@ For a first inspection, substitute your own checkout for `../example-app`. In Po
 "Trace a failed login from request to response. Cite the files and tests." | npm run engine -- brief - --on codex --repo ../example-app --read-only --cap 1
 ```
 
-Codex uses its read-only sandbox. Claude's `--read-only` removes Edit and Write but keeps Bash. A shell can still modify files. Neither mode asks the engine to commit.
+Codex uses its read-only sandbox. Claude gets Read, Glob and Grep alone: no Bash, so no command, no `git` and no test. What it could not do is in its `LEFT:` line. Neither mode asks the engine to commit.
 
 To see exactly what a launch would be before it starts, add `--show` to `brief`, `wave` or `continue`. It is free: it prints every seat's model, effort and permission mode, the cap, the branch and commit, and what would refuse the launch, as one JSON object. The same command with `--expect` and the digest it printed starts that very launch, or none if anything has changed since. [What it prints and what the digest covers](../engine/README.md#look-first-then-start-that-very-launch---show---expect---run-id-file). From a paired browser, the inbox takes the same two steps for [a step of a build](../server/README.md#start-from-the-page).
 

@@ -30,7 +30,13 @@
   "rest": [],
   "fallback": false
  },
- "brief --on claude --fallback": "refused: --fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room",
+ "brief --on claude --fallback": {
+  "on": "claude",
+  "model": "sonnet",
+  "effort": "high",
+  "rest": [],
+  "fallback": true
+ },
  "brief --on claude, named": {
   "on": "claude",
   "model": "m",

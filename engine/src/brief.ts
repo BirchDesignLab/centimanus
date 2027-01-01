@@ -6,9 +6,9 @@ import path from 'node:path'
 import type { SeatMap } from './runtime.ts'
 import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
-import { noGate, takeGate } from './show.ts'
+import { noGate, takeGate, wholeGate } from './show.ts'
 import type { Gate } from './show.ts'
-import { CLAUDE_FALLBACK, MODEL_TIERS, isModelTier } from './seats/tiers.ts'
+import { MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { FLAGS_ALONE } from './wave.ts'
@@ -32,7 +32,7 @@ export type BriefOptions = {
 // Where the brief comes from, injected so a test reads nothing of this machine.
 export type BriefIO = { readFile: (file: string) => string; readStdin: () => string }
 
-export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m> | --tier <probe|small|build|top>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show | --expect <digest>] [--run-id-file <file>] [run\'s options]'
+export const BRIEF_USAGE = 'usage: npm run engine -- brief <file | -> --on claude|codex --repo <dir> --cap <n> [--model <m> | --tier <probe|small|build|top>] [--effort <e>] [--name <text>] [--read-only] [--web] [--then push|pr] [--fallback] [--show [--seats-only] | --expect <digest>] [--run-id-file <file>] [run\'s options]'
 
 // The most characters of a brief's first heading or line taken as its name.
 const NAME_MAX = 80
@@ -70,7 +70,8 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
       const v = next()
       if (v !== 'push' && v !== 'pr') throw new Error(`--then must be push or pr, not "${v}"`)
       o.then = v
-    } else if (takeGate(gate, a, next)) continue
+    } else if (a === '--seats-only') gate.seatsOnly = true
+    else if (takeGate(gate, a, next)) continue
     else if (NOT_TAKEN.includes(a)) throw new Error(`${a} is not taken: a brief works in --repo, on the args and seats it builds from its flags`)
     else if (a.startsWith('--')) {
       o.rest.push(a)
@@ -100,7 +101,7 @@ export function parseBrief(argv: string[], io: BriefIO): BriefOptions {
   return {
     text, on: o.on, repo: path.resolve(o.repo), cap,
     model: tier?.model ?? o.model ?? dflt.model, effort: o.effort ?? tier?.effort ?? dflt.effort,
-    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate, rest: o.rest,
+    name: o.name?.trim() ?? nameOf(text), readOnly: o.readOnly, web: o.web, then: o.then, gate: wholeGate(gate), rest: o.rest,
   }
 }
 
@@ -109,19 +110,16 @@ export { BRIEF_SCRIPT }
 
 // run's options as a brief passes them on, and whether --fallback was one: it is not run's here, it is
 // folded into the seat map (briefSeatMap) and never reaches run's parser, which would refuse it for a
-// seat map it was not given. It is Codex's fallback, so it is refused for a Claude brief.
-export function runOptions(o: Pick<BriefOptions, 'on' | 'rest'>): { rest: string[]; fallback: boolean } {
-  const fallback = o.rest.includes('--fallback')
-  if (fallback && !VENDORS[o.on].models.fallback) throw new Error('--fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room')
-  return { rest: o.rest.filter((a) => a !== '--fallback'), fallback }
-}
+// seat map it was not given.
+export const runOptions = (o: Pick<BriefOptions, 'rest'>): { rest: string[]; fallback: boolean } => ({ rest: o.rest.filter((a) => a !== '--fallback'), fallback: o.rest.includes('--fallback') })
 
-// One rule for every call the brief makes: its one seat, model and effort. With `fallback`, the Codex
-// seat goes to Claude Opus high for the whole run when Codex has no room, in the shape the kit's default
-// seat map uses (seats/defaults.ts); without it such a run stops at precondition.
+// One rule for every call the brief makes: its one seat, model and effort. With `fallback`, the seat
+// goes to the other vendor for the rest of the run when its own has no room (Codex's to Claude Opus high,
+// Claude's to Codex's default for a brief), in the shape the kit's default seat map uses
+// (seats/defaults.ts); without it such a run stops at precondition.
 export const briefSeatMap = (o: Pick<BriefOptions, 'on' | 'model' | 'effort'>, fallback = false): SeatMap => ({
   default: { seat: o.on, model: o.model, effort: o.effort },
-  ...(fallback ? { codex: { fallback: CLAUDE_FALLBACK } } : {}),
+  ...(fallback ? { [o.on]: { fallback: VENDORS[o.on].models.fallback.brief } } : {}),
 })
 
 // What the bundled workflow (engine/workflows/brief.js) is handed. `commit` is the engine's own mode

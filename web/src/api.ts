@@ -1,4 +1,4 @@
-import type { Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, PlanKeepAnswer, PlanLookAnswer, PlanWhat, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
+import type { Ahead, AheadLookAnswer, AheadWhat, Detail, Digest, GoActAnswer, GoLookAnswer, GoStartAnswer, GoWhat, Inbox, JournalEvent, PlanKeepAnswer, PlanLookAnswer, PlanWhat, RoomAnswer, RoomSetAnswer, RunLeft, ServedRun, TrailKind, TrailPage, WireAnswer, WorkProgramAnswer, WorkProgramsAnswer } from '../../server/src/types.ts'
 import { KEY_SHAPE } from './wireWords.ts'
 
 // A page of a session's trail, newest first. No kinds means every kind.
@@ -186,6 +186,17 @@ export const setRoom = (vendor: 'claude' | 'codex', key: 'five-hour' | 'weekly' 
 export const goStop = (run: string): Promise<GoActAnswer> => own('/api/go/stop', { run })
 // What a run that died left; with `release`, its folder is given back.
 export const goClear = (run: string, release: boolean): Promise<GoActAnswer> => own('/api/go/clear', { run, release })
+// One yes to several steps (server/src/ahead.ts): where it stands, which is read with no key; what it would
+// be; the yes; and its end.
+export async function getAhead(): Promise<Ahead | null> {
+  const res = await fetch('/api/ahead')
+  if (!res.ok) throw new Error(`go-ahead ${res.status}`)
+  return ((await res.json()) as { ahead: Ahead | null }).ahead
+}
+export const aheadLook = (what: AheadWhat): Promise<AheadLookAnswer> => withKey<Of<AheadLookAnswer, true>, Of<AheadLookAnswer, false>>('/api/ahead/look', { what }, {})
+export const aheadStart = (ticket: string): Promise<GoActAnswer> => own('/api/ahead/start', { ticket })
+export const aheadStop = (): Promise<GoActAnswer> => own('/api/ahead/stop', {})
+
 // What a plan would make of the records. It reads the plan's file and keeps nothing.
 export const planLook = (what: PlanWhat): Promise<PlanLookAnswer> => withKey<Of<PlanLookAnswer, true>, Of<PlanLookAnswer, false>>('/api/plan/look', what, {})
 // Keeps what was looked at. An answer that cannot be read leaves it not known whether it was.

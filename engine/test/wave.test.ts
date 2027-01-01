@@ -135,6 +135,7 @@ test('a parked task, a cap, an ending that was not a return, and a complete run 
   const parked: Prior = { ...prior, next: 'new-wave', outcome: { what: 'parked', task: 13, parked: 3 } }
   assert.deepEqual(whatNow(parked), [`task 13 is parked with 3 item(s) to rule on: ${path.join('runs', 'en_p', 'result.json')}`, 'to run the tasks not done, leaving it parked: npm run engine -- continue en_p'])
   assert.deepEqual(whatNow({ ...prior, how: 'capped', next: null }), ['it ended at its cap of 20 paid attempt(s). To go on with more: npm run engine -- continue en_p --cap <n>'])
+  assert.deepEqual(whatNow({ ...prior, how: 'interrupted', next: null, reason: 'No room. Go on from this run after noon' }), ['it ended interrupted: No room. Go on from this run after noon', `to go on from where it was: npm run engine -- continue ${prior.runId}`])
   assert.deepEqual(whatNow({ ...prior, how: 'threw', next: null }), ['it ended threw. To go on from where it was: npm run engine -- continue en_p'])
   assert.deepEqual(whatNow({ ...prior, next: 'nothing', outcome: { what: 'complete', head: 'abcdef1234567890' } }), ['complete, at HEAD abcdef123456'])
   assert.deepEqual(whatNow({ ...prior, next: null }), [], 'a script with no reader: nothing is claimed of it')

@@ -37,9 +37,11 @@
 //     Without it, a kit script (sdd-task, sdd-wave, branch-review, known by where it is installed:
 //     kit.ts) runs on the kit's default seat map (seats/defaults.ts), and any other script on
 //     Claude alone.
-//   --fallback: with the kit's default, Codex's seats go to Claude Opus high for the whole run when
-//     Codex has no room. Without it such a run stops at precondition. Name it only when the
-//     paid-run ask did.
+//   --fallback: with the kit's default, a vendor's seats go to the other for the rest of the run when it has
+//     no room, at the start, at a call or when it refuses one for usage: Codex's to Claude Opus high, Claude's
+//     to Codex's, each by its role (seats/tiers.ts, CODEX_FALLBACK). Once: they never come back, and where the
+//     other has no room either the run waits, ends or is refused as without it. Without it such a run stops
+//     at precondition. Name it only when the paid-run ask did.
 //   --builds: who takes the kit's default seats. claude (the default): Claude builds, Codex
 //     reviews. claude-only: every seat is Claude, on the kit's own models. codex: the build and
 //     fix seats go to Codex too. codex-only: every seat is Codex.
@@ -63,11 +65,11 @@
 //   It exits 0 when the script returned, but 3 when a reader knew the script (the kit's task, wave
 //   and review, or a brief) and it came out stopped or parked, or a review's result cannot be read.
 //
-//   --hold-max-min: when a vendor refuses a call for usage (Codex with no fallback named, or Claude),
-//     the longest the call waits for the window to reset before it is made again. 330 by default;
-//     0 never waits. With a fallback named, Codex's seats go to it for the rest of the run instead.
+//   --hold-max-min: when a vendor refuses a call for usage and no fallback is named for it, the longest the
+//     call waits for the window to reset before it is made again. 330 by default; 0 never waits. With a
+//     fallback named, the vendor's seats go to it for the rest of the run instead.
 //   --wait: a launch Codex's or Claude's window has no room for, whose reset is within --hold-max-min,
-//     starts anyway: Codex keeps its seats, a fallback named or not, and the first call on that vendor
+//     starts anyway: the vendor keeps its seats, a fallback named or not, and the first call on that vendor
 //     waits for the reset. Without it such a launch is refused, and the refusal names --wait and the reset.
 //
 // continue
@@ -146,8 +148,8 @@
 //   --on: the vendor. claude is Sonnet high and codex is the Codex model and effort of seats/tiers.ts,
 //     unless --model and --effort name others.
 //   --name: the run's name in the inbox. By default the brief's first heading, else its first line.
-//   --read-only: the seat is not writable (Codex: sandbox read-only; Claude: no Edit or Write tool,
-//     though Bash stays, so a dirty tree after it is reported, not prevented). Nothing is committed.
+//   --read-only: the seat is not writable (Codex: sandbox read-only; Claude: Read, Glob and Grep alone, so it
+//     runs no command, no git and no test). Nothing is committed, and a dirty tree after it is reported.
 //   --web: a reader seat reads the web first, and never writes (#113): Claude is given WebFetch, WebSearch,
 //     Read, Glob and Grep, and no Bash, Edit or Write; Codex live web search in a read-only sandbox. A
 //     writable brief's writer then gets the brief and the reader's findings, without the web, so the cap
@@ -155,8 +157,8 @@
 //     says. Kept in the args, so continue carries it.
 //   A writable brief's seat is told not to commit; the engine commits what it left when it returns, for
 //   either vendor and in any folder, and says each commit, or that nothing was changed.
-//   --fallback: with --on codex, Claude Opus high takes the call when Codex has no room. Without it
-//     such a run stops at precondition.
+//   --fallback: when the brief's vendor has no room the other takes the call: Claude Opus high for Codex, and
+//     Codex's own default for a brief for Claude. Without it such a run stops at precondition.
 //   --then: what to do with a brief that came out complete and left a commit, said now so nobody is
 //     asked later. push: its branch is pushed. pr: and a pull request is opened. Never a merge.
 //   The seat may stop to ask: the last line of its answer is `STOP: <question>` (the brief workflow
@@ -172,7 +174,7 @@
 //   call may start. It checks the CLIs and reads what the engine and Codex have written, and pays
 //   for nothing. Every paid call of every run is held to the same check before it starts: a call
 //   that may not start waits for calls to come back, or for the window to reset; when the reset is
-//   past the longest wait (--hold-max-min), Codex's seats go to the fallback, or the run is ended
+//   past the longest wait (--hold-max-min), the vendor's seats go to the fallback, or the run is ended
 //   to be gone on from. A seat map's `claude` and `codex` may set fiveHourMax, weeklyMax, reserve
 //   and weeklyReserve.
 //   Window limits: no call starts while a window is over its limit, 90 percent by default. The
@@ -234,7 +236,8 @@
 //   --show works the launch out and checks it as a start would, prints it as one JSON object and starts
 //   nothing: no seat, no ping, no run folder, no lock, no post. --expect <digest> starts that very launch,
 //   or refuses it before anything is paid for and names the fields that differ. --run-id-file writes the
-//   run's id to a new file as soon as the run is registered.
+//   run's id to a new file as soon as the run is registered. --show --seats-only (wave, brief) says only who
+//   would be paid and the cap, whatever is checked out: for a step that cannot start yet.
 
 import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -258,9 +261,9 @@ import type { RunOptions, SeatsFrom } from './launch.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
-import { fallbackOf, pathsOf, treeOf, vendorsIn } from './preflight.ts'
+import { fallbackOf, onceIgnored, pathsOf, roomForCall, treeOf, vendorsIn, withoutIgnored } from './preflight.ts'
 import { lookNow } from './post.ts'
-import { look, ruleFor, run } from './runtime.ts'
+import { HOLD_MAX_MS, look, ruleFor, run } from './runtime.ts'
 import type { Branch, RunEnd, RunSpec, SeatMap, SeatRule } from './runtime.ts'
 import { commitModeOf, isBriefScript, readOnlyBrief, webBrief } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
@@ -281,13 +284,13 @@ import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isLive, isVendor, rowOf } from '
 import type { Vendor } from './seats/vendors.ts'
 import { writeDied } from './signals.ts'
 import { differs, factsNow, LOOK_GOOD_MS, launchDigest, noGate, optionsOf, pingNote, saidPing, takeGate, withPing } from './show.ts'
-import type { Facts, Gate, Look } from './show.ts'
+import type { Facts, Gate, Look, SeatsOnly } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
 import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, byHand, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, takeReview, thenNamed } from './review.ts'
 import type { Asked, Held, Place, Planned, Runs, Steps, Who } from './review.ts'
-import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, ensureKit, installedKit, parseWave, whatNow } from './wave.ts'
+import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, dryWave, ensureKit, installedKit, parseWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
 import { endedSays, parseWait, seenOf, waitFor } from './wait.ts'
 import type { Owner } from './wait.ts'
@@ -416,11 +419,15 @@ async function waveCommand(argv: string[]): Promise<number> {
   // the review are in it with the review, where there is one.
   const { gate, then, review, repo: _repo, rest: _rest, ...options } = w
   const own: Own = { gate, then, options, pass: w.name, plan: w.plan, review }
+  if (w.gate.seatsOnly) return looking(() => seatsOnly(async () => {
+    const { script, args } = await dryWave(w)
+    return { o: parseRun([script, '--cwd', w.repo, ...w.rest]), built: { args } }
+  }, own, w.retries))
   if (w.gate.show) return looking(async () => show(await made(), undefined, undefined, own))
   return wholeLaunch(then, async (whole) => {
     const o = await made()
     const first = await launch(o, undefined, undefined, { ...own, whole })
-    return afterRun(await goneOn(first, w.retries, { plan: w.plan, whole, toReview: first.planned?.review?.line, noPing: w.gate.expect !== undefined }), { then, planned: first.planned, run: o, retries: w.retries, whole, quiet: isQuiet(gate) })
+    return afterRun(await goneOn(first, w.retries, { plan: w.plan, whole, toReview: first.planned?.review?.again, noPing: w.gate.expect !== undefined }), { then, planned: first.planned, run: o, retries: w.retries, whole, quiet: isQuiet(gate) })
   })
 }
 
@@ -531,10 +538,10 @@ const endOf = (repo: string, quiet: boolean) => (...all: [string, ...string[]]):
 // Whoever has it asked says `looking` before, and asks for a stop after.
 const heldIn = (repo: string, then: Then, quiet: boolean, onto?: string): Held => (sha, branch) => {
   const asks = seams.git?.(repo)
-  const none = then === 'pr' ? noBase(repo, onto, asks) : null
+  const none = then === 'pr' ? noBase(repo, branch, onto, asks) : null
   const l = lookThrough({ repo, sha, branch, then: none ? null : then, onto, data: dataDir(), ask: true, ...(asks ? { git: asks } : {}) })
   const held = heldBack(l, quiet)
-  if (none || held) return { why: [none, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: b, onto, then, pushed: false }), none !== null)] }
+  if (none || held) return { why: [none?.why, held?.why].filter(Boolean).join('. And '), lines: [...(held?.lines ?? []), ...whatThen(l, quiet, (b) => byHand({ sha, branch: none?.own ? '<the branch>' : b, onto, then, pushed: false }), none !== null)] }
   say(toldOf(repo, quiet).text(seenLine(l, quiet)))
   return null
 }
@@ -566,9 +573,9 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   if (!o.then || !o.whole) return 0
   if (await o.whole.stopped()) return nothingPushed('the launch was stopped')
   o.whole.looking()
-  const review = o.planned?.review
-  if (!review) return goesOutNow(p.cwd, o.then, o.quiet, { whole: o.whole })
-  const { line } = review
+  const planned = o.planned?.review
+  if (!planned) return goesOutNow(p.cwd, o.then, o.quiet, { whole: o.whole })
+  let [review, line]: [Omit<typeof planned, 'instead' | 'again'>, string] = [planned, planned.again]
   const ends = endOf(p.cwd, o.quiet)
   const no = (why: string): number => ends(why, `to review the branch as it is: ${line}`)
   if (o.planned?.changed()) return no("the kit's review script is not the one it was as the wave was launched")
@@ -578,6 +585,14 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const head = lastHead(readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8')))
   if (!head) return no('the commit the wave ended at is not known')
   if (head === place.base) return no(`${place.branch} has no commit that ${place.onto} has not`)
+  // Who built is what the runs left, and no longer what was planned: seats may have gone to the fallback.
+  const made = buildersOf(dataDir(), p.cwd, place.base, head)
+  const told = builderTold(made)
+  if (planned.instead && 'builder' in told && told.builder === planned.by) review = { ...planned, ...planned.instead }
+  line = review.line
+  const why = made.by.has(review.by) && review.by !== review.builder ? `${VENDORS[review.by].name} reviews, and it built here too (run ${made.by.get(review.by)?.join(', ')}), so the review is not independent`
+    // One that was named though it was to build, and whose seats all went to the other before they built anything.
+    : review.by === review.builder && 'builder' in told && told.builder !== review.by ? `${VENDORS[review.by].name} reviews, as --review says, and ${VENDORS[told.builder].name} built all of it in its place` : review.why
   const a = p.args as Record<string, unknown>
   const branch = String(a.branch ?? place.branch)
   // Asked here too, since a commit that is rewritten is reviewed anew: the first review would be paid for nothing.
@@ -585,7 +600,7 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   if (held) return ends(held.why, ...held.lines, `once that is settled, to have the branch reviewed and opened, which is paid for: ${line}`)
   if (await o.whole.stopped()) return no('the launch was stopped')
   say('')
-  say(`the wave is complete. Before its pull request, the whole branch is reviewed: ${review.why}`)
+  say(`the wave is complete. Before its pull request, the whole branch is reviewed: ${why}`)
   const args = reviewArgs({ ...place, branch, repo: p.cwd, plan: review.copy, head, folder: String(a.workDir), like: a })
   const own: Own = { name: `review of ${branch}`, whole: o.whole, plan: review.plan }
   const first = await launch(reviewRun(o.run, review.script, review.cap), undefined, { args, seatMap: review.seatMap }, own)
@@ -604,7 +619,8 @@ const reviewRun = (o: RunOptions, script: string, cap: number): RunOptions => {
 // one, is asked here once more, whichever command came this way.
 async function afterReview(got: Launched, o: { then: Then | null; place: Place; repo: string; head: string; who: Pick<Who, 'by' | 'builder'> | null; whole: Whole | undefined; line: string; quiet: boolean }): Promise<number> {
   const p = readPrior(dataDir(), got.runId)
-  const own = o.who && (ownWork(buildersOf(dataDir(), o.repo, o.place.base, o.head), o.who.by) ?? (o.who.by === o.who.builder ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
+  const made = buildersOf(dataDir(), o.repo, o.place.base, o.head)
+  const own = o.who && (ownWork(made, o.who.by) ?? (o.who.by === o.who.builder && !('builder' in builderTold(made)) ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
   if (own) say(own)
   const ok = approvedBy(p)
   const paid = `to review the branch again, which is paid for: ${o.line}`
@@ -681,6 +697,7 @@ async function briefCommand(argv: string[]): Promise<number> {
   // What is named here is in the args, the seat map or a field of its own; an option added later is in the digest.
   const { gate, then, text: _text, on: _on, model: _model, effort: _effort, name: _name, readOnly: _readOnly, web: _web, repo: _repo, cap: _cap, rest: _rest, ...options } = b
   const own: Own = { gate, then, options, pass: b.name }
+  if (b.gate.seatsOnly) return looking(() => seatsOnly(async () => ({ o, built }), own))
   if (b.gate.show) return looking(() => show(o, undefined, built, own))
   return wholeLaunch(b.then, async (whole) => {
     const got = await launch(o, undefined, built, { ...own, whole })
@@ -803,11 +820,33 @@ async function goOn(runId: string, answers: string[], rest: string[], retry?: nu
   return launch(next.o, next.follows, undefined, own)
 }
 
-// What the run that goes on from another is launched with. `rest`: run's own options, named again.
-async function onFrom(runId: string, answers: string[], rest: string[], retry?: number, decisions: Decision[] = []): Promise<{ o: RunOptions; follows: Follows }> {
-  if (rest.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
-  const p = readPrior(dataDir(), runId)
-  if ('refused' in p) throw new Error(p.refused)
+// A run with the seats that were agreed to, for one that follows it. An engine before #102 kept a fallback of
+// Claude's that a seat map named, and the rules inside one of Codex's, and never went by them: they are left out,
+// unless --fallback is given again. A run that goes by them says so in its launch (`fallbacks`).
+// `again`: --fallback was given. The map is kept as it is, so the flag is taken where it has a fallback for every
+// vendor with a seat, and refused where it has none to go by.
+function asAgreed(p: Prior, again: boolean): { p: Prior; taken: string | null; says: string[] } {
+  const map = p.seatMap
+  if (!map) return { p, taken: null, says: [] }
+  const none = vendorsIn({ ...map, calls: {} }).filter((v) => !fallbackOf(map, v)).map((v) => `${VENDORS[v].name}'s`)
+  if (again) {
+    if (none.length) throw new Error(`run ${p.runId}'s seat map names no fallback for ${none.join(' or ')} seats, and a run that goes on keeps the map it was made with, so --fallback is not taken here: start a new wave or brief with it`)
+    return { p, taken: '--fallback', says: [] }
+  }
+  const old = Object.keys(p.launch?.fallbacks === 'all' ? {} : onceIgnored(map))
+  if (!old.length) return { p, taken: null, says: [] }
+  const what = [map.claude?.fallback && "a fallback for Claude's seats", map.codex?.fallback?.rules && "rules inside the fallback for Codex's seats"].filter(Boolean).join(', and ')
+  const [was, is, it] = old.length > 1 || !map.claude?.fallback ? ['none of that was', 'that is', 'that'] : ['none was', 'it is', 'it']
+  return { p: { ...p, seatMap: withoutIgnored(map) }, taken: null, says: [`run ${p.runId} names ${what} and was made when ${was} gone by: ${is} left out. To go by ${it}, give ${none.length ? `continue a seat map with --seats that names a fallback for ${none.join(' and ')} seats too` : '--fallback to continue'}`] }
+}
+
+// What the run that goes on from another is launched with. `given`: run's own options, named again.
+async function onFrom(runId: string, answers: string[], given: string[], retry?: number, decisions: Decision[] = []): Promise<{ o: RunOptions; follows: Follows }> {
+  if (given.includes('--cwd')) throw new Error('continue works in the checkout of the run it follows: --cwd is not taken')
+  const prior = readPrior(dataDir(), runId)
+  if ('refused' in prior) throw new Error(prior.refused)
+  const { p, taken, says: left } = asAgreed(prior, given.includes('--fallback') && !given.includes('--seats'))
+  const rest = given.filter((a) => a !== taken)
 
   // The options the run before was started with, then the ones named here, which win.
   const l = p.launch ?? {}
@@ -817,16 +856,16 @@ async function onFrom(runId: string, answers: string[], rest: string[], retry?: 
     if (typeof v === 'number' || typeof v === 'string') before.push(flag, String(v))
   }
   if (l.lean === false) before.push('--default-context')
-  const left = p.cap - p.paid
+  const remains = p.cap - p.paid
   if (!rest.includes('--cap')) {
-    if (left < 1) throw new Error(`run ${runId} used all ${p.cap} paid attempt(s) of its cap: name a new one with --cap <n>`)
-    before.push('--cap', String(left))
+    if (remains < 1) throw new Error(`run ${runId} used all ${p.cap} paid attempt(s) of its cap: name a new one with --cap <n>`)
+    before.push('--cap', String(remains))
   }
   const o = parseRun([p.script, ...before, ...rest])
 
   const head = git(p.cwd, ['rev-parse', 'HEAD'])
-  const given = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
-  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, decisions, ...(o.args ? { args: given } : {}), head: head.ok && head.out ? head.out : null })
+  const newArgs = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
+  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, decisions, ...(o.args ? { args: newArgs } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error([plan.refused, ...freeOf(p)].join('\n'))
   const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
   const edited = Boolean(p.scriptHash && now && now !== p.scriptHash)
@@ -839,10 +878,10 @@ async function onFrom(runId: string, answers: string[], rest: string[], retry?: 
   }
   delete o.args
 
-  const says = [`continues run ${runId}, which ${endedAs(p)}`, ...plan.says]
+  const says = [`continues run ${runId}, which ${endedAs(p)}`, ...plan.says, ...(rest.includes('--seats') ? [] : left)]
   if (plan.replay) says.push(`${p.results.size} call(s) of that run can be answered from it, up to the first call that differs`)
   if (!p.launch) says.push('that run kept no options (it was made before they were kept): --add-dir, --timeout-min and the like are as named here, or the defaults')
-  if (!rest.includes('--cap')) says.push(`cap: ${left} paid attempt(s), what is left of that run's ${p.cap}`)
+  if (!rest.includes('--cap')) says.push(`cap: ${remains} paid attempt(s), what is left of that run's ${p.cap}`)
   if (edited) says.push('the script has changed since that run: a call it now words differently is made again, and every call after it')
   return { o, follows: { runId, kept: { args: plan.args, seatMap: p.seatMap }, replay: plan.replay ? p.results : null, says, ...(plan.fresh ? { fresh: true } : {}), ...(retry ? { retry } : {}) } }
 }
@@ -883,8 +922,9 @@ function branchLeft(first: { runId: string; runDir: string; lines: Line[] }, rep
 async function branchCommand(argv: string[]): Promise<number> {
   const b = parseBranch(argv)
   const data = dataDir()
-  const p = readPrior(data, b.runId)
-  if ('refused' in p) throw new Error(p.refused)
+  const prior = readPrior(data, b.runId)
+  if ('refused' in prior) throw new Error(prior.refused)
+  const { p } = asAgreed(prior, false)
   const lines = readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8'))
   const named = lines.find((l) => l.type === 'run_start')?.name
   const name = typeof named === 'string' && named ? named : null
@@ -1122,7 +1162,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     asked: own.review, map: seatMap, script, args, plan: own.plan ?? null, runDir, repo: cwd, options: optionsOf(reviewRun(o, script, 0)),
     signIn: (v) => signIn(v, found(v), cwd, seams.signIn),
     noRoom: (v) => vendorRoom(v, VENDORS[v].name, isLive(v) ? codexNow() : readClaudeLimits(dataDir()), callsOut(dataDir(), v, Date.now()), Date.now(), inForce(limits[v], undefined), 'signed in').mayStart.refusal,
-    shown: { lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), limits },
+    shown: { lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), limits }, ...(own.gate?.seatsOnly ? { seatsOnly: true } : {}),
   }) : null
   // The facts a digest is made of, as they are at the moment it is asked for.
   const facts = (): Facts => factsNow({
@@ -1132,7 +1172,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   // What is on the branch already, looked through once for a launch that is to push it.
   let held: string[] | undefined
   const goesHeld = (): string[] => (own.then ? (held ??= atLaunch(cwd, dataDir(), own.then as Then)) : [])
-  const toReview = planned?.review?.line ?? own.toReview
+  const toReview = planned?.review?.again ?? own.toReview
   const { expect, runIdFile } = own.gate ?? {}
   const spec: RunSpec & { guard: NonNullable<RunSpec['guard']> } = {
     runId, script, args, argsFile, keep: true, seats: seatsOf, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(rowName ? { name: rowName } : {}), ...(follows?.branch ? { branch: follows.branch } : {}),
@@ -1143,15 +1183,48 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
-    launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
+    launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(Object.keys(onceIgnored(seatMap)).length ? { fallbacks: 'all' } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
     ...(follows ? { follows: follows.runId, ...(follows.replay ? { replay: follows.replay } : {}), ...(follows.fresh ? { fresh: true } : {}) } : {}),
     guard: { data: dataDir(), cli: seams.cli ?? which, signIn: seams.signIn, onSignIn: (vendor, state) => { signedIn[vendor] = Promise.resolve(state) }, ...(pingNow() && !own.noPing ? { ping: pingNow() } : {}), codexLimits: codexNow, ...(codexAfterNow() ? { codexLive: codexAfterNow() as () => Promise<Limits | null> } : {}), post: lookNow(dataDir()) ?? undefined },
   }
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
     planned, says: [...(follows?.says ?? []), ...(own.says ?? [])],
-    seats: [...describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits }), ...(planned?.lines ?? [])],
+    seats: describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits }),
   }
+}
+
+// Who would be paid, and at most how often: the run's seats and those of the review that may come after it.
+// `fell`: whose seats go to the fallback now, which only a look can tell, and which another yes is asked for.
+function paidIn(p: Awaited<ReturnType<typeof prepare>>, own: number, fell: Vendor[] = []): { cap: number; seats: string[] } {
+  const more = p.planned?.review?.cap ?? 0
+  return { cap: own + more, seats: [...(p.planned?.review ? [`cap: at most ${own + more} paid attempts in all, ${own} of the wave and ${more} of the review after it`] : []), ...fell.map((v) => `${VENDORS[v].name} has no room now: its seats go to the fallback for the whole run`), ...p.seats, ...(p.planned?.lines(fell) ?? [])] }
+}
+
+// Whether a run with this map may first ping Claude: it has a seat, or what a vendor may fall back on is one.
+const mayPing = (map: SeatMap): boolean => vendorsIn(map).some((v) => VENDORS[v].models.ping !== null) || fallsToPing(map)
+const fallsToPing = (map: SeatMap): boolean => vendorsIn(map).some((v) => Boolean(rowOf(fallbackOf(map, v)?.seat ?? '')?.models.ping))
+
+// The most small calls (pings) that a start held to its look makes beside its cap: one before its first run,
+// none before those that go on from that by themselves (`noPing`), and one before each run of its review
+// (afterRun). Whatever the setting for it is now: it may be another one by then.
+const smallCalls = (p: Awaited<ReturnType<typeof prepare>>, retries: number): number =>
+  Number(mayPing(p.spec.seatMap)) + (p.planned?.review && mayPing(p.planned.review.seatMap) ? 1 + retries : 0)
+
+// `--show --seats-only`: that alone, of a launch that may not be possible yet. It asks no vendor and not what is
+// checked out, and makes nothing. What cannot be told is said in the place of the seats, and never guessed.
+async function seatsOnly(made: () => Promise<{ o: RunOptions; built: Built }>, own: Own, retries = 0): Promise<number> {
+  let out: SeatsOnly
+  try {
+    const { o, built } = await made()
+    const p = await prepare(o, undefined, built, own)
+    out = { ...paidIn(p, o.cap as number), small: smallCalls(p, retries), problems: p.planned?.reasons ?? [] }
+  } catch (e) {
+    const why = (e as Error).message
+    out = { seats: [`who would be paid is not known: ${why}`], cap: null, small: null, problems: [why] }
+  }
+  print(JSON.stringify(out, null, 2))
+  return 0
 }
 
 // `--show`: the launch as it would be, as one JSON object. It is worked out as a start works it out and
@@ -1166,23 +1239,28 @@ async function show(o: RunOptions, follows?: Follows, built?: Built, own: Own = 
   const a = (p.args !== null && typeof p.args === 'object' ? p.args : {}) as { wave?: unknown; tasks?: unknown }
   const wave = typeof a.wave === 'string' && Array.isArray(a.tasks) ? `wave ${a.wave}: task ${a.tasks.map((t) => String((t as { task?: unknown } | null)?.task)).join(', ')}` : null
   const review = p.planned?.review
-  const more = review?.cap ?? 0
   const after = p.limits.claude.budget.pingAfterMin
-  const falls = vendorsIn(p.spec.seatMap).some((v) => rowOf(fallbackOf(p.spec.seatMap, v)?.seat ?? '')?.models.ping)
   // By the time the start may be made, not only by now: what was not said here is not to be paid there.
-  const ping = p.spec.guard.ping && (c.claude || falls) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
+  const ping = p.spec.guard.ping && (c.claude || fallsToPing(p.spec.seatMap)) && wantsPing(had, now + LOOK_GOOD_MS, after) ? [pingNote(had && ageOf(had, now), wantsPing(had, now, after), !c.claude)] : []
+  const roomIn = (map: SeatMap) => (v: Vendor) => [v, roomForCall(v, (x) => (isLive(x) ? codexNow() : had), map, p.spec.guard.data, now, p.spec.holdMaxMs ?? HOLD_MAX_MS, c.unready)] as const
+  const its = vendorsIn(c.seatMap).filter((v) => c[v]).map(roomIn(c.seatMap))
+  // A vendor with a seat in both has room only where it has for both: the run may go to a fallback, a review has none.
+  // The one who reviews where the builder's seats went counts where they go now.
+  const reviews = review ? [review.seatMap, ...(review.instead && c.fell.includes(review.builder) ? [review.instead.seatMap] : [])] : []
+  const rooms = new Map([...its, ...reviews.flatMap((map) => vendorsIn(map).map(roomIn(map))).filter(([v, m]) => !m.ok || !its.some(([o]) => o === v))])
   const out: Look = {
     // By this launch's own call alone: what is said of the runs after it is no word on this one.
     digest: withPing(launchDigest(facts), ping.length > 0), title: p.name ?? wave ?? path.basename(p.spec.script), name: own.pass ?? null,
-    repo: p.spec.cwd, branch: facts.branch, head: facts.head, cap: facts.cap + more,
+    repo: p.spec.cwd, branch: facts.branch, head: facts.head,
     follows: facts.follows && { run: facts.follows.run, answered: facts.follows.answered }, then: facts.then, wait: o.wait,
-    seats: [...(review ? [`cap: at most ${facts.cap + more} paid attempts in all, ${facts.cap} of the wave and ${more} of the review after it`] : []), ...p.seats], problems: c.reasons,
-    notes: [...p.says, ...(own.then && !readList(dataDir()).problem ? [noteOf(dataDir(), p.spec.cwd)] : []), ...c.notes, ...(p.planned?.notes ?? []), ...(c.fallback ? [`Codex has no room (${c.codex?.why}): its seats go to the fallback for the whole run`] : [])],
+    ...paidIn(p, facts.cap, c.fell), problems: c.reasons,
+    notes: [...p.says, ...(own.then && !readList(dataDir()).problem ? [noteOf(dataDir(), p.spec.cwd)] : []), ...c.notes, ...(p.planned?.notes ?? []), ...c.fell.map((v) => `${VENDORS[v].name} has no room (${c[v]?.why}): its seats go to the fallback for the whole run`)],
     notChecked: p.spec.guard.ping ? [
       ...ping,
       ...(review && wantsPing(null, now, after) ? [`the review after the wave may first make one small paid ${pingName()} call of its own, and so may each run that goes on by itself from calls that failed: none of them is counted in the cap`] : []),
       ...(own.retries && wantsPing(null, now, after) ? [`each run that goes on by itself from calls that failed may first make one small paid ${pingName()} call of its own: none of them is counted in the cap`] : []),
     ] : [],
+    room: [...rooms].sort(([a], [b]) => (a < b ? -1 : 1)).map(([vendor, m]) => ({ vendor, ok: m.ok, why: m.ok ? null : (m.plain ?? m.why), until: m.ok ? null : (m.until ?? null) })),
   }
   print(JSON.stringify(out, null, 2))
   return 0
@@ -1216,7 +1294,7 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
     say(`a linked worktree: the seats may write to ${gitDir}, where its commits go; ${why}`)
   }
   for (const d of outside) say(`the run reads files in ${d}, outside the worked repo: add --add-dir "${d}" if a seat cannot read them`)
-  if (!own.asked) for (const line of [...limits.problems, ...seats, ...(planned?.notes ?? [])]) say(line)
+  if (!own.asked) for (const line of [...limits.problems, ...seats, ...(planned?.lines([]) ?? []), ...(planned?.notes ?? [])]) say(line)
   let end: Awaited<ReturnType<typeof run>>
   try {
     end = await run({ ...spec, signal: own.whole ? AbortSignal.any([stopper.signal, own.whole.signal]) : stopper.signal, strays: strays.strays })
@@ -1230,7 +1308,10 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
   // What it came to, and the command that goes on from it, read back from what the run left.
   const now = (): string[] => {
     const p = readPrior(dataDir(), runId)
-    return 'refused' in p ? [] : whatNow(p)
+    if ('refused' in p) return []
+    // Why the engine ended it is said right before.
+    const { reason: _said, ...rest } = p
+    return whatNow(rest)
   }
   if (end.how === 'returned') {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.

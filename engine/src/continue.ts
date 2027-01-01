@@ -33,6 +33,7 @@ export type Prior = {
   cap: number
   paid: number // attempts it wrote down as reserved
   how: string // how it ended
+  reason?: string // why the engine ended it, which says when to go on where that was a window
   next: string | null // what its reader said to do next, when one knew the result
   outcome: Record<string, unknown> | null
   args: unknown
@@ -127,7 +128,7 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,
     cap: typeof start.cap === 'number' ? start.cap : 0,
     paid: lines.filter((l) => l.type === 'agent_reserved').length,
-    how: String(end.how), next, outcome,
+    how: String(end.how), ...(typeof end.reason === 'string' && end.reason ? { reason: end.reason } : {}), next, outcome,
     args: json(path.join(runDir, KEPT_ARGS)), seatMap: seatMap as SeatMap | null, launch: obj(start.launch),
     result, results, failed: bad.size, root, ...(review && !outcome ? { unread: true } : {}),
     finish: obj(end.finish) ? (end.finish as unknown as Finish) : undefined,

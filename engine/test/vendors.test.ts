@@ -88,7 +88,7 @@ test("a row for each vendor, and a name that is nobody's is no vendor", () => {
   for (const v of VENDOR_NAMES) {
     const { build, review, headCheck, fallback, ping } = VENDORS[v].models
     assert.deepEqual([build.seat, review.seat, headCheck.seat], [v, v, v], 'its own models are its own')
-    assert.notEqual(fallback?.seat, v, 'and it never falls back on itself')
+    assert.ok(Object.values(fallback).every((to) => [to, ...Object.values(to.rules ?? {})].every((r) => isVendor(r.seat) && r.seat !== v)), 'and it never falls back on itself')
     assert.equal(ping !== null, VENDORS[v].budget.pingAfterMin !== undefined, 'an age to ping at goes with a ping')
   }
 })
@@ -284,7 +284,7 @@ test('what a paid-run preview prints: every --builds with every preset of the ki
   }
   // By label, as a kit whose roles are not known is shown.
   for (const builds of BUILDS) add(`by label, --builds ${builds}`, describeSeats(seatsFor('sdd-task', null, true, builds).map, { cap: 7, lean: false, permissionMode: 'default', from: 'kit default' }))
-  for (const on of BOTH) for (const [name, o] of [['writable', {}], ['read-only', { readOnly: true }], ['web', { web: true }], ['read-only web', { readOnly: true, web: true }]] as const) for (const fallback of on === 'codex' ? [false, true] : [false]) {
+  for (const on of BOTH) for (const [name, o] of [['writable', {}], ['read-only', { readOnly: true }], ['web', { web: true }], ['read-only web', { readOnly: true, web: true }]] as const) for (const fallback of [false, true]) {
     const b = parseBrief(['b.md', '--on', on, '--repo', '/repo', '--cap', '2'], IO)
     add(`a brief on ${on}, ${name}${fallback ? ', --fallback' : ''}`, describeSeats(briefSeatMap(b, fallback), { cap: 2, lean: true, from: 'brief', ...o }))
   }
@@ -467,6 +467,7 @@ const onCodex: SeatRule = { seat: 'codex', model: 'gpt-x' }
 const LAUNCHES: Record<string, SeatMap> = {
   claude: { default: { seat: 'claude' } }, codex: { default: onCodex },
   'codex, with a fallback': { default: onCodex, rules: { a: { seat: 'claude' } }, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } },
+  'claude, with a fallback': { default: { seat: 'claude' }, claude: { fallback: { seat: 'codex', model: 'gpt-x', effort: 'high' } } },
   'codex, its own fallback': { default: onCodex, codex: { fallback: { seat: 'codex', model: 'gpt-y' } } },
   'a changed call on codex, with a fallback': { default: { seat: 'claude' }, codex: { fallback: { seat: 'claude' } }, calls: { abcdefghij: onCodex } },
   'no model, and a seat nobody has': { default: { seat: 'codex' }, rules: { a: { seat: 'claude' }, b: { seat: 'another', model: 'm' } } },
@@ -527,6 +528,7 @@ const RUNS: Record<string, Run> = {
   'codex at its wall, with none': { codex: once(WORDS), figures: [FREE, soon(2200), FREE] },
   'codex at its wall each time': { codex: () => WORDS, figures: [FREE, soon(2200), soon(3200), FREE], own: { holdMaxMs: 60_000 } },
   'claude at its wall': { labels: ['a'], claude: once(wall(NOW + 1100)) },
+  'claude at its wall, with a fallback': { map: { default: { seat: 'claude' }, claude: { fallback: { seat: 'codex', model: 'gpt-x', effort: 'high' } } }, claude: once(wall(null)) },
   'claude at its wall, its reset passed': { labels: ['a'], claude: once(wall(NOW - 1000)) },
   'claude at its wall, no reset known': { labels: ['a'], claude: once(wall(null)) },
   'claude in the words of codex': { labels: ['a'], claude: once(WORDS) },
@@ -577,10 +579,10 @@ for (const [name, s] of Object.entries(RUNS)) test(`what a run says, sends, writ
 // ---------- rules of a row that the files above do not hold ----------
 const ALL_CLAUDE: SeatMap = { default: { seat: 'claude' } }
 
-test('a fallback named under claude sends nothing to another vendor, at its usage wall too', async () => {
-  const map = { ...ALL_CLAUDE, claude: { fallback: { seat: 'codex', model: 'gpt-x' } } } as SeatMap
+test('a fallback named under claude is gone by at its usage wall, as one under codex is', async () => {
+  const map: SeatMap = { ...ALL_CLAUDE, claude: { fallback: { seat: 'codex', model: 'gpt-x' } } }
   const { sent } = (await ran({ labels: ['a'], map, claude: once(wall(null)) })) as { sent: Record<Who, string[]> }
-  assert.deepEqual([sent.claude.length, sent.codex], [2, []])
+  assert.deepEqual([sent.claude.length, sent.codex.length], [1, 2])
 })
 
 test("each Claude call goes by the kept file, which another run may have made newer since the call before", async () => {
@@ -626,10 +628,16 @@ test('a Claude call that named no model is branched with none', async () => {
 // ---------- the whole command, over the real seats ----------
 // Everything between the command line and the program of each vendor, a stand-in here: what is said on the
 // way, and every program that is started, the small call for Claude's figures and the seats' own.
-const COMMANDS: Record<string, { flags: string[]; full?: boolean }> = {
+// `refuses`: every call to that vendor is refused for usage, as its program says it.
+const REFUSES = {
+  claude: [{ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }, { type: 'result', is_error: true, result: 'refused' }],
+  codex: [{ type: 'turn.failed', error: { message: "You've hit your usage limit." } }],
+}
+const COMMANDS: Record<string, { flags: string[]; full?: boolean; refuses?: Who }> = {
   'claude, writable': { flags: ['--on', 'claude'] }, 'claude, the web': { flags: ['--on', 'claude', '--web'] },
   'codex, writable': { flags: ['--on', 'codex'] }, 'codex, the web': { flags: ['--on', 'codex', '--web'] },
   'codex, read-only, no room and a fallback': { flags: ['--on', 'codex', '--read-only', '--fallback'], full: true },
+  'claude, writable, refused and a fallback': { flags: ['--on', 'claude', '--fallback'], refuses: 'claude' }, 'codex, writable, refused and a fallback': { flags: ['--on', 'codex', '--fallback'], refuses: 'codex' },
   'codex, no room, looked at': { flags: ['--on', 'codex', '--show'], full: true }, 'claude, looked at': { flags: ['--on', 'claude', '--show'] },
 }
 for (const [name, c] of Object.entries(COMMANDS)) test(`a whole brief, from its command to each program: ${name}`, async () => {
@@ -639,6 +647,7 @@ for (const [name, c] of Object.entries(COMMANDS)) test(`a whole brief, from its 
   const proc: typeof runProcess = async (bin, args, p) => {
     programs.push(`${bin} ${args.join(' ')}`)
     p.onStart?.(1)
+    if (c.refuses && bin === `/bin/${c.refuses}`) return { code: 1, stdout: REFUSES[c.refuses].map((e) => `${JSON.stringify(e)}\n`).join(''), stderr: '', timedOut: false, started: true, ms: 1 }
     const last = args.indexOf('-o')
     if (last > 0) fs.writeFileSync(args[last + 1] as string, 'done')
     const events = last > 0 ? [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.completed', usage: { input_tokens: 5, cached_input_tokens: 2, output_tokens: 1 } }] : [{ type: 'result', result: 'done', total_cost_usd: 0.5, usage: { input_tokens: 3, output_tokens: 1 }, permission_denials: [] }]
@@ -656,7 +665,7 @@ for (const [name, c] of Object.entries(COMMANDS)) test(`a whole brief, from its 
   try {
     const got = await withHome(async () => ({ exit: await briefCommand(['b.md', '--repo', r.dir, '--cap', '3', ...c.flags]), said: said.map((l) => (l.startsWith('{') ? JSON.parse(l) as unknown : l)), programs }))
     const names = { [r.dir]: '<repo>', [r.data]: '<data>', [r.head]: '<head>', [r.head.slice(0, 12)]: '<head>' }
-    const text = JSON.stringify(scrubbed(got, names)).replace(new RegExp(SESSION, 'g'), '<session>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>').replace(/en_[0-9a-z]{12,}/g, '<run id>').replace(/\b\d+(\.\d+)?s\b/g, '<n>s').replace(/[0-9a-f]{64}\.[0-9a-f]+/, '<digest>')
+    const text = JSON.stringify(scrubbed(got, names)).replace(new RegExp(SESSION, 'g'), '<session>').replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>').replace(/en_[0-9a-z]{12,}/g, '<run id>').replace(/\b\d+(\.\d+)?s\b/g, '<n>s').replace(/[0-9a-f]{64}\.[0-9a-f]+/, '<digest>').replace(/"until":\d+/g, '"until":"<time>"')
     holds('commands', JSON.parse(text), name)
   } finally {
     if (was === undefined) delete process.env.CENTIMANUS_DATA

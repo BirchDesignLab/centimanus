@@ -1,0 +1,525 @@
+{
+ "a word between calls that nobody awaited": {
+  "end": {
+   "how": "returned",
+   "result": [
+    "ok",
+    "ok"
+   ]
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "phase | A",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "log | after the call was asked",
+   "phase | B",
+   "agent_reserved | call 2 | r1 | 1 | codex | gpt-x",
+   "agent_start | call 2 | 1",
+   "log | after the second",
+   "agent_end | call 1 | 1 | true",
+   "agent_end | call 2 | 1 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "# A",
+   "> a1  [claude]",
+   "  after the call was asked",
+   "# B",
+   "> r1  [codex gpt-x/high]",
+   "  after the second",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "< r1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)",
+   "Codex used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "three side by side": {
+  "end": {
+   "how": "returned",
+   "result": [
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_reserved | call 2 | a2 | 1 | claude",
+   "agent_start | call 2 | 1",
+   "agent_reserved | call 3 | a3 | 1 | claude",
+   "agent_start | call 3 | 1",
+   "agent_end | call 1 | 1 | true",
+   "agent_end | call 2 | 1 | true",
+   "agent_end | call 3 | 1 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "> a2  [claude]",
+   "> a3  [claude]",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "< a2  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "< a3  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 3 calls; fresh in 30, cache read 0, out 15; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "two side by side, and the second one's window is full for days": {
+  "end": {
+   "how": "precondition",
+   "reasons": [
+    "Codex's weekly window is at 96 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97). It resets at <time>: add --wait to start now and let the first Codex call wait for it"
+   ]
+  },
+  "lines": [
+   "run_start",
+   "preflight_failed",
+   "run_end | precondition"
+  ],
+  "said": [
+   "stopped at precondition: Codex's weekly window is at 96 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97). It resets at <time>: add --wait to start now and let the first Codex call wait for it"
+  ],
+  "late": 0
+ },
+ "two side by side, and the first one's window is full for days": {
+  "end": {
+   "how": "precondition",
+   "reasons": [
+    "Codex's weekly window is at 96 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97). It resets at <time>: add --wait to start now and let the first Codex call wait for it"
+   ]
+  },
+  "lines": [
+   "run_start",
+   "preflight_failed",
+   "run_end | precondition"
+  ],
+  "said": [
+   "stopped at precondition: Codex's weekly window is at 96 percent, over 90, and the seat map names no fallback for Codex's seats (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97). It resets at <time>: add --wait to start now and let the first Codex call wait for it"
+  ],
+  "late": 0
+ },
+ "refused, and its reset is near": {
+  "end": {
+   "how": "returned",
+   "result": "ok"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | false | refused",
+   "log | Claude refused \"a1\" for usage: the call is held until <time>, then made again",
+   "agent_reserved | call 1 | a1 | 2 | claude",
+   "agent_start | call 1 | 2",
+   "agent_end | call 1 | 2 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "  Claude refused \"a1\" for usage: the call is held until <time>, then made again",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 2 calls; fresh in 20, cache read 0, out 10; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "refused, and its reset is not known": {
+  "end": {
+   "how": "returned",
+   "result": null
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | false | refused",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "< a1  FAILED: refused  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "refused, and its reset is days away": {
+  "end": {
+   "how": "returned",
+   "result": null
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | false | refused",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "< a1  FAILED: refused  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "three refused side by side": {
+  "end": {
+   "how": "returned",
+   "result": [
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_reserved | call 2 | a2 | 1 | claude",
+   "agent_start | call 2 | 1",
+   "agent_reserved | call 3 | a3 | 1 | claude",
+   "agent_start | call 3 | 1",
+   "agent_end | call 1 | 1 | false | refused",
+   "log | Claude refused \"a1\" for usage, and the reset it named has passed: it is made again at once",
+   "agent_reserved | call 1 | a1 | 2 | claude",
+   "agent_start | call 1 | 2",
+   "agent_end | call 2 | 1 | false | refused",
+   "log | Claude refused \"a2\" for usage, and the reset it named has passed: it is made again at once",
+   "agent_reserved | call 2 | a2 | 2 | claude",
+   "agent_start | call 2 | 2",
+   "agent_end | call 3 | 1 | false | refused",
+   "log | Claude refused \"a3\" for usage, and the reset it named has passed: it is made again at once",
+   "agent_reserved | call 3 | a3 | 2 | claude",
+   "agent_start | call 3 | 2",
+   "agent_end | call 1 | 2 | true",
+   "agent_end | call 2 | 2 | true",
+   "agent_end | call 3 | 2 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "> a2  [claude]",
+   "> a3  [claude]",
+   "  Claude refused \"a1\" for usage, and the reset it named has passed: it is made again at once",
+   "  Claude refused \"a2\" for usage, and the reset it named has passed: it is made again at once",
+   "  Claude refused \"a3\" for usage, and the reset it named has passed: it is made again at once",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "< a2  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "< a3  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 6 calls; fresh in 60, cache read 0, out 30; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "Codex refused, and its reset is past the longest wait": {
+  "end": {
+   "how": "returned",
+   "result": null
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | r1 | 1 | codex | gpt-x",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | false | codex failed: You've hit your usage limit.",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> r1  [codex gpt-x/high]",
+   "< r1  FAILED: codex failed: You've hit your usage limit.  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Codex used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "four side by side at a cap of two": {
+  "end": {
+   "how": "capped"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_reserved | call 2 | a2 | 1 | claude",
+   "agent_start | call 2 | 1",
+   "capped",
+   "agent_end | call 1 | 1 | true",
+   "agent_end | call 2 | 1 | true",
+   "files_added",
+   "run_end | capped"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "> a2  [claude]",
+   "the cap of 2 paid attempt(s) is reached: the run ends once the calls already started are back",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "< a2  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 2 calls; fresh in 20, cache read 0, out 10; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "refused at the cap": {
+  "end": {
+   "how": "returned",
+   "result": null
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | false | refused",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "< a1  FAILED: refused  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "three, one at a time": {
+  "end": {
+   "how": "returned",
+   "result": [
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "agent_reserved | call 2 | r2 | 1 | codex | gpt-x",
+   "agent_start | call 2 | 1",
+   "agent_end | call 2 | 1 | true",
+   "agent_reserved | call 3 | a3 | 1 | claude",
+   "agent_start | call 3 | 1",
+   "agent_end | call 3 | 1 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "> r2  [codex gpt-x/high]",
+   "< r2  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "> a3  [claude]",
+   "< a3  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 2 calls; fresh in 20, cache read 0, out 10; window points not known (0 readings of its windows)",
+   "Codex used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "one that cannot be started, twice": {
+  "end": {
+   "how": "returned",
+   "result": null
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_end | call 1 | 1 | false | could not be started",
+   "agent_reserved | call 1 | a1 | 2 | claude",
+   "agent_end | call 1 | 2 | false | could not be started",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "  a1 could not be started; trying once more",
+   "< a1  FAILED: could not be started  <n>s  usage not reported"
+  ],
+  "late": 0
+ },
+ "a call that nobody awaits, and the script returns": {
+  "end": {
+   "how": "returned",
+   "result": "gone"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "a call that nobody awaits, and the script throws": {
+  "end": {
+   "how": "threw",
+   "error": "Error: boom"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a1 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "workflow_end | threw | boom",
+   "files_added",
+   "run_end | threw | Error: boom"
+  ],
+  "said": [
+   "> a1  [claude]",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "a Codex builder in a linked worktree": {
+  "end": {
+   "how": "returned",
+   "result": "ok"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | implementer | 1 | codex | gpt-x",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "seat_commit | call 1 | implementer | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> implementer  [codex gpt-x/high]",
+   "  implementer: committed <commit> for the seat (1 file)",
+   "< implementer  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Codex used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "a Claude builder in a linked worktree": {
+  "end": {
+   "how": "returned",
+   "result": "ok"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | implementer | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "workflow_end | returned",
+   "files_added",
+   "run_end | returned"
+  ],
+  "said": [
+   "> implementer  [claude]",
+   "< implementer  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "two side by side after the first filled the window of the second": {
+  "end": {
+   "how": "interrupted",
+   "reason": "Codex's weekly window is at 96 percent, over 90, until <time>: nothing more is started. Go on from this run after that (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97)"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a0 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "agent_reserved | call 2 | a1 | 1 | claude",
+   "agent_start | call 2 | 1",
+   "agent_end | call 2 | 1 | true",
+   "files_added",
+   "run_end | interrupted | Codex's weekly window is at 96 percent, over 90, until <time>: nothing more is started. Go on from this run after that (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97)"
+  ],
+  "said": [
+   "> a0  [claude]",
+   "< a0  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "> a1  [claude]",
+   "Codex's weekly window is at 96 percent, over 90, until <time>: nothing more is started. Go on from this run after that (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97): the seats it started are ended first",
+   "< a1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 2 calls; fresh in 20, cache read 0, out 10; window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ },
+ "the same, and the one that is out never comes back": {
+  "end": {
+   "how": "interrupted",
+   "reason": "Codex's weekly window is at 96 percent, over 90, until <time>: nothing more is started. Go on from this run after that (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97)"
+  },
+  "lines": [
+   "run_start",
+   "preflight_ok",
+   "workflow_start",
+   "agent_reserved | call 1 | a0 | 1 | claude",
+   "agent_start | call 1 | 1",
+   "agent_end | call 1 | 1 | true",
+   "agent_reserved | call 2 | a1 | 1 | claude",
+   "agent_start | call 2 | 1",
+   "agent_end | call 2 | 1 | false | ended by the engine",
+   "files_added",
+   "run_end | interrupted | Codex's weekly window is at 96 percent, over 90, until <time>: nothing more is started. Go on from this run after that (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97)"
+  ],
+  "said": [
+   "> a0  [claude]",
+   "< a0  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "> a1  [claude]",
+   "Codex's weekly window is at 96 percent, over 90, until <time>: nothing more is started. Go on from this run after that (limit 90, from the default; to change it: npm run engine -- room --set codex.weekly=97): the seats it started are ended first",
+   "< a1  FAILED: ended by the engine  <n>s  usage not reported",
+   "Claude used: 2 calls; fresh in 10, cache read 0, out 5 (1 call(s) reported none); window points not known (0 readings of its windows)"
+  ],
+  "late": 0
+ }
+}

@@ -137,10 +137,10 @@ test('a read-only brief commits nothing; its seat is not writable; a clean tree 
     const before = headOf(clean.dir)
     assert.equal(await briefCommand(flags(clean, '--on', vendor, '--read-only', '--name', 'Look at the parser')), 0, text(sa))
     assert.equal(a.calls[0]?.writable, false, vendor)
-    assert.doesNotMatch(a.calls[0]?.prompt ?? '', /Engine note/, vendor)
+    assert.equal(/Engine note: this call is read-only/.test(a.calls[0]?.prompt ?? ''), vendor === 'claude', vendor)
     assert.equal(headOf(clean.dir), before, vendor)
     assert.match(text(sa), /^brief: Look at the parser \(read-only: nothing is committed\)$/m, vendor)
-    assert.match(text(sa), vendor === 'claude' ? /every label: claude sonnet\/high, permission mode auto, tools Bash,Read,Glob,Grep, lean context/ : /sandbox read-only/, vendor)
+    assert.match(text(sa), vendor === 'claude' ? /every label: claude sonnet\/high, permission mode auto, tools Read,Glob,Grep, lean context/ : /sandbox read-only/, vendor)
     assert.ok(text(sa).includes('read-only: nothing was changed'), text(sa))
     assert.equal(journalOf(runDirOf(sa)).find((l) => l.type === 'run_end')?.finish, undefined, vendor)
 
@@ -216,14 +216,15 @@ test('a web brief\'s reader that leaves the tree changed is reported as a read-o
 })
 
 // ---------- --fallback ----------
-test('--fallback is folded into the seat map as Codex\'s fallback, in the kit default\'s shape, and is not run\'s own flag for a brief', () => {
+test('--fallback is folded into the seat map as the fallback of the vendor the brief is on, in the kit default\'s shape, and is not run\'s own flag for a brief', () => {
   const io = { readFile: () => TEXT, readStdin: () => TEXT }
   const o = parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '2', '--fallback', '--add-dir', 'x'], io)
   const { rest, fallback } = runOptions(o)
   assert.deepEqual([rest, fallback], [['--add-dir', 'x'], true])
   assert.deepEqual(briefSeatMap(o, fallback), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT }, codex: { fallback: CLAUDE_FALLBACK } })
   assert.deepEqual(briefSeatMap(o), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } })
-  assert.throws(() => runOptions(parseBrief(['b.md', '--on', 'claude', '--repo', 'r', '--cap', '2', '--fallback'], io)), /--fallback is for --on codex/)
+  const c = parseBrief(['b.md', '--on', 'claude', '--repo', 'r', '--cap', '2', '--fallback'], io)
+  assert.deepEqual(briefSeatMap(c, runOptions(c).fallback).claude, { fallback: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } })
 })
 
 test('a Codex brief with no room stops at precondition; with --fallback it goes to Claude Opus high, and the kept seat map says so', async () => {
@@ -245,7 +246,7 @@ test('a Codex brief with no room stops at precondition; with --fallback it goes 
   assert.equal(k2.calls.length, 1)
   assert.equal(k2.calls[0]?.model, CLAUDE_FALLBACK.model)
   assert.equal(k2.calls[0]?.effort, CLAUDE_FALLBACK.effort)
-  assert.match(text(s2), /with the fallback, when Codex has no room or its figures are too old: same-vendor checks/)
+  assert.match(text(s2), /with the fallback, when Codex has no room or its figures are too old at the start, or later .*: same-vendor checks/)
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(runDirOf(s2), 'seats.json'), 'utf8')), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT }, codex: { fallback: CLAUDE_FALLBACK } })
 })
 
@@ -254,7 +255,8 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   const r = repo()
   let n = 0
   const seat = fakeSeat('codex', (req) => (++n === 1 ? { fail: 'the seat fell over' } : builds()(req)))
-  const s = setup(r, { codex: seat })
+  const both = { codex: seat, claude: fakeSeat('claude', () => ({ fail: 'it is not called' })) }
+  const s = setup(r, both)
   assert.equal(await briefCommand(flags(r, '--on', 'codex', '--fallback')), 3, 'a call failed: complete is not said')
   const id = runIdOf(s)
   assert.ok(text(s).includes(`1 call(s) failed in it; going on makes only those again: npm run engine -- continue ${id}`), text(s))
@@ -262,7 +264,7 @@ test('continue on a brief run finds its args and seats beside the journal, with 
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(dir, 'args.json'), 'utf8'))).sort(), ['brief', 'commit', 'name', 'writable'])
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'seats.json'), 'utf8')).codex, { fallback: CLAUDE_FALLBACK })
 
-  const after = setup(r, { codex: seat })
+  const after = setup(r, both)
   const before = headOf(r.dir)
   assert.equal(await continueCommand([id]), 0, `${text(after)}\n${after.errs.join('\n')}`)
   const again = runIdOf(after)

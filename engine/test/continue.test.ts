@@ -472,7 +472,7 @@ test('any other failure of a Codex seat is a failed call, as before', async () =
 
 // ---------- Claude refuses a call for usage (#101) ----------
 // The seat's `wall` is read from a documented rejected `rate_limit_event` (seats.test.ts says which).
-test('Claude refused for usage: the call is held until the reset its refusal named, then made again; Claude has no fallback yet (#102)', async () => {
+test('Claude refused for usage: the call is held until the reset its refusal named, then made again, where the map names no fallback', async () => {
   const r = repo()
   // The run's clock stands still: a reset is only waited for while it is ahead, and on a slow machine
   // a real one 40 ms off had passed before the refusal was read, which made this a failed call.
@@ -670,10 +670,15 @@ test('a changed call refused for usage that cannot be made again ends the run th
 test('another call that sends Codex to the fallback for the rest of the run does not take the changed call with it', async () => {
   const r = repo()
   const claude = fakeSeat('claude', () => ({ output: 'c' }))
-  const codex = fakeSeat('codex', (req) => (req.label === 'r1' ? { fail: WALL } : { output: 'x' }))
+  const codex = fakeSeat('codex', (req) => (req.label === 'r1' ? { fail: WALL.replace(/ or try again.*(?=")/, '') } : { output: 'x' }))
   const got = await launch(r, ['r1', 'b', 'r2'], ok, { seats: { claude, codex }, seatMap: moved('b', toCodex(true)) }, roomy)
   assert.deepEqual(got.of('agent_reserved').map((l) => [l.label, l.seat]).slice(0, 4), [['r1', 'codex'], ['r1', 'claude'], ['b', 'codex'], ['r2', 'claude']])
   assert.deepEqual(got.end, { how: 'returned', result: ['c', 'x', 'c', 'c'] })
+  // Where that refusal named a reset, the changed call is not made before it either: here that is past the longest wait.
+  const named = fakeSeat('codex', (req) => (req.label === 'r1' ? { fail: WALL } : { output: 'x' }))
+  const ends = await launch(repo(), ['r1', 'b', 'r2'], ok, { seats: { claude, codex: named }, seatMap: moved('b', toCodex(true)), holdMaxMs: 0 }, roomy)
+  assert.match(String((ends.end as { reason?: string }).reason), /^Codex refused a call for usage, until \S+: nothing more is started\. Go on from this run after that/)
+  assert.deepEqual(ends.of('agent_reserved').map((l) => [l.label, l.seat]), [['r1', 'codex'], ['r1', 'claude']])
 })
 
 test('a branch is read as any run: its record names the run and the call it came from, and a continue of it takes what both made', async () => {

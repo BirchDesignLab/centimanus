@@ -10,7 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { test } from 'node:test'
 import { ROOT } from '../src/config.ts'
-import type { GoLook, WorkProgramAnswer, WorkProgramsAnswer, WorkView } from '../src/types.ts'
+import type { Ahead, GoLook, WorkProgramAnswer, WorkProgramsAnswer, WorkView } from '../src/types.ts'
 
 /** Every file under a folder whose path has this in it, with what it says. */
 const files = (dir: string, of: RegExp): Record<string, string> => Object.fromEntries(
@@ -113,6 +113,17 @@ async function controls(port: number): Promise<void> {
   assert.ok((await post('/api/work/rule', { ...at, ruling: 'gift-card-refunds', text: 'back to the card' })).ok)
   const left = (await view('harbor-site', 'checkout')).waiting.items.map((i) => i.step ?? i.ruling)
   assert.ok(!left.includes('try-it') && !left.includes('gift-card-refunds'), left.join())
+
+  // One yes to two steps: the first may start, the second waits for its merge.
+  const yes = await post('/api/ahead/look', { what: { ...kit, steps: [{ id: 'offline-1', on: 'claude', cap: 2, push: true }, { id: 'offline-2', push: true }], cap: 12, hours: 1 } })
+  assert.ok(yes.ticket, JSON.stringify(yes))
+  assert.ok((await post('/api/ahead/start', { ticket: yes.ticket })).ok)
+  const ahead = async () => ((await (await fetch(`http://127.0.0.1:${port}/api/ahead`)).json()) as { ahead: Ahead }).ahead
+  let a = await ahead()
+  for (const end = performance.now() + 20_000; a.live && !(a.started[0]?.run && a.waits.length > 0) && performance.now() < end; a = await ahead()) await new Promise((r) => setTimeout(r, 200))
+  assert.deepEqual([a.live, a.started.map((s) => s.step), a.waits.length], [true, ['offline-1'], 2], JSON.stringify(a))
+  assert.ok((await post('/api/ahead/stop', {})).ok)
+  assert.ok((await post('/api/go/stop', { run: a.started[0]?.run })).ok)
 }
 
 // The demo's made-up builds (scripts/demo-work.mjs), as the page would ask for them.

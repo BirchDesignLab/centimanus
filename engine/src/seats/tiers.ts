@@ -2,7 +2,7 @@
 // one edit here. A vendor's row (vendors.ts) says what the engine uses which for. Nothing else in the
 // engine spells a model for a seat. A --seats file names its own.
 
-import type { SeatRule } from '../runtime.ts'
+import type { Fallback, SeatRule } from '../runtime.ts'
 
 // ---------- the tiers ----------
 // A model tier is a job, named by the size of model it wants, and each vendor says which of its models fills
@@ -66,3 +66,8 @@ export const CODEX_BUILD: SeatRule = { seat: 'codex', tier: 'build' }
 export const CODEX_HEAD_SEAT: SeatRule = CODEX_SEAT
 // The one reviewer is pinned, whatever the kit asks.
 export const CODEX_REVIEW_SEAT: SeatRule = { seat: 'codex', tier: 'top', effort: CODEX_REVIEW_EFFORT }
+
+// What a kit run's Claude seats go to when Claude has no room and --fallback was given (ruled 12-31-26, #102):
+// the seats that build and fix to Codex's build seat, every round of a fix too, the one reviewer to its review
+// seat, and all else by the role's tier. The effort is the one the kit asks for the role.
+export const CODEX_FALLBACK: Fallback = { ...CODEX_SEAT, rules: { 'implementer*': CODEX_BUILD, 'fixer*': CODEX_BUILD, review: CODEX_REVIEW_SEAT, 'reviewer*': CODEX_REVIEW_SEAT } }

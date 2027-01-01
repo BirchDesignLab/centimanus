@@ -4,6 +4,7 @@
  "work": {
   "project": "lab",
   "program": "first",
+  "version": 1,
   "at": 1796904000000,
   "oldAfter": 86400000,
   "sources": [
@@ -44,6 +45,34 @@
     "on": null,
     "cap": null,
     "branch": "hold",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-hold"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "hold",
+      "base": "main",
+      "at": "C:/work/lab-hold"
+     }
+    },
     "revision": {
      "known": true,
      "value": {
@@ -63,6 +92,8 @@
      },
      "reason": "pull request #1 is merged into main"
     },
+    "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -133,6 +164,34 @@
     "on": null,
     "cap": null,
     "branch": "writers",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-writers"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "writers",
+      "base": "main",
+      "at": "C:/work/lab-writers"
+     }
+    },
     "revision": {
      "known": true,
      "value": {
@@ -151,6 +210,8 @@
      },
      "reason": "pull request #2 is open: https://example.test/example/lab/pull/2"
     },
+    "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -262,6 +323,34 @@
     "on": null,
     "cap": null,
     "branch": "receipt",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-receipt"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "receipt",
+      "base": "main",
+      "at": "C:/work/lab-receipt"
+     }
+    },
     "revision": {
      "known": false,
      "why": "branch receipt has no pull request, so nothing says its head"
@@ -272,6 +361,8 @@
      "owner": "conductor",
      "reason": "its needs hold and it has not been started"
     },
+    "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -356,6 +447,34 @@
     "on": null,
     "cap": null,
     "branch": "docs",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-docs"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "docs",
+      "base": "main",
+      "at": "C:/work/lab-docs"
+     }
+    },
     "revision": {
      "known": false,
      "why": "branch docs has no pull request, so nothing says its head"
@@ -366,6 +485,8 @@
      "owner": "conductor",
      "reason": "it needs nothing and has not been started"
     },
+    "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -455,6 +576,7 @@
     "on": null,
     "cap": null,
     "branch": null,
+    "launch": null,
     "revision": {
      "known": false,
      "why": "the step has no branch"
@@ -465,6 +587,8 @@
      "owner": "developer",
      "reason": "its needs hold; the developer is to do it"
     },
+    "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {
@@ -528,6 +652,34 @@
     "on": null,
     "cap": null,
     "branch": "format",
+    "launch": {
+     "args": [
+      "brief",
+      "--repo",
+      "C:/work/lab-format"
+     ],
+     "missing": [
+      {
+       "what": "brief file",
+       "hole": "<brief file>"
+      },
+      {
+       "what": "--on",
+       "hole": "<claude|codex>"
+      },
+      {
+       "what": "--cap",
+       "hole": "<n>"
+      }
+     ],
+     "then": null,
+     "place": {
+      "repo": "C:/work/lab",
+      "branch": "format",
+      "base": "main",
+      "at": "C:/work/lab-format"
+     }
+    },
     "revision": {
      "known": false,
      "why": "branch format has no pull request, so nothing says its head"
@@ -545,6 +697,8 @@
      ],
      "reason": "waits: the ruling \"one-format\" has not been made"
     },
+    "unsettled": null,
+    "unsure": null,
     "ownership": {
      "known": true,
      "value": {

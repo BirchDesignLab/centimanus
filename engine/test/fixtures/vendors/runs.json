@@ -836,5 +836,60 @@
    "{\"v\":1,\"id\":\"en_v:2\",\"at\":\"<at>\",\"source\":\"centimanus/engine\",\"version\":\"<version>\",\"run\":\"en_v\",\"signature\":\"room:held\",\"project\":\"<project>\",\"vendor\":\"claude\",\"text\":\"The window check refused Claude, 2880 min before its reset.\",\"detail\":{\"refused\":true,\"minutes\":2880},\"ref\":\"en_v\"}",
    "{\"v\":1,\"id\":\"en_v:3\",\"at\":\"<at>\",\"source\":\"centimanus/engine\",\"version\":\"<version>\",\"run\":\"en_v\",\"signature\":\"run:stopped\",\"project\":\"<project>\",\"text\":\"The run stopped for the developer (precondition).\",\"detail\":{\"why\":\"precondition\"},\"ref\":\"en_v:3\"}"
   ]
+ },
+ "claude at its wall, with a fallback": {
+  "end": {
+   "how": "returned",
+   "result": [
+    "ok",
+    "ok",
+    "ok"
+   ]
+  },
+  "said": [
+   "> a  [claude opus/high]",
+   "  Claude refused \"a\" for usage: its seats go to the fallback (codex gpt-x/high) for the rest of the run, so its checks may be same-vendor from here",
+   "< a  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "> r1  [codex gpt-x/high]",
+   "< r1  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "> agent-3  [codex gpt-x/high]",
+   "< agent-3  ok  <n>s  in 10 / cache write 0 / out 5 (cache read 0)",
+   "Claude used: 1 call; fresh in 10, cache read 0, out 5; window points not known (0 readings of its windows)",
+   "Codex used: 3 calls; fresh in 30, cache read 0, out 15; window points not known (1 reading of its windows)"
+  ],
+  "sent": {
+   "claude": [
+    "a: opus, high"
+   ],
+   "codex": [
+    "a: gpt-x, high",
+    "r1: gpt-x, high",
+    "agent-3: gpt-x, high"
+   ]
+  },
+  "journal": [
+   "{\"seq\":1,\"t\":\"<t>\",\"type\":\"run_start\",\"runId\":\"en_v\",\"script\":\"<fixtures>/labels.js\",\"scriptHash\":\"<scriptHash>\",\"cwd\":\"<repo>\",\"argsFile\":null,\"seatMap\":{\"default\":{\"seat\":\"claude\"},\"claude\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-x\",\"effort\":\"high\"}}},\"cap\":9,\"pid\":\"<pid>\"}",
+   "{\"seq\":2,\"t\":\"<t>\",\"type\":\"preflight_ok\",\"repo\":\"<repo>\",\"head\":\"<head>\",\"branch\":\"main\",\"seatMap\":{\"default\":{\"seat\":\"claude\"},\"claude\":{\"fallback\":{\"seat\":\"codex\",\"model\":\"gpt-x\",\"effort\":\"high\"}}},\"codex\":null,\"claude\":{\"ok\":true,\"why\":\"nothing known of Claude's windows: its first call tells them\",\"fiveHour\":null,\"weekly\":null,\"ageMinutes\":null},\"fallback\":false,\"sameVendor\":true}",
+   "{\"seq\":3,\"t\":\"<t>\",\"type\":\"workflow_start\",\"trail\":\"labels\",\"script\":\"<fixtures>/labels.js\",\"scriptHash\":\"<scriptHash>\",\"task\":1}",
+   "{\"seq\":4,\"t\":\"<t>\",\"type\":\"agent_reserved\",\"key\":\"8b85914b9b4e843da77d701af81806ae\",\"trail\":\"labels\",\"label\":\"a\",\"phase\":\"Ask\",\"seat\":\"claude\",\"model\":\"opus\",\"effort\":\"high\",\"attempt\":1,\"outDir\":\"<run>/agents/01-a\",\"tree\":{\"head\":\"<head>\",\"changed\":0}}",
+   "{\"seq\":5,\"t\":\"<t>\",\"type\":\"agent_start\",\"key\":\"8b85914b9b4e843da77d701af81806ae\",\"attempt\":1,\"pid\":\"<pid>\",\"startedAt\":\"<startedAt>\"}",
+   "{\"seq\":6,\"t\":\"<t>\",\"type\":\"agent_end\",\"key\":\"8b85914b9b4e843da77d701af81806ae\",\"attempt\":1,\"ok\":false,\"usageKnown\":true,\"usage\":{\"input\":10,\"cacheWrite\":0,\"cacheRead\":0,\"output\":5},\"costUsd\":null,\"ms\":\"<ms>\",\"denials\":0,\"error\":\"refused\",\"output\":null,\"failure\":\"exit\",\"wall\":true}",
+   "{\"seq\":7,\"t\":\"<t>\",\"type\":\"log\",\"trail\":\"labels\",\"message\":\"Claude refused \\\"a\\\" for usage: its seats go to the fallback (codex gpt-x/high) for the rest of the run, so its checks may be same-vendor from here\"}",
+   "{\"seq\":8,\"t\":\"<t>\",\"type\":\"agent_reserved\",\"key\":\"8b85914b9b4e843da77d701af81806ae\",\"trail\":\"labels\",\"label\":\"a\",\"phase\":\"Ask\",\"seat\":\"codex\",\"model\":\"gpt-x\",\"effort\":\"high\",\"attempt\":2,\"outDir\":\"<run>/agents/01-a\",\"tree\":{\"head\":\"<head>\",\"changed\":0}}",
+   "{\"seq\":9,\"t\":\"<t>\",\"type\":\"agent_start\",\"key\":\"8b85914b9b4e843da77d701af81806ae\",\"attempt\":2,\"pid\":\"<pid>\",\"startedAt\":\"<startedAt>\"}",
+   "{\"seq\":10,\"t\":\"<t>\",\"type\":\"agent_end\",\"key\":\"8b85914b9b4e843da77d701af81806ae\",\"attempt\":2,\"ok\":true,\"usageKnown\":true,\"usage\":{\"input\":10,\"cacheWrite\":0,\"cacheRead\":0,\"output\":5},\"costUsd\":null,\"ms\":\"<ms>\",\"denials\":0,\"output\":\"ok\"}",
+   "{\"seq\":11,\"t\":\"<t>\",\"type\":\"agent_reserved\",\"key\":\"8b84b83f4ab627d426ec003a0b169557\",\"trail\":\"labels\",\"label\":\"r1\",\"phase\":\"Ask\",\"seat\":\"codex\",\"model\":\"gpt-x\",\"effort\":\"high\",\"attempt\":1,\"outDir\":\"<run>/agents/02-r1\",\"tree\":{\"head\":\"<head>\",\"changed\":0}}",
+   "{\"seq\":12,\"t\":\"<t>\",\"type\":\"agent_start\",\"key\":\"8b84b83f4ab627d426ec003a0b169557\",\"attempt\":1,\"pid\":\"<pid>\",\"startedAt\":\"<startedAt>\"}",
+   "{\"seq\":13,\"t\":\"<t>\",\"type\":\"agent_end\",\"key\":\"8b84b83f4ab627d426ec003a0b169557\",\"attempt\":1,\"ok\":true,\"usageKnown\":true,\"usage\":{\"input\":10,\"cacheWrite\":0,\"cacheRead\":0,\"output\":5},\"costUsd\":null,\"ms\":\"<ms>\",\"denials\":0,\"output\":\"ok\"}",
+   "{\"seq\":14,\"t\":\"<t>\",\"type\":\"agent_reserved\",\"key\":\"8e40d0ff9da1e903c91bd760b1f1db2f\",\"trail\":\"labels\",\"label\":\"agent-3\",\"seat\":\"codex\",\"model\":\"gpt-x\",\"effort\":\"high\",\"attempt\":1,\"outDir\":\"<run>/agents/03-agent-3\",\"tree\":{\"head\":\"<head>\",\"changed\":0}}",
+   "{\"seq\":15,\"t\":\"<t>\",\"type\":\"agent_start\",\"key\":\"8e40d0ff9da1e903c91bd760b1f1db2f\",\"attempt\":1,\"pid\":\"<pid>\",\"startedAt\":\"<startedAt>\"}",
+   "{\"seq\":16,\"t\":\"<t>\",\"type\":\"agent_end\",\"key\":\"8e40d0ff9da1e903c91bd760b1f1db2f\",\"attempt\":1,\"ok\":true,\"usageKnown\":true,\"usage\":{\"input\":10,\"cacheWrite\":0,\"cacheRead\":0,\"output\":5},\"costUsd\":null,\"ms\":\"<ms>\",\"denials\":0,\"output\":\"ok\"}",
+   "{\"seq\":17,\"t\":\"<t>\",\"type\":\"workflow_end\",\"trail\":\"labels\",\"script\":\"<fixtures>/labels.js\",\"scriptHash\":\"<scriptHash>\",\"task\":1,\"how\":\"returned\"}",
+   "{\"seq\":18,\"t\":\"<t>\",\"type\":\"files_added\",\"from\":\"<head>\",\"to\":\"<head>\",\"files\":[]}",
+   "{\"seq\":19,\"t\":\"<t>\",\"type\":\"run_end\",\"how\":\"returned\",\"used\":{\"claude\":{\"calls\":1,\"usageUnknown\":0,\"input\":10,\"cacheWrite\":0,\"cacheRead\":0,\"output\":5,\"readings\":0,\"fiveHour\":null,\"weekly\":null,\"reset\":{\"fiveHour\":false,\"weekly\":false}},\"codex\":{\"calls\":3,\"usageUnknown\":0,\"input\":30,\"cacheWrite\":0,\"cacheRead\":0,\"output\":15,\"readings\":1,\"fiveHour\":null,\"weekly\":null,\"reset\":{\"fiveHour\":false,\"weekly\":false}}}}"
+  ],
+  "signals": [
+   "{\"v\":1,\"id\":\"en_v:1\",\"at\":\"<at>\",\"source\":\"centimanus/engine\",\"version\":\"<version>\",\"run\":\"en_v\",\"signature\":\"usage:wall\",\"project\":\"<project>\",\"vendor\":\"claude\",\"text\":\"Claude's usage limit refused a call.\",\"ref\":\"en_v:6\"}"
+  ]
  }
 }

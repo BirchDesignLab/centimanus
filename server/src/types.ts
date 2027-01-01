@@ -805,9 +805,14 @@ export interface WorkStep {
   on: 'claude' | 'codex' | null
   cap: number | null
   branch: string | null
+  // The start it would have, whatever is against it now; null for a `you` step. Whether it may start is `dispatch` alone.
+  launch: WorkLaunch | null
   // The newest head known of its branch.
   revision: WorkKnown<{ id: string; pull: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; url: string }>
   eligibility: WorkEligibility
+  // Of a step in review: what its runs left open beside the pull request, and that this is not known of one. Or null.
+  unsettled: string | null
+  unsure: string | null
   ownership: WorkKnown<WorkOwnership>
   evidence: { pulls: WorkKnown<WorkPull[]>; runs: WorkKnown<WorkEngineRun[]> }
   process: WorkProcess
@@ -836,6 +841,8 @@ export interface WorkSource {
 export interface WorkView {
   project: string
   program: string
+  // The id of the program's record: another one is another version of the program.
+  version: number
   at: number
   // A statement older than this is marked old.
   oldAfter: number
@@ -906,6 +913,8 @@ export interface GoLook {
   problems: string[]
   notes: string[]
   notChecked: string[]
+  // Whether each vendor with a seat has room now, whatever `wait` says. `until`: when its window opens, if known.
+  room: { vendor: 'claude' | 'codex'; ok: boolean; why: string | null; until: number | null }[]
   folder: { made: boolean; from: string | null } | null
 }
 
@@ -917,6 +926,79 @@ export type GoLookAnswer = { ok: true; look: GoLook; ticket: string | null } | G
 // was, and ended with no run, `error` having its own words. 'not known': it is still on its way.
 export type GoStartAnswer = { ok: true; run: string } | (GoRefused & { began: 'no' | 'ended' | 'not known' })
 export type GoActAnswer = { ok: true; line: string } | GoRefused
+
+// ---------- run until it needs me ----------
+// One yes to several steps of a build: each is started when it becomes clear, until something is the person's to
+// decide. The rules are in ahead.ts. `on`, `cap` and `push` as in GoWhat, only where the step names none.
+export interface AheadStep {
+  id: string
+  on?: 'claude' | 'codex'
+  cap?: number
+  push?: boolean
+}
+// `cap`: the most paid calls for all of them together. `hours`: after so many nothing is started.
+export interface AheadWhat {
+  project: string
+  program: string
+  steps: AheadStep[]
+  cap: number
+  hours: number
+}
+// A step as the yes covers it: the vendor of a brief, the cap of its run with that of the review after it, the
+// small calls that may come first beside it (`small`), what both make (`most`), what is done once it is complete,
+// who is paid in the engine's words, and the file that says what is to be done.
+export interface AheadCovers {
+  step: string
+  on: 'claude' | 'codex' | null
+  cap: number
+  small: number
+  most: number
+  then: 'push' | 'pr' | null
+  seats: string[]
+  file: string
+}
+// `left`: what was asked and is not covered, and why. `sure`: how many steps the cap covers whatever they take,
+// and `all`: what all of them can take. `until`: the end, were the yes to come now; after it the end itself.
+export interface AheadLook {
+  steps: AheadCovers[]
+  left: { step: string; why: string }[]
+  cap: number
+  hours: number
+  until: number
+  sure: number
+  all: number
+}
+export type AheadLookAnswer = { ok: true; look: AheadLook; ticket: string } | GoRefused
+// `spent`: what it paid for once its engine has ended, null while it is out or where that cannot be read. Then
+// `most` counts.
+export interface AheadStarted {
+  step: string
+  run: string | null
+  at: number
+  most: number
+  spent: number | null
+  out: boolean
+  // When its engine ended, null while it is out. A pull request it was to open may show a little after that.
+  ended: number | null
+}
+export interface Ahead {
+  project: string
+  program: string
+  asked: AheadStep[]
+  look: AheadLook
+  at: number
+  live: boolean
+  started: AheadStarted[]
+  // What it waits for, and since when where a step stands could not be read. Only while it is live.
+  waits: string[]
+  unknown: { since: number; why: string } | null
+  // `time`: its hours were over. `you`: the person ended it. `restart`: a start of the inbox did.
+  ended: { at: number; how: 'done' | 'time' | 'stop' | 'you' | 'restart'; step: string | null; why: string } | null
+  // The steps not done when it last looked.
+  left: string[]
+  // Only while it is live in another inbox over the same data folder: that one's port, where it is known.
+  other: { port: number | null } | null
+}
 
 export interface Go {
   look(input: { key: string; what: GoWhat }): Promise<GoLookAnswer>

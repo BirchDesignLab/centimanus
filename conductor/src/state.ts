@@ -206,7 +206,7 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
 type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
-  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before }
+  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; why?: string; isReview?: true; review?: Review; before?: Before }
   | { is: 'finished'; runId: string; toReview?: string }
   // ended: the run's id, when it surely ended and only what it came to is not known.
   | { is: 'unknown'; why: string; ended?: string }
@@ -235,14 +235,15 @@ function cameTo(run: Run): CameTo {
   return { is: 'unfinished', text: `(${at})${run.asks.known && run.asks.value.length > 0 ? `, and asks: ${run.asks.value.join(' | ')}` : ''}` }
 }
 
+const isReviewRun = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
+
 // A merge is the developer's, so what the newest review came to is said beside it, and that a run came
 // after it. Nothing for an approval with no run after it, or where no run is known to be a review.
 function noteOf(runs: Known<Run[]> | undefined): string {
   const counted = runs?.known ? runs.value.filter(began) : []
-  const isReview = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
   const newest = counted[0]
-  const other = newest !== undefined && !isReview(newest) && newest.how.known && newest.how.value === 'returned' && !newest.what.known ? '; what its newest run came to is not known' : ''
-  const i = counted.findIndex(isReview)
+  const other = newest !== undefined && !isReviewRun(newest) && newest.how.known && newest.how.value === 'returned' && !newest.what.known ? '; what its newest run came to is not known' : ''
+  const i = counted.findIndex(isReviewRun)
   if (i === -1) return other
   const got = cameTo(counted[i] as Run)
   // After a run that a facts file gives, which may be a review itself, "its newest" would say too much.
@@ -288,7 +289,7 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (!run.stopPoint.known) return { is: 'unknown', why: `run ${id}: where it stopped is not known: ${run.stopPoint.why}` }
   const next = run.next.value
   const stopPoint = run.stopPoint.value
-  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false, returned: false, next, stopPoint, ...isReview }
+  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false, returned: false, next, stopPoint, ...(run.why === undefined ? {} : { why: run.why }), ...isReview }
   if (notApproved(next)) return { is: 'stopped', runId: id, how: 'stopped', asks: [], died: false, returned: true, next, stopPoint, ...isReview, review: reasonIn(run) }
   if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}`, ended: id }
   const what = run.what.value
@@ -298,6 +299,22 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
     return { is: 'stopped', runId: id, how: what, asks: run.asks.value, died: false, returned: true, next, stopPoint, ...isReview }
   }
   return { is: 'unknown', why: what === null ? `run ${id} returned with no outcome, so whether it finished is not known` : `run ${id} came to "${what}", which this reader does not know` }
+}
+
+/**
+ * What a step's runs left open, for whoever would take its open pull request for one that only waits to be merged.
+ * `left`: its newest review did not approve or did not finish, or its newest run did not come to complete.
+ * `unsure`: that this is not known of one of them, and why. Fields of their own, so that nobody reads either out of
+ * the words beside a merge.
+ */
+export function unsettled(runs: Known<Run[]> | undefined): { left: string | null; unsure: string | null } {
+  const review = runs?.known ? runs.value.filter(began).find(isReviewRun) : undefined
+  const got = review && cameTo(review)
+  const v = runs?.known ? verdictOf(runs) : undefined
+  const unsure = got?.is === 'not known' ? 'whether its newest review approved it is not known' : v?.is === 'unknown' ? v.why : null
+  if (got?.is === 'not approved') return { left: `its newest review is not approved: ${got.text}`, unsure }
+  if (got?.is === 'unfinished') return { left: `its newest review did not finish ${got.text}`, unsure }
+  return { left: v?.is === 'stopped' ? `its newest run ${v.runId} ${v.died ? 'died without finishing' : `ended without finishing (${v.how})`}${v.asks.length > 0 ? `, and asks: ${v.asks.join(' | ')}` : ''}` : null, unsure }
 }
 
 const NK = (step: string, because: string[], holdsSlot: boolean, ended?: string): StepState => {
@@ -329,7 +346,7 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   }
   if (verdict.is === 'unknown') return NK(step.id, [verdict.why], false, verdict.ended)
   if (verdict.is === 'stopped') {
-    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
+    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.why === undefined ? '' : `: ${verdict.why}`}${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
     return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.isReview ? { isReview: true } : {}), ...(verdict.review ? { review: verdict.review } : {}), ...(verdict.before ? { before: verdict.before } : {}), reason }
   }
   if (verdict.is === 'finished') {

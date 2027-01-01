@@ -259,13 +259,15 @@ function baseOf(repo: string, known: Ref[], onto?: string): Ref | string {
 }
 
 // Why no pull request can be opened, or null: asked for itself, since a repository of the private list, or one that is
-// pushed elsewhere than it is read from, is looked through against no base. `git`: a test's own.
-export function noBase(repo: string, onto?: string, git: Git = gitIn(repo)): string | null {
+// pushed elsewhere than it is read from, is looked through against no base. `branch`: the one that would be pushed for
+// it, which is never the one it goes into (`own`): that push would be all of it. `git`: a test's own.
+export function noBase(repo: string, branch: string, onto?: string, git: Git = gitIn(repo)): { why: string; own?: true } | null {
   try {
     const base = baseOf(repo, refsOf(git), onto)
-    return typeof base === 'string' ? base : null
+    if (typeof base === 'string') return { why: base }
+    return base.name === `${REMOTE}${branch}` ? { own: true, why: `the branch checked out is the one that a pull request would go into. Give the work a branch of its own: git -C "${repo}" switch -c <the branch>` } : null
   } catch {
-    return 'whether there is a branch to open a pull request into cannot be told: git does not say it'
+    return { why: 'whether there is a branch to open a pull request into cannot be told: git does not say it' }
   }
 }
 
@@ -590,28 +592,29 @@ function waysOn(l: Looked, quiet: boolean): string[] {
   return out
 }
 
+const saidIn = (repo: string, args: string[]): string => {
+  try {
+    return linesOf(gitIn(repo)(args))[0] ?? ''
+  } catch {
+    return ''
+  }
+}
+const branchIn = (repo: string): string => saidIn(repo, ['branch', '--show-current'])
 // The branch that is checked out there now, as its push would be. It asks nobody.
 function lookHere(repo: string, data: string, then: Then | null): Looked {
-  const said = (args: string[]): string => {
-    try {
-      return linesOf(gitIn(repo)(args))[0] ?? ''
-    } catch {
-      return ''
-    }
-  }
-  return lookThrough({ repo, sha: said(['rev-parse', '--verify', 'HEAD^{commit}']), branch: said(['branch', '--show-current']), data, then })
+  return lookThrough({ repo, sha: saidIn(repo, ['rev-parse', '--verify', 'HEAD^{commit}']), branch: branchIn(repo), data, then })
 }
 
-// Why a launch with --then is not to start: there is no branch to open a pull request into, or what is on its branch
+// Why a launch with --then is not to start: there is no branch to open a pull request into, or from, or what is on it
 // already could not go out, and the run would be paid for first. It is kept with the look and with the refusal, so no
 // name is in it.
 export function atLaunch(repo: string, data: string, then: Then): string[] {
   const hush = hushed(repo, data)
   const says = (why: string): string => hush.lines([`--then ${then} would push nothing: ${why}. A start without --then goes`]).join('. ')
-  const none = then === 'pr' ? noBase(repo) : null
+  const none = then === 'pr' ? noBase(repo, branchIn(repo)) : null
   const l = lookHere(repo, data, none ? null : then)
   const held = heldBack(l, true)
-  const out = none ? [says(none)] : []
+  const out = none ? [says(none.why)] : []
   if (!held) return out
   const free = `which is free: ${COMMAND} --repo "${repo}"`
   let why = held.why
