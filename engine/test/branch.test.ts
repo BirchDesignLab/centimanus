@@ -1010,6 +1010,17 @@ test('the changed call of a web brief is shown with the tools it gets: the reade
   assert.doesNotMatch(v.text(), /if it is the reader/)
 })
 
+test('the changed call of a read-only brief that goes to Claude reads only: no Bash in what is shown, and it is told so', async () => {
+  const w = world(() => ({ output: 'looked\nLEFT: nothing' }), () => ({ output: 'looked\nLEFT: nothing' }))
+  const f = await briefRun(w, '--read-only')
+  const argv = [f.id, '--at', '1', '--on', 'claude', '--cap', '2']
+  assert.equal(await branchCommand(argv), 0, why(w))
+  assert.match(w.text(), /^ +now claude sonnet\/high, permission mode auto, tools Read,Glob,Grep, lean context$/m)
+  assert.equal(await branchCommand([...argv, '--go']), 0, why(w))
+  assert.equal(w.claude.calls[0]?.writable, false)
+  assert.match(w.claude.calls[0]?.prompt ?? '', /Engine note: this call is read-only/)
+})
+
 // ---------- refusals of the command, each with nothing made ----------
 // A run of labels.js, and the command that would branch it at its first call, on Codex.
 const atA = async (w: World, o: Partial<RunSpec> = {}) => {

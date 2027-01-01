@@ -4,11 +4,11 @@
 //
 // It imports nothing that reads a row back, so the rows are there whichever file loads first.
 
-import type { SeatRule } from '../runtime.ts'
+import type { Fallback, SeatRule } from '../runtime.ts'
 import { claudeEffort, codexEffort } from './effort.ts'
 import type { ProcResult } from './proc.ts'
 import type { Budget, Refusal } from './room.ts'
-import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_BUILD, CODEX_EFFORT, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_TIERS, PING_MODEL, MODEL_TIERS } from './tiers.ts'
+import { CLAUDE_BRIEF_EFFORT, CLAUDE_BUILD, CLAUDE_FALLBACK, CLAUDE_MODEL, CLAUDE_SEAT, CLAUDE_TIERS, CODEX_BUILD, CODEX_EFFORT, CODEX_FALLBACK, CODEX_HEAD_SEAT, CODEX_MODEL, CODEX_REVIEW_SEAT, CODEX_TIERS, PING_MODEL, MODEL_TIERS } from './tiers.ts'
 import type { TierModels, ModelTier } from './tiers.ts'
 
 export type VendorRow = {
@@ -35,6 +35,7 @@ export type VendorRow = {
   effort: (model: string | undefined, effort: string | undefined) => string | undefined // as its program is given it
   scriptModel: boolean // takes the model a script asks for when the seat's rule names none
   commitsInWorktree: boolean // its seat can commit in a linked worktree; where not, the engine does (seatcommit.ts)
+  readOnlyRuns: boolean // its read-only seat can still run a command, one that writes nothing
   web: string // what a seat that reads the web reads it with
   // A call refused for usage, so that nothing ran.
   wall: {
@@ -48,16 +49,15 @@ export type VendorRow = {
   tiers: TierModels // which of its models fills each tier (tiers.ts)
   // The models the engine names for it by itself (tiers.ts). A rule with no model leaves it to the kit;
   // one that names a tier is filled from `tiers`.
-  // Of `fallback` only whether it is null counts: the seat fallen to is CLAUDE_FALLBACK (defaults.ts,
-  // brief.ts). `review` and `headCheck` are read of Codex's row alone (defaults.ts).
+  // `review` and `headCheck` are read of Codex's row alone (defaults.ts).
   models: {
     build: SeatRule
     review: SeatRule
     headCheck: SeatRule
     brief: { model: string; effort: string }
-    // Where its seats go for the rest of a run when it has no room and --fallback asked for that. Null:
-    // they never go to another, whatever a seat map says (#102).
-    fallback: SeatRule | null
+    // Where its seats go for the rest of a run when it has no room and --fallback asked for that (#102): in a
+    // kit script, and in a brief. --fallback writes it in the seat map, and from there on only the map is read.
+    fallback: { kit: Fallback; brief: Fallback }
     ping: string | null // the small paid call that brings its figures up to date (claudeping.ts). Null: none.
   }
 }
@@ -94,6 +94,7 @@ const ROWS = {
     effort: claudeEffort,
     scriptModel: true,
     commitsInWorktree: true,
+    readOnlyRuns: false,
     web: 'WebFetch and WebSearch, with Read, Glob and Grep, and no Bash, Edit or Write',
     // By the seat's `wall`, which claude.ts sets from a `rate_limit_event` whose status is "rejected"
     // (documented: the Agent SDK TypeScript reference, SDKRateLimitEvent; not captured). Its words are
@@ -101,7 +102,7 @@ const ROWS = {
     wall: { is: (r) => r.wall !== undefined, reset: (r) => r.wall?.until ?? null, clock: () => null },
     reports: { dollars: true, refusals: true, context: true },
     tiers: CLAUDE_TIERS,
-    models: { build: CLAUDE_BUILD, review: CLAUDE_SEAT, headCheck: CLAUDE_SEAT, brief: { model: CLAUDE_MODEL, effort: CLAUDE_BRIEF_EFFORT }, fallback: null, ping: PING_MODEL },
+    models: { build: CLAUDE_BUILD, review: CLAUDE_SEAT, headCheck: CLAUDE_SEAT, brief: { model: CLAUDE_MODEL, effort: CLAUDE_BRIEF_EFFORT }, fallback: { kit: CODEX_FALLBACK, brief: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } }, ping: PING_MODEL },
   },
   codex: {
     name: 'Codex',
@@ -123,6 +124,7 @@ const ROWS = {
     effort: (_model, effort) => codexEffort(effort),
     scriptModel: false,
     commitsInWorktree: false,
+    readOnlyRuns: true,
     web: "Codex's live web search, read-only sandbox",
     // By its own words when the account's window is used up, from a real run's journal (12-14-26):
     // "You've hit your usage limit. Upgrade to Pro (...), visit ... to purchase more credits or try
@@ -137,7 +139,7 @@ const ROWS = {
     },
     reports: { dollars: false, refusals: false, context: true },
     tiers: CODEX_TIERS,
-    models: { build: CODEX_BUILD, review: CODEX_REVIEW_SEAT, headCheck: CODEX_HEAD_SEAT, brief: { model: CODEX_MODEL, effort: CODEX_EFFORT }, fallback: CLAUDE_FALLBACK, ping: null },
+    models: { build: CODEX_BUILD, review: CODEX_REVIEW_SEAT, headCheck: CODEX_HEAD_SEAT, brief: { model: CODEX_MODEL, effort: CODEX_EFFORT }, fallback: { kit: CLAUDE_FALLBACK, brief: CLAUDE_FALLBACK }, ping: null },
   },
 } satisfies Record<string, VendorRow>
 

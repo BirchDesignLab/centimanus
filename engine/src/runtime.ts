@@ -17,10 +17,10 @@ import { Meter, usedLines } from './points.ts'
 import type { Flight, Points, Used } from './points.ts'
 import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
-import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, preflight, rulesOf, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
 import type { Checked, Claim, Guard, Launch } from './preflight.ts'
 import { REVIEW, readResult, reviewEnd } from './reader.ts'
-import { MESSAGE_FILE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
+import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
 import type { Beat } from './seats/heartbeat.ts'
@@ -40,8 +40,10 @@ import type { Writer } from './signals.ts'
 // model it may name a tier (seats/tiers.ts), or `role`: the tier the call's own ask comes to (kit.ts,
 // modelTierOf). Never both (preflight.ts, tierReasons).
 export type SeatRule = { seat: string; model?: string; tier?: ModelTier | 'role'; effort?: string }
-// `codex`: what counts as room for Codex, and the rule its seats fall back to, for the whole run,
-// when it has none.
+// Where a vendor's seats go for the rest of the run when it has no room: one rule, and over it a rule for each label
+// that needs its own, looked up as a map's are (preflight.ts, swapSeats).
+export type Fallback = SeatRule & { rules?: Record<string, SeatRule> }
+// `codex`: what counts as room for Codex. `fallback`, under either vendor: where its seats go when it has none.
 // `claude`, and the same names under `codex`: how far each vendor's windows may be filled and what
 // one call is allowed (seats/room.ts, Budget).
 // `calls`: the rule for one call, by its key (journal.ts, keyOf), looked at before any label. A
@@ -50,7 +52,7 @@ export type SeatRule = { seat: string; model?: string; tier?: ModelTier | 'role'
 // script's own; the key is still made from the script's. Such a call never falls back, and one refused
 // for usage that cannot be made again ends the run.
 export type CallRule = SeatRule & { prompt?: string }
-export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; calls?: Record<string, CallRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: SeatRule }; claude?: Partial<Budget> }
+export type SeatMap = { default?: SeatRule; rules?: Record<string, SeatRule>; calls?: Record<string, CallRule>; codex?: Partial<RoomSettings> & Partial<Budget> & { fallback?: Fallback }; claude?: Partial<Budget> & { fallback?: Fallback } }
 
 export type AgentOpts = { label?: string; model?: string; effort?: string; tier?: string; schema?: unknown; phase?: string; [k: string]: unknown }
 
@@ -127,9 +129,8 @@ export type RunSpec = {
   // The run's own name for the inbox's row, kept in the run's first line: a brief's, for one. Without
   // it the row is named by the script.
   name?: string
-  // The longest a call waits for a window to reset when the vendor refuses it for usage: Codex when
-  // the seat map names no fallback, Claude always (#101). Past it, or with no reset known, the call
-  // fails as any other.
+  // The longest a call waits for a window to reset when the vendor refuses it for usage and the seat map
+  // names no fallback for that vendor (#101). Past it, or with no reset known, the call fails as any other.
   holdMaxMs?: number
   // --wait: a launch with no Codex or Claude room starts when the reset is within holdMaxMs, and its
   // first call on that vendor waits for it (#55, #101).
@@ -264,7 +265,8 @@ const hang = () => new Promise<never>(() => {})
 
 type State = {
   o: RunSpec
-  seatMap: SeatMap // as settled at the start
+  seatMap: SeatMap // as settled at the start, and then as it is once seats went to a fallback
+  asked: Set<Vendor> // those whose program and sign-in were looked at: every one with a seat at the start
   journal: Journal
   reserved: number // paid attempts written down, against the cap
   calls: number // agent calls, for folder names and default labels
@@ -470,7 +472,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
-    o, seatMap: checked?.seatMap ?? o.seatMap, journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
+    o, seatMap: checked?.seatMap ?? o.seatMap, asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
     pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
@@ -601,7 +603,7 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
         journal.write('log', { trail: '', message: n })
         o.say(n)
       }
-      if (checked.fallback) o.say(`Codex has no room (${checked.codex?.why}): its seats go to the fallback for the whole run${checked.sameVendor ? ', so the checks are same-vendor' : ''}`)
+      for (const v of checked.fell) o.say(`${VENDORS[v].name} has no room (${checked[v]?.why}): its seats go to the fallback for the whole run${checked.sameVendor ? ', so the checks are same-vendor' : ''}`)
     }
 
     if (o.signal?.aborted) interrupt(null)
@@ -911,7 +913,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
     let slot = false
     let flew = false
     let kept = false
-    let release: (() => void) | null = null // takes away this call's mark as one that is out
+    let release = null as (() => void) | null // takes away this call's mark as one that is out
     let flight: Flight | null = null // this attempt, out on its vendor, for the meter
     try {
       // A slot first, so a call that is only waiting its turn has no reservation that "may have run".
@@ -951,8 +953,13 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
         st.seatMap = swapSeats(st.seatMap, vendor, to)
         ;({ seat, model, effort } = seated())
         // One that goes by the role or the script may give the next call another model.
-        const alone = to.tier === 'role' || !(to.tier ?? to.model)
+        const alone = to.rules !== undefined || to.tier === 'role' || !(to.tier ?? to.model)
         return `(${alone ? 'this call on ' : ''}${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}) for the rest of the run, so its checks may be same-vendor from here`
+      }
+      // Said of a vendor with no room that another's seats came to: it has nowhere to send them.
+      const either = (vendor: Vendor): string => {
+        const other = changed ? undefined : cameFrom(o.seatMap, st.seatMap, vendor)
+        return other ? ` (${VENDORS[other].name} has no room either, and its seats came here)` : ''
       }
       let holds = 0
       let atOnce = false // whether it was already made again at once, its named reset having passed
@@ -964,53 +971,70 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       }
       // The vendor's windows are looked at before every paid call, with every call out on that
       // vendor across all runs. A call that may not start waits: for calls to come back, or for the
-      // window to reset when that is within the longest wait. Past it, Codex's seats go to the
-      // fallback when one is named; else the run is ended, to be gone on from after the reset.
+      // window to reset when that is within the longest wait. Past it, the vendor's seats go to the
+      // fallback when one is named; else the run is ended, to be gone on from after the reset. False when
+      // the run is ending. Asked again of the vendor a refused call went to, so none is paid for to find it full.
       const data = o.guard?.data
-      // The first look may take the last reading of a vendor asked live when it is fresh; a call that waits reads again.
-      for (let said = false, first = true; data && isVendor(seat.name); first = false) {
-        const at = (o.guard?.now ?? Date.now)()
-        const vendor = seat.name
-        const limits = (first && isLive(vendor) ? st.meter.fresh(vendor, REUSE_MS) : null) ?? see(vendor)
-        // The limits are the default, then limits.json (read again before every call, so one the
-        // developer changes while a run waits is taken up), then this run's own seat map.
-        const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
-        const a = admit(VENDORS[vendor].name, limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
-        if (a.ok) {
-          heldEnds(at)
-          release = markOut(data, vendor, o.runId, n, at)
-          break
+      const mayStart = async (): Promise<boolean> => {
+        release?.()
+        release = null
+        // The first look may take the last reading of a vendor asked live when it is fresh; a call that waits reads again.
+        for (let said = false, first = true; data && isVendor(seat.name); first = false) {
+          const at = (o.guard?.now ?? Date.now)()
+          const vendor = seat.name
+          // One that had no seat until now. A Claude seat asks for its sign-in by itself (main.ts).
+          if (o.guard && isLive(vendor) && !st.asked.has(vendor)) {
+            const { why } = await canRun(vendor, o.cwd, o.guard)
+            if (why) st.interrupt(`${VENDORS[vendor].name} got seats by the fallback, and no call can be made there: ${why}. Nothing more is started. Go on from this run once that is mended`)
+            if (st.ending) return false
+            st.asked.add(vendor)
+          }
+          const limits = (first && isLive(vendor) ? st.meter.fresh(vendor, REUSE_MS) : null) ?? see(vendor)
+          // The limits are the default, then limits.json (read again before every call, so one the
+          // developer changes while a run waits is taken up), then this run's own seat map.
+          const f = inForce(readLimits(limitsFile(data))[vendor], st.seatMap[vendor])
+          const a = admit(VENDORS[vendor].name, limits, callsOut(data, vendor, at), at, f.budget, { vendor, from: f.from })
+          if (a.ok) {
+            heldEnds(at)
+            release = markOut(data, vendor, o.runId, n, at)
+            break
+          }
+          const far = a.until !== null && a.until - at > (o.holdMaxMs ?? HOLD_MAX_MS)
+          if (far) {
+            heldEnds(at)
+            st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
+          }
+          const fell = far ? falls(vendor) : null
+          if (fell) {
+            const m = `${a.plain}: ${VENDORS[vendor].name}'s seats go to the fallback ${fell}`
+            write('log', { trail: here, message: m })
+            o.say(`${pad}  ${m}`)
+            said = false
+            continue
+          }
+          if (far) {
+            st.interrupt(`${a.plain}${either(vendor)}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that${a.fix ? ` ${a.fix}` : ''}`)
+            return false
+          }
+          heldFrom ??= { at, vendor }
+          if (!said) {
+            const m = `"${label}" waits: ${refusal(a)}${either(vendor)}`
+            write('log', { trail: here, message: m })
+            o.say(`${pad}  ${m}`)
+            said = true
+          }
+          await sleep(o.lookMs ?? LOOK_MS, st.stop.signal)
+          if (st.ending) {
+            heldEnds((o.guard?.now ?? Date.now)())
+            return false
+          }
+          // Another call may have sent this vendor's seats away meanwhile.
+          ;({ seat, model, effort } = seated())
+          if (seat.name !== vendor) said = false
         }
-        const far = a.until !== null && a.until - at > (o.holdMaxMs ?? HOLD_MAX_MS)
-        if (far) {
-          heldEnds(at)
-          st.signals?.held({ at: new Date(at).toISOString(), vendor, minutes: ((a.until as number) - at) / 60_000, refused: true })
-        }
-        const fell = far ? falls(vendor) : null
-        if (fell) {
-          const m = `${a.plain}: ${VENDORS[vendor].name}'s seats go to the fallback ${fell}`
-          write('log', { trail: here, message: m })
-          o.say(`${pad}  ${m}`)
-          said = false
-          continue
-        }
-        if (far) {
-          st.interrupt(`${a.plain}, until ${new Date(a.until as number).toISOString()}: nothing more is started. Go on from this run after that${a.fix ? ` ${a.fix}` : ''}`)
-          return hang()
-        }
-        heldFrom ??= { at, vendor }
-        if (!said) {
-          const m = `"${label}" waits: ${refusal(a)}`
-          write('log', { trail: here, message: m })
-          o.say(`${pad}  ${m}`)
-          said = true
-        }
-        await sleep(o.lookMs ?? LOOK_MS, st.stop.signal)
-        if (st.ending) {
-          heldEnds((o.guard?.now ?? Date.now)())
-          return hang()
-        }
+        return true
       }
+      if (!(await mayStart())) return hang()
       const outDir = path.join(o.runDir, 'agents', `${String(n).padStart(2, '0')}-${safe(label)}`)
       o.say(`${pad}> ${label}  [${seat.name}${model ? ` ${model}` : ''}${effort ? `/${effort}` : ''}]`)
 
@@ -1019,17 +1043,24 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // The engine's own modes (a commit by the engine, a read-only seat) are the brief script's alone:
       // any other script that names them in its args is run as the kit's default.
       const brief = isBriefScript(scriptPath)
-      const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args, brief })
-      const engineMode = commitsFor && commitModeOf(args, brief) === 'engine'
       const readOnly = readOnlyCall(args, brief, label)
       const web = webCall(args, brief, label)
       const messageFile = path.join(outDir, MESSAGE_FILE)
       const instructions = 'If a check refuses something, leave it out and report it; never encode, split or disguise a value to pass a check.'
-      const sent = [changed?.prompt ?? String(prompt), instructions]
-      if (commitsFor) sent.push((engineMode ? engineNote(messageFile) : worktreeNote(messageFile, label)))
+      // What hangs on whose seat it is, worked out again when the call goes to another vendor: who commits, from
+      // which HEAD, and what the seat is told.
+      const asSeated = () => {
+        const commitsFor = engineCommits({ seatCommits: Boolean(o.seatCommits), vendor: seat.name, label, args, brief })
+        const engineMode = commitsFor && commitModeOf(args, brief) === 'engine'
+        const sent = [changed?.prompt ?? String(prompt), instructions]
+        if (commitsFor) sent.push((engineMode ? engineNote(messageFile) : worktreeNote(messageFile, label)))
+        if (readOnly && !web && rowOf(seat.name)?.readOnlyRuns === false) sent.push(READ_ONLY_NOTE)
+        if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
+        return { commitsFor, engineMode, sent, headBefore: commitsFor ? headOf(o.cwd) : null }
+      }
+      let { commitsFor, engineMode, sent, headBefore } = asSeated()
       // A read-only seat's HEAD is taken too: it must not have moved.
-      const headBefore = commitsFor || readOnly ? headOf(o.cwd) : null
-      if (commitsFor) fs.mkdirSync(outDir, { recursive: true })
+      const readOnlyHead = readOnly ? headOf(o.cwd) : null
       let res: SeatResult
       for (let attempt = 1; ; attempt++) {
         // Each reservation of a checked run says where the tree stood as that attempt began
@@ -1117,10 +1148,9 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
           st.interrupt(res.error as string)
           return hang()
         }
-        // The vendor refused the call for usage, so nothing ran. Codex's seats go to the fallback the
-        // seat map names, for the rest of the run; with none, the call waits for the window to reset.
-        // Claude has no fallback yet (#102): its call only waits. Either way the call is made again,
-        // as one more paid attempt. Twice at most for one call.
+        // The vendor refused the call for usage, so nothing ran. Its seats go to the fallback the seat map
+        // names, for the rest of the run; with none, the call waits for the window to reset. Either way
+        // the call is made again, as one more paid attempt. Twice at most for one call.
         const walled = isVendor(seat.name) ? seat.name : null
         const who = walled && VENDORS[walled].name
         // A branch exists for its one changed call: refused for usage and not to be made again, it ends
@@ -1134,6 +1164,13 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             m = `${who} refused "${label}" for usage: its seats go to the fallback ${fell}`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
+            if (!(await mayStart())) return hang()
+            if (st.ending && st.ending !== 'capped') break
+            if (st.reserved >= o.cap) {
+              cap()
+              return hang()
+            }
+            ;({ commitsFor, engineMode, sent, headBefore } = asSeated())
           } else {
             const at = (o.guard?.now ?? Date.now)()
             // Claude's windows as its refusal's own stream gave them, else as last kept.
@@ -1145,11 +1182,16 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
             const until = !passed ? wallUntil(walled, res, figures, at, o.holdSpareMs) : atOnce ? null : at
             if (until === null || until - at > (o.holdMaxMs ?? HOLD_MAX_MS)) {
               if (changed) gone(until === null ? ', and when its window resets is not known' : `, and its reset at ${new Date(until).toISOString()} is past the longest wait`)
+              else if (either(walled)) {
+                m = `${who} refused "${label}" for usage${either(walled)}: it is not made again`
+                write('log', { trail: here, message: m })
+                o.say(`${pad}  ${m}`)
+              }
               break
             }
             m = passed
               ? `${who} refused "${label}" for usage, and the reset it named has passed: it is made again at once`
-              : `${who} refused "${label}" for usage: the call is held until ${new Date(until).toISOString()}, then made again`
+              : `${who} refused "${label}" for usage${either(walled)}: the call is held until ${new Date(until).toISOString()}, then made again`
             write('log', { trail: here, message: m })
             o.say(`${pad}  ${m}`)
             if (passed) atOnce = true
@@ -1186,10 +1228,10 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       // output and reported in the run's result. (A failed call's leavings are said above, once.)
       if (readOnly && res.started) {
         const now = headOf(o.cwd)
-        if (headBefore && now && now !== headBefore) {
+        if (readOnlyHead && now && now !== readOnlyHead) {
           // It was told not to write, and committed.
-          ;(st.finish.moved ??= []).push({ label, from: headBefore, to: now })
-          const m = `${label}: a read-only brief's seat committed all the same: HEAD moved from ${headBefore.slice(0, 12)} to ${now.slice(0, 12)}`
+          ;(st.finish.moved ??= []).push({ label, from: readOnlyHead, to: now })
+          const m = `${label}: a read-only brief's seat committed all the same: HEAD moved from ${readOnlyHead.slice(0, 12)} to ${now.slice(0, 12)}`
           write('log', { trail: here, message: m })
           o.say(`${pad}  ${m}`)
         }

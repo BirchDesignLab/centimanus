@@ -1,7 +1,7 @@
 {
  "ping": {
   "bin": "/bin/claude",
-  "args": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+  "args": "-p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
   "input": "Reply with the single word: ok",
   "timeoutMs": 120000
  },

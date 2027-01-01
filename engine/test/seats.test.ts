@@ -119,7 +119,7 @@ test('the Claude seat: lean by default, the prompt never in the arguments, no ef
   const haiku = claudeArgs(req({ model: 'haiku', effort: 'high' }), { lean: false, permissionMode: 'plan' }, 's')
   assert.ok(!haiku.includes('--effort') && !haiku.includes('--strict-mcp-config'))
   assert.equal(haiku[haiku.indexOf('--permission-mode') + 1], 'plan')
-  assert.equal(claudeArgs(req({ writable: false }), {}, 's').at(claudeArgs(req({ writable: false }), {}, 's').indexOf('--tools') + 1), 'Bash,Read,Glob,Grep')
+  assert.equal(claudeArgs(req({ writable: false }), {}, 's').at(claudeArgs(req({ writable: false }), {}, 's').indexOf('--tools') + 1), 'Read,Glob,Grep')
 })
 
 test("the Claude seat's result: the answer, usage across models, and refused commands counted", () => {

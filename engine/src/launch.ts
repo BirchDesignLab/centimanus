@@ -4,10 +4,10 @@
 import path from 'node:path'
 import type { Ask, Dispatched } from './kit.ts'
 import { git, realOf, within } from './paths.ts'
-import { changedOn, fallbackOf, swapSeats, tierReason, vendorsIn } from './preflight.ts'
+import { changedOn, fallbackOf, ownFallback, swapSeats, tierReason, vendorsIn } from './preflight.ts'
 import { MAX_AT_ONCE, ruleFor, sentOf } from './runtime.ts'
 import type { SeatMap, SeatRule } from './runtime.ts'
-import { READER_TOOLS } from './seats/claude.ts'
+import { READER_TOOLS, READ_TOOLS } from './seats/claude.ts'
 import { COMMITTER_LABEL, READER_LABEL } from './seatcommit.ts'
 import { BUILDS, DEFAULT_BUILDS, kitSeats } from './seats/defaults.ts'
 import type { Builds } from './seats/defaults.ts'
@@ -116,9 +116,9 @@ export function readsOutside(cwd: string, inputs: string[], extraDirs: string[])
 export type SeatsFrom = 'file' | 'kit default' | 'none' | 'brief' | 'branch'
 
 // The seat map a run is given: the --seats file as it is, else the kit's default for a kit
-// script, else none (every seat Claude, with the script's own models). `--fallback` names Codex's
-// fallback, and `--builds codex` puts the build and fix seats on Codex, in the kit's default only:
-// a file names its own.
+// script, else none (every seat Claude, with the script's own models). `--fallback` names where
+// each vendor's seats go when it has no room, and `--builds codex` puts the build and fix seats on
+// Codex, in the kit's default only: a file names its own.
 export function seatsFor(scriptName: string | null, file: SeatMap | null, fallback: boolean, builds: Builds = DEFAULT_BUILDS): { map: SeatMap; from: SeatsFrom } {
   if (fallback && (file || !kitSeats(scriptName))) throw new Error("--fallback is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own fallback")
   if (builds !== DEFAULT_BUILDS && (file || !kitSeats(scriptName))) throw new Error("--builds is for the kit's default seat map, used with a kit script and no --seats; a seat map file names its own builders")
@@ -128,8 +128,6 @@ export function seatsFor(scriptName: string | null, file: SeatMap | null, fallba
 }
 
 const CLAUDE_TOOLS = 'Bash,Read,Edit,Write,Glob,Grep'
-// What a read-only seat is given (seats/claude.ts): Edit and Write are left out, Bash is not.
-const CLAUDE_TOOLS_READ = 'Bash,Read,Glob,Grep'
 // `readOnly`: the run is a read-only brief, whose seat is not writable.
 // `web`: the run is a web brief. Its `reader` is shown on a line of its own: the web, read-only, no
 // shell (Claude: READER_TOOLS; Codex: live web search, read-only sandbox). Every other label has no web.
@@ -153,7 +151,7 @@ const SEAT_TEXT: Record<Vendor, (r: SeatRule, o: Shown, kit?: Ask) => string> = 
         ? `claude ${model}${effort ? `/${effort}` : takesEffort(model) ? `, the effort the script asks for${ownEffort(r)}` : ', no effort'}`
         : r.tier ? `claude, ${roleTier(r)}, ${effort ? `effort ${effort}` : `the effort the script asks for${ownEffort(r)}`}`
           : effort ? `claude, the model the script asks for, effort ${effort}` : 'claude, the model and effort the script asks for'
-    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? CLAUDE_TOOLS_READ : CLAUDE_TOOLS}, ${context(o)}`
+    return `${on}, permission mode ${o.permissionMode ?? 'auto'}, tools ${o.web ? READER_TOOLS : o.readOnly ? READ_TOOLS : CLAUDE_TOOLS}, ${context(o)}`
   },
   // It ignores the script's Claude model, but for the tier that comes to; the effort is the rule's, else
   // the call's, else the tier's own.
@@ -250,17 +248,27 @@ export function describeSeats(map: SeatMap, o: Shown & { cap: number; from: Seat
   // developer who wants other limits finds how to set them before a window is what refuses a call.
   const read = o.limits ?? noLimits()
   const limits = (v: Vendor): string => `${VENDORS[v].name} ${figuresText(inForce(read[v], map[v]))}`
-  out.push(`limits in force: ${[DEFAULT_VENDOR, ...(live ? [live] : [])].map(limits).join('; ')}; change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>`)
+  const goTo = vendorsIn(map).map((v) => fallbackOf(map, v)?.seat).filter(isVendor)
+  out.push(`limits in force: ${[...new Set([DEFAULT_VENDOR, ...(live ? [live] : []), ...goTo])].map(limits).join('; ')}; change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>`)
   const lines = (m: SeatMap): string[] => [...callLines(m, o), ...(o.dispatched ? dispatchLines(m, o.dispatched, o) : mapLines(m, o))]
-  if (!live) return [...out, ...lines(map)]
+  // Where a vendor's seats go with its fallback. `none`: when it has no room, in words. `when`: when they go.
+  const falls = (v: Vendor, none: string, when: string): string[] | null => {
+    const { name } = VENDORS[v]
+    const to = fallbackOf(map, v)
+    if (!to) return null
+    if (ownFallback(map, v)) return [`the seat map names ${name} as ${name}'s own fallback: such a run stops at precondition`]
+    const then = swapSeats(map, v, to)
+    if (changedOn(map, v)) return [`the changed call is on ${name}: a run where ${none} stops at precondition`, `if ${name} has no room later in the run, the other calls go to the fallback, so its checks may be same-vendor from there`, ...lines(then)]
+    return [`with the fallback, when ${when}${vendorsIn(then).length > 1 ? '' : ': same-vendor checks'}`, ...lines(then)]
+  }
+  // Those of a vendor that is not asked live. Without a fallback nothing is said of it here.
+  const more = vendorsIn(map).filter((v) => !isLive(v)).flatMap((v) => falls(v, `${VENDORS[v].name} has no room`, `${VENDORS[v].name} has no room, at the start or later in the run`) ?? [])
+  if (!live) return [...out, ...lines(map), ...more]
   const { name } = VENDORS[live]
   const { fiveHourMax: five, weeklyMax: week } = inForce(read[live], map[live]).budget
   const age = map[live]?.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours
-  const to = fallbackOf(map, live)
   out.push(`with ${name}, when it has room (five-hour window at or below ${five} percent, weekly at or below ${week} percent, figures at most ${age} hours old):`, ...lines(map))
-  if (to?.seat === live) out.push(`the seat map names ${name} as ${name}'s own fallback: such a run stops at precondition`)
-  else if (to && changedOn(map, live)) out.push(`the changed call is on ${name}: a run where ${name} has no room, or figures too old, stops at precondition`, `if ${name} has no room later in the run, the other calls go to the fallback, so its checks may be same-vendor from there`, ...lines(swapSeats(map, live, to)))
-  else if (to) out.push(`with the fallback, when ${name} has no room or its figures are too old: same-vendor checks`, ...lines(swapSeats(map, live, to)))
-  else out.push(`no fallback is named: a run where ${name} has no room, or figures too old, stops at precondition${o.from === 'kit default' || o.from === 'brief' ? ' (--fallback names Claude Opus high)' : ''}`)
-  return out
+  const none = `${name} has no room, or figures too old,`
+  out.push(...(falls(live, none, `${name} has no room or its figures are too old`) ?? [`no fallback is named: a run where ${name} has no room, or figures too old, stops at precondition${o.from === 'kit default' || o.from === 'brief' ? ' (--fallback names Claude Opus high)' : ''}`]))
+  return [...out, ...more]
 }

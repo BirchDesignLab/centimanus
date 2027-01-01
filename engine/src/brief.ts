@@ -8,7 +8,7 @@ import { BRIEF_SCRIPT } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { noGate, takeGate } from './show.ts'
 import type { Gate } from './show.ts'
-import { CLAUDE_FALLBACK, MODEL_TIERS, isModelTier } from './seats/tiers.ts'
+import { MODEL_TIERS, isModelTier } from './seats/tiers.ts'
 import { VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors.ts'
 import type { Vendor } from './seats/vendors.ts'
 import { FLAGS_ALONE } from './wave.ts'
@@ -109,19 +109,16 @@ export { BRIEF_SCRIPT }
 
 // run's options as a brief passes them on, and whether --fallback was one: it is not run's here, it is
 // folded into the seat map (briefSeatMap) and never reaches run's parser, which would refuse it for a
-// seat map it was not given. It is Codex's fallback, so it is refused for a Claude brief.
-export function runOptions(o: Pick<BriefOptions, 'on' | 'rest'>): { rest: string[]; fallback: boolean } {
-  const fallback = o.rest.includes('--fallback')
-  if (fallback && !VENDORS[o.on].models.fallback) throw new Error('--fallback is for --on codex: it names Claude Opus high as the seat Codex goes to when it has no room')
-  return { rest: o.rest.filter((a) => a !== '--fallback'), fallback }
-}
+// seat map it was not given.
+export const runOptions = (o: Pick<BriefOptions, 'rest'>): { rest: string[]; fallback: boolean } => ({ rest: o.rest.filter((a) => a !== '--fallback'), fallback: o.rest.includes('--fallback') })
 
-// One rule for every call the brief makes: its one seat, model and effort. With `fallback`, the Codex
-// seat goes to Claude Opus high for the whole run when Codex has no room, in the shape the kit's default
-// seat map uses (seats/defaults.ts); without it such a run stops at precondition.
+// One rule for every call the brief makes: its one seat, model and effort. With `fallback`, the seat
+// goes to the other vendor for the rest of the run when its own has no room (Codex's to Claude Opus high,
+// Claude's to Codex's default for a brief), in the shape the kit's default seat map uses
+// (seats/defaults.ts); without it such a run stops at precondition.
 export const briefSeatMap = (o: Pick<BriefOptions, 'on' | 'model' | 'effort'>, fallback = false): SeatMap => ({
   default: { seat: o.on, model: o.model, effort: o.effort },
-  ...(fallback ? { codex: { fallback: CLAUDE_FALLBACK } } : {}),
+  ...(fallback ? { [o.on]: { fallback: VENDORS[o.on].models.fallback.brief } } : {}),
 })
 
 // What the bundled workflow (engine/workflows/brief.js) is handed. `commit` is the engine's own mode

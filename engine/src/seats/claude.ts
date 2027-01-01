@@ -20,9 +20,11 @@ const LEAN = ['--setting-sources', 'project', '--strict-mcp-config', '--disable-
 
 // The web tools a reader seat is given (a brief's `--web`).
 export const WEB_TOOLS = 'WebFetch,WebSearch'
+// A read-only seat's whole tool list: it reads and searches files. No Bash, which could write (#103).
+export const READ_TOOLS = 'Read,Glob,Grep'
 // A web seat's whole tool list: it reads pages and the repo, and nothing else. No Bash, so it can
 // neither fetch outside WebFetch nor save a page anywhere; no Edit or Write (#113).
-export const READER_TOOLS = `Read,Glob,Grep,${WEB_TOOLS}`
+export const READER_TOOLS = `${READ_TOOLS},${WEB_TOOLS}`
 
 // `proc`: how the process is run. runProcess unless a test says otherwise.
 // `signIn`: what the sign-in check said of Claude (room.ts, signIn), asked as each call is made. At `signed
@@ -41,7 +43,7 @@ export function claudeArgs(req: SeatRequest, o: ClaudeOptions, session: string):
   if (o.lean !== false) args.push(...LEAN)
   const refused = readerRefusal(req)
   if (refused) throw new Error(refused)
-  args.push('--tools', req.web ? READER_TOOLS : req.writable ? 'Bash,Read,Edit,Write,Glob,Grep' : 'Bash,Read,Glob,Grep')
+  args.push('--tools', req.web ? READER_TOOLS : req.writable ? 'Bash,Read,Edit,Write,Glob,Grep' : READ_TOOLS)
   // auto: a classifier allows ordinary commands and blocks risky ones, with nobody to ask.
   args.push('--permission-mode', o.permissionMode ?? 'auto')
   for (const d of req.extraDirs) args.push('--add-dir', d)

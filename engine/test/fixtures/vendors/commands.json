@@ -20,7 +20,7 @@
    "nothing was changed"
   ],
   "programs": [
-   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
    "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
   ]
  },
@@ -49,7 +49,7 @@
    "nothing was changed"
   ],
   "programs": [
-   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
    "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep,WebFetch,WebSearch --permission-mode auto --session-id <session>",
    "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
   ]
@@ -121,7 +121,7 @@
    "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
    "  every label: codex gpt-6.3-astra/high, sandbox read-only, no web search, lean context",
    "with the fallback, when Codex has no room or its figures are too old: same-vendor checks",
-   "  every label: claude opus/high, permission mode auto, tools Bash,Read,Glob,Grep, lean context",
+   "  every label: claude opus/high, permission mode auto, tools Read,Glob,Grep, lean context",
    "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (the call named no windows): the old figures stand",
    "Codex has no room (Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)): its seats go to the fallback for the whole run, so the checks are same-vendor",
    "> reviewer  [claude opus/high]",
@@ -133,8 +133,8 @@
    "read-only: nothing was changed"
   ],
   "programs": [
-   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
-   "/bin/claude -p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>"
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>"
   ]
  },
  "codex, no room, looked at": {

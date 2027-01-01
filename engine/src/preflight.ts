@@ -14,7 +14,8 @@ import { JOURNAL_FILE, readJournal } from './journal.ts'
 import type { Line } from './journal.ts'
 import { hasContentClean, kitMerge, kitName, reviewSlices, stampedProfile, waveChildArgs, waveTaskScript } from './kit.ts'
 import { git, landing, nearest, realOf, within } from './paths.ts'
-import type { SeatMap, SeatRule } from './runtime.ts'
+import { ruleFor } from './runtime.ts'
+import type { Fallback, SeatMap, SeatRule } from './runtime.ts'
 import { NotStartable } from './seats/proc.ts'
 import { ROOM_DEFAULTS, claudeRoom, codexRoom, inForce, limitsFile, isSignedIn, signInRefusal, readLimits, signIn } from './seats/room.ts'
 import type { Limits, Room, SignIn, SignInOptions } from './seats/room.ts'
@@ -73,10 +74,11 @@ export type Checked = {
   branch: string | null
   seatMap: SeatMap // as settled for the whole run
   codex: Room | null // null when no rule gives Codex a seat
-  claude: Room | null // null when, once settled, no rule gives Claude a seat
+  claude: Room | null // null when, once Codex's seats are settled, no rule gives Claude one
   // The vendors whose window refused the launch, with the reset when it is known: one of `reasons` each.
   roomRefused?: Array<{ vendor: Vendor; until: number | null }>
-  fallback: boolean // Codex's seats went to the named fallback
+  fallback: boolean // a vendor's seats went to the named fallback
+  fell: Vendor[] // and whose they were
   sameVendor: boolean // after settling, every seat is one vendor's
   marks: string[] // folders whose added files are marked at the run's end, relative to the top
 }
@@ -158,9 +160,18 @@ export const rulesOf = (map: SeatMap): Array<[string, SeatRule]> => [
 ]
 // The vendors that a map gives a seat.
 export const vendorsIn = (map: SeatMap): Vendor[] => VENDOR_NAMES.filter((v) => rulesOf(map).some(([, r]) => r.seat === v))
-// The rule a vendor's seats go to when it has no room, as the map names it. One named for a vendor whose
-// seats never go to another counts for nothing.
-export const fallbackOf = (map: SeatMap, vendor: Vendor): SeatRule | undefined => (VENDORS[vendor].models.fallback ? (map[vendor] as { fallback?: SeatRule } | undefined)?.fallback : undefined)
+// Where a vendor's seats go when it has no room, as the map names it.
+export const fallbackOf = (map: SeatMap, vendor: Vendor): Fallback | undefined => map[vendor]?.fallback
+// A map that would send a vendor's seats, or some of them, back to that vendor.
+export const ownFallback = (map: SeatMap, vendor: Vendor): boolean => {
+  const to = fallbackOf(map, vendor)
+  return to !== undefined && [to, ...Object.values(to.rules ?? {})].some((r) => r.seat === vendor)
+}
+// The vendor whose seats came to this one, so that its own have nowhere to go. `was`: the map the run was given.
+export const cameFrom = (was: SeatMap, now: SeatMap, vendor: Vendor): Vendor | undefined => {
+  const sits = (map: SeatMap, v: Vendor): boolean => vendorsIn({ ...map, calls: {} }).includes(v)
+  return VENDOR_NAMES.find((v) => v !== vendor && fallbackOf(was, v)?.seat === vendor && sits(was, v) && !sits(now, v))
+}
 // What is wrong with the tier a rule names, or null.
 export function tierReason(r: SeatRule): string | null {
   if (r.tier === undefined) return null
@@ -171,7 +182,7 @@ export function tierReason(r: SeatRule): string | null {
 // Every rule of a map and its fallbacks too, which a run may come to only in its middle.
 export const everyRule = (map: SeatMap): Array<[string, SeatRule]> => [...rulesOf(map), ...VENDOR_NAMES.flatMap((v): Array<[string, SeatRule]> => {
   const to = fallbackOf(map, v)
-  return to ? [[`${v}.fallback`, to]] : []
+  return to ? [[`${v}.fallback`, to], ...Object.entries(to.rules ?? {}).map(([k, r]): [string, SeatRule] => [`${v}.fallback.${k}`, r])] : []
 })]
 export function tierReasons(map: SeatMap): string[] {
   return everyRule(map).flatMap(([name, r]) => {
@@ -182,11 +193,22 @@ export function tierReasons(map: SeatMap): string[] {
 // A changed call on a vendor: its answer must come from there, so nothing sends it to the fallback.
 export const changedOn = (map: SeatMap, vendor: Vendor): boolean => Object.values(map.calls ?? {}).some((r) => r.seat === vendor)
 
-// The map with every seat of a vendor given to the fallback, for the whole run. A changed call (`calls`)
-// stays where it is: its answer must come from the vendor asked for.
-export function swapSeats(map: SeatMap, from: Vendor, to: SeatRule): SeatMap {
-  const swap = (r: SeatRule): SeatRule => (r.seat === from ? to : r)
-  return { ...map, default: map.default ? swap(map.default) : undefined, rules: Object.fromEntries(Object.entries(map.rules ?? {}).map(([k, r]) => [k, swap(r)])) }
+// The map with every seat of a vendor given to the fallback, for the rest of the run. A changed call (`calls`)
+// stays where it is: its answer must come from the vendor asked for. Where the fallback has rules of its own,
+// each label gets the one that fits it best, so a label that was the default's may get a rule here. Whoever
+// would have sent its seats to this vendor can no longer: seats go to another once, and never back.
+export function swapSeats(map: SeatMap, from: Vendor, { rules, ...rest }: Fallback): SeatMap {
+  const to = (label: string): SeatRule => ruleFor({ default: rest, rules: rules ?? {} }, label)
+  const all = map.default ?? { seat: DEFAULT_VENDOR }
+  const had = Object.entries(map.rules ?? {}).map(([k, r]) => [k, r.seat === from ? to(k) : r] as const)
+  const more = Object.keys(rules ?? {}).filter((k) => !map.rules?.[k] && ruleFor(map, k).seat === from).map((k) => [k, to(k)] as const)
+  const out: SeatMap = { ...map, default: all.seat === from ? rest : map.default, rules: Object.fromEntries([...had, ...more]) }
+  for (const v of VENDOR_NAMES) {
+    if (v === from || fallbackOf(map, v)?.seat !== from) continue
+    const { fallback: _gone, ...kept } = map[v] ?? {}
+    Object.assign(out, { [v]: kept })
+  }
+  return out
 }
 
 // The launch kept in the run folder (decision 16).
@@ -397,6 +419,23 @@ function noRoom(who: string, room: Room, waitMs: number | undefined, now: number
   return { waits: false, line: `${room.plain ?? room.why}${past}, and ${fallback}${room.fix ? ` ${room.fix}` : ''}${hint}` }
 }
 
+// Whether a seat's program is there and signed in: why not, or how it is. A seat that is no vendor's has no
+// sign-in to ask for.
+export async function canRun(seat: string, cwd: string, g: Guard): Promise<{ why: string | null; state?: SignIn }> {
+  const missing = `the "${seat}" command-line program was not found on PATH`
+  let bin: string | null
+  try {
+    bin = g.cli(seat)
+  } catch (e) {
+    return { why: e instanceof NotStartable ? `${missing}. ${e.message}` : missing }
+  }
+  if (!bin) return { why: missing }
+  if (!isVendor(seat)) return { why: null }
+  const state = await signIn(seat, bin, cwd, g.signIn)
+  g.onSignIn?.(seat, state)
+  return isSignedIn(state) ? { why: null, state } : { why: signInRefusal(seat, state) }
+}
+
 export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const now = (g.now ?? Date.now)()
   const reasons: string[] = []
@@ -411,38 +450,45 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   const rooms: Partial<Record<Vendor, Room>> = {}
   const windows: Record<Vendor, () => Limits | null> = { claude: () => readClaudeLimits(g.data), codex: () => g.codexLimits() }
   const roomRefused: NonNullable<Checked['roomRefused']> = []
-  let fallback = false
+  const fell: Vendor[] = []
   // A vendor named as its own fallback would be left in its seats with no room.
-  const ownFallback = VENDOR_NAMES.filter((v) => fallbackOf(seatMap, v)?.seat === v)
-  for (const v of ownFallback) reasons.push(`the seat map names ${VENDORS[v].name} as ${VENDORS[v].name}'s own fallback: a fallback is for when ${VENDORS[v].name} has no room, so it must give the seats to another`)
-  // One whose account is asked live comes first: where its seats go settles who else has one.
-  for (const vendor of vendorsIn(seatMap).filter(isLive)) {
+  for (const v of VENDOR_NAMES.filter((x) => ownFallback(o.seatMap, x))) reasons.push(`the seat map names ${VENDORS[v].name} as ${VENDORS[v].name}'s own fallback: a fallback is for when ${VENDORS[v].name} has no room, so it must give the seats to another`)
+  // One vendor's room, and with none, where its seats go: to the fallback that the map names, or nowhere, and
+  // then the launch waits or is refused.
+  const settle = (vendor: Vendor): void => {
     const { name } = VENDORS[vendor]
-    const s = seatMap[vendor] ?? {}
     // The same limits the run's budget takes: the default, then limits.json, then this seat map.
-    const f = inForce(readLimits(limitsFile(g.data))[vendor], s)
-    const room = codexRoom(windows[vendor](), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: s.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, { vendor, from: f.from })
+    const f = inForce(readLimits(limitsFile(g.data))[vendor], seatMap[vendor])
+    const origin = { vendor, from: f.from }
+    const live = isLive(vendor)
+    const room = live
+      ? codexRoom(windows[vendor](), now, { fiveHourMax: f.budget.fiveHourMax, weeklyMax: f.budget.weeklyMax, maxAgeHours: seatMap[vendor]?.maxAgeHours ?? ROOM_DEFAULTS.maxAgeHours }, origin)
+      : claudeRoom(windows[vendor](), now, f.budget, origin)
     rooms[vendor] = room
-    if (!room.ok && !ownFallback.includes(vendor)) {
-      const to = fallbackOf(seatMap, vendor)
-      const stays = changedOn(seatMap, vendor)
-      const said = noRoom(name, room, o.waitMs, now, stays ? `the call this run changes is on ${name}, which never goes to a fallback` : `the seat map names no fallback for ${name}'s seats`)
-      // The developer chose to wait for it: its seats stay, a fallback named or not.
-      if (said.waits) notes.push(said.line)
-      else if (to && !stays) {
-        fallback = true
-        seatMap = swapSeats(seatMap, vendor, to)
-      } else {
-        reasons.push(said.line)
-        roomRefused.push({ vendor, until: room.until ?? null })
-      }
+    if (room.ok || ownFallback(o.seatMap, vendor)) return
+    const to = fallbackOf(seatMap, vendor)
+    const stays = changedOn(seatMap, vendor) && (live || to !== undefined)
+    const other = cameFrom(o.seatMap, seatMap, vendor)
+    const said = noRoom(name, room, o.waitMs, now, other ? `${VENDORS[other].name}'s seats came to it, since ${VENDORS[other].name} has no room either (${rooms[other]?.plain ?? rooms[other]?.why})`
+      : stays ? `the call this run changes is on ${name}, which never goes to a fallback` : live ? `the seat map names no fallback for ${name}'s seats` : `${name}'s seats have no fallback`)
+    // The developer chose to wait for it: its seats stay, a fallback named or not.
+    if (said.waits) notes.push(said.line)
+    else if (to && !stays) {
+      fell.push(vendor)
+      seatMap = swapSeats(seatMap, vendor, to)
+    } else {
+      reasons.push(said.line)
+      roomRefused.push({ vendor, until: room.until ?? null })
     }
   }
+  // One whose account is asked live comes first: where its seats go settles who else has one.
+  for (const vendor of vendorsIn(seatMap).filter(isLive)) settle(vendor)
   reasons.push(...tierReasons(o.seatMap))
   const rules = rulesOf(seatMap)
-  for (const [name, r] of rules) {
+  for (const [name, r] of everyRule(seatMap)) {
     if (!o.seatNames.includes(r.seat)) {
-      reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${r.seat}"`)
+      // A fallback's is refused where a seat goes to it.
+      if (rules.some(([n]) => n === name)) reasons.push(`the seat map's rule "${name}" names a seat that does not exist: "${r.seat}"`)
       continue
     }
     // A script written for Claude names a Claude model and effort for each call, and a Claude rule
@@ -455,26 +501,10 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
   let claudeIn: SignIn | null = null // how, when Claude has a seat in this run and is signed in
   for (const seat of seats) {
     if (!o.seatNames.includes(seat)) continue
-    const missing = `the "${seat}" command-line program was not found on PATH`
-    let bin: string | null
-    try {
-      bin = g.cli(seat)
-    } catch (e) {
-      reasons.push(e instanceof NotStartable ? `${missing}. ${e.message}` : missing)
-      continue
-    }
-    if (!bin) reasons.push(missing)
-    else if (isVendor(seat)) {
-      const status = await signIn(seat, bin, o.cwd, g.signIn)
-      g.onSignIn?.(seat, status)
-      if (isSignedIn(status)) {
-        if (VENDORS[seat].models.ping) claudeIn = status
-        continue
-      }
-      reasons.push(signInRefusal(seat, status))
-    }
+    const { why, state } = await canRun(seat, o.cwd, g)
+    if (why) reasons.push(why)
+    else if (state && rowOf(seat)?.models.ping) claudeIn = state
   }
-  const sameVendor = seats.size === 1
 
   // ---------- the checkout ----------
   const found = git(o.cwd, ['rev-parse', '--show-toplevel'])
@@ -578,21 +608,23 @@ export async function preflight(o: Launch, g: Guard): Promise<Checked> {
       reasons.push(`${age === null ? "nothing is known of Claude's windows" : `Claude's figures are ${age} min old`}, so this start would first make one small paid ${pingName()} call, and the digest given does not name one. Nothing was started. Look again with --show`)
     } else notes.push(pingLine(await g.ping(claudeIn), age))
   }
-  // Claude's room, as Codex's is, on the figures as the ping left them (#101): refused, or with --wait
-  // started so its first Claude call waits for the reset. Claude's seats have no fallback yet (#102),
-  // so there is no fallback branch here. It counts Codex's seats the fallback gave to Claude.
-  for (const vendor of vendorsIn(seatMap).filter((v) => !isLive(v))) {
-    const { name } = VENDORS[vendor]
-    const f = inForce(readLimits(limitsFile(g.data))[vendor], seatMap[vendor])
-    const room = claudeRoom(windows[vendor](), now, f.budget, { vendor, from: f.from })
-    rooms[vendor] = room
-    if (!room.ok) {
-      const said = noRoom(name, room, o.waitMs, now, `${name}'s seats have no fallback`)
-      ;(said.waits ? notes : reasons).push(said.line)
-      if (!said.waits) roomRefused.push({ vendor, until: room.until ?? null })
-    }
+  // Claude's room, as Codex's is, on the figures as the ping left them (#101). It counts Codex's seats the
+  // fallback gave to Claude.
+  for (const vendor of vendorsIn(seatMap).filter((v) => !isLive(v))) settle(vendor)
+  // A vendor that had no seat until Claude's went to it is checked as the others were.
+  for (const vendor of vendorsIn(seatMap).filter((v) => !rooms[v])) {
+    const { why } = o.seatNames.includes(vendor) ? await canRun(vendor, o.cwd, g) : { why: null }
+    if (why) reasons.push(why)
+    settle(vendor)
   }
-  return { reasons, notes, top, head, branch, seatMap, codex: rooms.codex ?? null, claude: rooms.claude ?? null, fallback, sameVendor, marks, roomRefused }
+  // One that may get seats later in the run is looked at now, and what is wrong is said: it is asked again when
+  // it gets them (runtime.ts). A Claude seat asks by itself as its call is made (main.ts).
+  for (const vendor of VENDOR_NAMES.filter((v) => isLive(v) && !rooms[v] && vendorsIn(seatMap).some((x) => fallbackOf(seatMap, x)?.seat === v))) {
+    const { why } = await canRun(vendor, o.cwd, g)
+    if (why) notes.push(`the fallback goes to ${VENDORS[vendor].name}, and no call could be made there now: ${why}`)
+  }
+  const sameVendor = new Set(rulesOf(seatMap).map(([, r]) => r.seat)).size === 1
+  return { reasons, notes, top, head, branch, seatMap, codex: rooms.codex ?? null, claude: rooms.claude ?? null, fallback: fell.length > 0, fell, sameVendor, marks, roomRefused }
 }
 
 export type Added = { path: string; mark: 'work' | 'scripts' | null }

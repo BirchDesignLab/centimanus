@@ -472,7 +472,7 @@ test('any other failure of a Codex seat is a failed call, as before', async () =
 
 // ---------- Claude refuses a call for usage (#101) ----------
 // The seat's `wall` is read from a documented rejected `rate_limit_event` (seats.test.ts says which).
-test('Claude refused for usage: the call is held until the reset its refusal named, then made again; Claude has no fallback yet (#102)', async () => {
+test('Claude refused for usage: the call is held until the reset its refusal named, then made again, where the map names no fallback', async () => {
   const r = repo()
   // The run's clock stands still: a reset is only waited for while it is ahead, and on a slow machine
   // a real one 40 ms off had passed before the refusal was read, which made this a failed call.

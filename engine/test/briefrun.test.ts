@@ -137,10 +137,10 @@ test('a read-only brief commits nothing; its seat is not writable; a clean tree 
     const before = headOf(clean.dir)
     assert.equal(await briefCommand(flags(clean, '--on', vendor, '--read-only', '--name', 'Look at the parser')), 0, text(sa))
     assert.equal(a.calls[0]?.writable, false, vendor)
-    assert.doesNotMatch(a.calls[0]?.prompt ?? '', /Engine note/, vendor)
+    assert.equal(/Engine note: this call is read-only/.test(a.calls[0]?.prompt ?? ''), vendor === 'claude', vendor)
     assert.equal(headOf(clean.dir), before, vendor)
     assert.match(text(sa), /^brief: Look at the parser \(read-only: nothing is committed\)$/m, vendor)
-    assert.match(text(sa), vendor === 'claude' ? /every label: claude sonnet\/high, permission mode auto, tools Bash,Read,Glob,Grep, lean context/ : /sandbox read-only/, vendor)
+    assert.match(text(sa), vendor === 'claude' ? /every label: claude sonnet\/high, permission mode auto, tools Read,Glob,Grep, lean context/ : /sandbox read-only/, vendor)
     assert.ok(text(sa).includes('read-only: nothing was changed'), text(sa))
     assert.equal(journalOf(runDirOf(sa)).find((l) => l.type === 'run_end')?.finish, undefined, vendor)
 
@@ -216,14 +216,15 @@ test('a web brief\'s reader that leaves the tree changed is reported as a read-o
 })
 
 // ---------- --fallback ----------
-test('--fallback is folded into the seat map as Codex\'s fallback, in the kit default\'s shape, and is not run\'s own flag for a brief', () => {
+test('--fallback is folded into the seat map as the fallback of the vendor the brief is on, in the kit default\'s shape, and is not run\'s own flag for a brief', () => {
   const io = { readFile: () => TEXT, readStdin: () => TEXT }
   const o = parseBrief(['b.md', '--on', 'codex', '--repo', 'r', '--cap', '2', '--fallback', '--add-dir', 'x'], io)
   const { rest, fallback } = runOptions(o)
   assert.deepEqual([rest, fallback], [['--add-dir', 'x'], true])
   assert.deepEqual(briefSeatMap(o, fallback), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT }, codex: { fallback: CLAUDE_FALLBACK } })
   assert.deepEqual(briefSeatMap(o), { default: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } })
-  assert.throws(() => runOptions(parseBrief(['b.md', '--on', 'claude', '--repo', 'r', '--cap', '2', '--fallback'], io)), /--fallback is for --on codex/)
+  const c = parseBrief(['b.md', '--on', 'claude', '--repo', 'r', '--cap', '2', '--fallback'], io)
+  assert.deepEqual(briefSeatMap(c, runOptions(c).fallback).claude, { fallback: { seat: 'codex', model: CODEX_MODEL, effort: CODEX_EFFORT } })
 })
 
 test('a Codex brief with no room stops at precondition; with --fallback it goes to Claude Opus high, and the kept seat map says so', async () => {

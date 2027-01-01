@@ -88,7 +88,7 @@ test("a row for each vendor, and a name that is nobody's is no vendor", () => {
   for (const v of VENDOR_NAMES) {
     const { build, review, headCheck, fallback, ping } = VENDORS[v].models
     assert.deepEqual([build.seat, review.seat, headCheck.seat], [v, v, v], 'its own models are its own')
-    assert.notEqual(fallback?.seat, v, 'and it never falls back on itself')
+    assert.ok(Object.values(fallback).every((to) => [to, ...Object.values(to.rules ?? {})].every((r) => isVendor(r.seat) && r.seat !== v)), 'and it never falls back on itself')
     assert.equal(ping !== null, VENDORS[v].budget.pingAfterMin !== undefined, 'an age to ping at goes with a ping')
   }
 })
@@ -284,7 +284,7 @@ test('what a paid-run preview prints: every --builds with every preset of the ki
   }
   // By label, as a kit whose roles are not known is shown.
   for (const builds of BUILDS) add(`by label, --builds ${builds}`, describeSeats(seatsFor('sdd-task', null, true, builds).map, { cap: 7, lean: false, permissionMode: 'default', from: 'kit default' }))
-  for (const on of BOTH) for (const [name, o] of [['writable', {}], ['read-only', { readOnly: true }], ['web', { web: true }], ['read-only web', { readOnly: true, web: true }]] as const) for (const fallback of on === 'codex' ? [false, true] : [false]) {
+  for (const on of BOTH) for (const [name, o] of [['writable', {}], ['read-only', { readOnly: true }], ['web', { web: true }], ['read-only web', { readOnly: true, web: true }]] as const) for (const fallback of [false, true]) {
     const b = parseBrief(['b.md', '--on', on, '--repo', '/repo', '--cap', '2'], IO)
     add(`a brief on ${on}, ${name}${fallback ? ', --fallback' : ''}`, describeSeats(briefSeatMap(b, fallback), { cap: 2, lean: true, from: 'brief', ...o }))
   }
@@ -467,6 +467,7 @@ const onCodex: SeatRule = { seat: 'codex', model: 'gpt-x' }
 const LAUNCHES: Record<string, SeatMap> = {
   claude: { default: { seat: 'claude' } }, codex: { default: onCodex },
   'codex, with a fallback': { default: onCodex, rules: { a: { seat: 'claude' } }, codex: { fallback: { seat: 'claude', model: 'opus', effort: 'high' } } },
+  'claude, with a fallback': { default: { seat: 'claude' }, claude: { fallback: { seat: 'codex', model: 'gpt-x', effort: 'high' } } },
   'codex, its own fallback': { default: onCodex, codex: { fallback: { seat: 'codex', model: 'gpt-y' } } },
   'a changed call on codex, with a fallback': { default: { seat: 'claude' }, codex: { fallback: { seat: 'claude' } }, calls: { abcdefghij: onCodex } },
   'no model, and a seat nobody has': { default: { seat: 'codex' }, rules: { a: { seat: 'claude' }, b: { seat: 'another', model: 'm' } } },
@@ -527,6 +528,7 @@ const RUNS: Record<string, Run> = {
   'codex at its wall, with none': { codex: once(WORDS), figures: [FREE, soon(2200), FREE] },
   'codex at its wall each time': { codex: () => WORDS, figures: [FREE, soon(2200), soon(3200), FREE], own: { holdMaxMs: 60_000 } },
   'claude at its wall': { labels: ['a'], claude: once(wall(NOW + 1100)) },
+  'claude at its wall, with a fallback': { map: { default: { seat: 'claude' }, claude: { fallback: { seat: 'codex', model: 'gpt-x', effort: 'high' } } }, claude: once(wall(null)) },
   'claude at its wall, its reset passed': { labels: ['a'], claude: once(wall(NOW - 1000)) },
   'claude at its wall, no reset known': { labels: ['a'], claude: once(wall(null)) },
   'claude in the words of codex': { labels: ['a'], claude: once(WORDS) },
@@ -577,10 +579,10 @@ for (const [name, s] of Object.entries(RUNS)) test(`what a run says, sends, writ
 // ---------- rules of a row that the files above do not hold ----------
 const ALL_CLAUDE: SeatMap = { default: { seat: 'claude' } }
 
-test('a fallback named under claude sends nothing to another vendor, at its usage wall too', async () => {
-  const map = { ...ALL_CLAUDE, claude: { fallback: { seat: 'codex', model: 'gpt-x' } } } as SeatMap
+test('a fallback named under claude is gone by at its usage wall, as one under codex is', async () => {
+  const map: SeatMap = { ...ALL_CLAUDE, claude: { fallback: { seat: 'codex', model: 'gpt-x' } } }
   const { sent } = (await ran({ labels: ['a'], map, claude: once(wall(null)) })) as { sent: Record<Who, string[]> }
-  assert.deepEqual([sent.claude.length, sent.codex], [2, []])
+  assert.deepEqual([sent.claude.length, sent.codex.length], [1, 2])
 })
 
 test("each Claude call goes by the kept file, which another run may have made newer since the call before", async () => {
