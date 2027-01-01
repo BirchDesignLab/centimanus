@@ -20,10 +20,13 @@ export type Clear = Extract<NonNullable<WorkStep['mend']>, { answer: 'clear' }>
 // `file`, `digest`: the brief that the engine is given, to be the same at the go.
 export type Brief = { args: string[]; file: string; digest: string; text: string; notes: string[] }
 
-/** What is wrong with a pull request, in one form: at which commit, which checks failed, and whether it has conflicts. */
+/**
+ * What is wrong with a pull request, in one form: at which commit, which checks failed, and whether it has conflicts. That
+ * one of the two is not known is said as such, since GitHub may be about to say either.
+ */
 export function redOf(pull: number, { head, checks, conflicts }: WorkStanding): string {
-  const failed = checks.is === 'failed' ? checks.failed.map((f) => JSON.stringify([f.name, f.url])).sort() : []
-  return JSON.stringify([pull, head, failed, conflicts === 'yes'])
+  const failed = checks.is === 'failed' ? checks.failed.map((f) => JSON.stringify([f.name, f.url])).sort() : checks.is === 'not known' ? checks.is : []
+  return JSON.stringify([pull, head, failed, conflicts])
 }
 
 const digestOf = (text: string | Buffer): string => createHash('sha256').update(text).digest('hex')

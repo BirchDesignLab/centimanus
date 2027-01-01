@@ -16,6 +16,7 @@ import type { Run } from '../../conductor/src/runs.ts'
 import { engineChild } from '../src/child.ts'
 import type { Ran } from '../src/child.ts'
 import { createGo, lookInput, runWaits } from '../src/go.ts'
+import { redOf } from '../src/mend.ts'
 import type { GoLookAnswer, GoStartAnswer, GoWhat } from '../src/types.ts'
 import { failing, NOW, open, ranTo, run, step, viewWith } from './build-fixtures.ts'
 import type { With } from './build-fixtures.ts'
@@ -195,6 +196,7 @@ test('at the go it is still red, at the same head, for the same checks and confl
     ['another head', () => (b.world.build = { ...RED, standings: { 7: failing(['unit', 'lint'], { head: NEXT }) } }), /changed since it was looked at/],
     ['another check', () => (b.world.build = { ...RED, standings: { 7: failing(['unit'], { head: HEAD }) } }), /changed since it was looked at/],
     ['conflicts now', () => (b.world.build = { ...RED, standings: { 7: failing(['unit', 'lint'], { head: HEAD, conflicts: 'yes' }) } }), /changed since it was looked at/],
+    ['whether it has conflicts is not known any more', () => (b.world.build = { ...RED, standings: { 7: failing(['unit', 'lint'], { head: HEAD, conflicts: 'not known' }) } }), /changed since it was looked at/],
     ['green', () => (b.world.build = { ...RED, standings: { 7: { head: HEAD, conflicts: 'no', checks: { is: 'passed' } } } }), /not one to mend now/],
     ['a fix is out from a terminal', () => (b.world.build = { ...RED, runs: { a: [run(RUN), ended(OLD)] } }), /not one to mend now: run .* is running/],
     ['a fix came and went from a terminal', () => (b.world.build = { ...RED, runs: { a: [ended(RUN), ended(OLD)] } }), /changed since it was looked at/],
@@ -217,8 +219,19 @@ test('at the go it is still red, at the same head, for the same checks and confl
   const ticket = await b.ticket(MEND)
   const was = failing(['unit', 'lint'], { head: HEAD })
   assert.ok(was.checks.is === 'failed')
-  b.world.build = { ...RED, standings: { 7: { ...was, conflicts: 'not known', checks: { ...was.checks, failed: was.checks.failed.toReversed() } } } }
+  b.world.build = { ...RED, standings: { 7: { ...was, checks: { ...was.checks, failed: was.checks.failed.toReversed() } } } }
   assert.ok((await b.start(ticket)).ok)
+})
+
+test('what is not known of a red pull request is a third thing beside yes and no: its conflicts from either side, and its checks where only the conflicts make it red', () => {
+  const was = failing(['unit'], { head: HEAD })
+  const conflicts = (['yes', 'no', 'not known'] as const).map((c) => redOf(7, { ...was, conflicts: c }))
+  assert.equal(new Set(conflicts).size, 3)
+  const of = (checks: typeof was.checks): string => redOf(7, { head: HEAD, conflicts: 'yes', checks })
+  assert.notEqual(of({ is: 'passed' }), of({ is: 'not known', why: 'x' }))
+  assert.notEqual(of(was.checks), of({ is: 'not known', why: 'x' }))
+  assert.equal(of({ is: 'running' }), of({ is: 'passed' }), 'none failed, before and after')
+  assert.equal(of({ is: 'not known', why: 'x' }), of({ is: 'not known', why: 'y' }))
 })
 
 // ---------- review the branch ----------
