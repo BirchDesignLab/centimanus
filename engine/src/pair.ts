@@ -20,7 +20,6 @@ import { DEFAULT_VENDOR, VENDORS, VENDOR_NAMES, isVendor } from './seats/vendors
 import type { Vendor } from './seats/vendors.ts'
 import { FLAGS_ALONE } from './wave.ts'
 
-export const PAIR = 'pair' // the name in the script's own meta
 export const PAIR_SCRIPT = path.join(import.meta.dirname, '..', 'workflows', 'pair.js')
 export function isPairScript(script: string): boolean {
   const norm = (p: string): string => (process.platform === 'win32' ? realOf(p).toLowerCase() : realOf(p))
@@ -43,7 +42,8 @@ const CHECK_RUNS = 2 + 3 + FAULT_RUNS
 
 export type PairOptions = { text: string; repo: string; check: string; build: string; cap: number; builds: Vendor; checkMin: number; name: string; file: string | null; gate: Gate; rest: string[] }
 
-const NOT_TAKEN: Record<string, string> = {
+// The options no pair takes, and why: its launch, and one that goes on from it.
+export const NOT_TAKEN: Record<string, string> = {
   '--then': 'a pair pushes nothing. Once it is done, "review --then pr" has its branch reviewed and opened',
   '--seats': 'who does what is fixed: one builds and the other checks. --builds says which',
   '--fallback': 'it would put one vendor on both sides, and then nobody checks apart from who builds',

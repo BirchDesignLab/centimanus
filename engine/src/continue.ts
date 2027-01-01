@@ -20,7 +20,7 @@ import { JOURNAL_FILE, readJournal } from './journal.ts'
 import { runFolderNow } from './keep.ts'
 import { runsDir } from './paths.ts'
 import { KEPT_ARGS, KEPT_SEATS } from './preflight.ts'
-import { REVIEW, readResult } from './reader.ts'
+import { ACCOUNT_FILE, PAIR, REVIEW, pairEnd, readResult } from './reader.ts'
 import type { SeatMap } from './runtime.ts'
 import type { Finish } from './seatcommit.ts'
 
@@ -99,6 +99,20 @@ function againOf(end: Record<string, unknown>, result: unknown, kept: boolean): 
   return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
 }
 
+// A pair's end, held to its account once more, and to what the journal said of it.
+function pairAgain(end: Record<string, unknown>, result: unknown, runDir: string): Was {
+  const was = readingOf(end)
+  let account: string | null = null
+  try {
+    account = fs.readFileSync(path.join(runDir, ACCOUNT_FILE), 'utf8')
+  } catch {
+    // None, as after a stop.
+  }
+  const read = readResult(PAIR, result)
+  const again = pairEnd(read?.outcome.what === was.outcome?.what ? read : null, result, account)
+  return { next: again.next, outcome: again.outcome as unknown as Record<string, unknown> }
+}
+
 // The run as it left itself, or why it cannot be gone on from.
 export function readPrior(data: string, runId: string): Prior | { refused: string } {
   if (!/^[A-Za-z0-9_-]{1,80}$/.test(runId)) return { refused: `"${runId}" is not a run id` }
@@ -125,7 +139,7 @@ export function readPrior(data: string, runId: string): Prior | { refused: strin
   const trail = lines.find((l) => l.type === 'workflow_start')?.trail
   const root = typeof trail === 'string' ? trail : path.basename(start.script.replaceAll('\\', '/')).replace(/\.js$/, '')
   const review = root === REVIEW && end.how === 'returned'
-  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : readingOf(end)
+  const { next, outcome } = review ? againOf(end, result, fs.existsSync(path.join(runDir, 'result.json'))) : root === PAIR && end.how === 'returned' ? pairAgain(end, result, runDir) : readingOf(end)
   return {
     runId, runDir, script: start.script, scriptHash: typeof start.scriptHash === 'string' ? start.scriptHash : null, cwd: start.cwd,
     cap: typeof start.cap === 'number' ? start.cap : 0,
@@ -223,7 +237,7 @@ function undecided(name: string | null, p: Prior, given: Decision[]): string | n
 const answersIn = (v: unknown): unknown[] => (v === undefined || v === null ? [] : Array.isArray(v) ? v : [v])
 
 // The args the next run is given. `name`: which of the kit's scripts the script is, 'brief' for the
-// engine's own brief workflow, or null.
+// engine's own brief workflow, 'pair' for its pair, or null.
 // `head`: the checkout's HEAD now. Pure.
 export function planOf(name: string | null, p: Prior, o: { answers: string[]; decisions?: Decision[]; args?: unknown; head: string | null }): Plan | { refused: string } {
   const a = obj(p.args)
@@ -244,6 +258,18 @@ export function planOf(name: string | null, p: Prior, o: { answers: string[]; de
     return { args: o.args, replay: true, says: ['the args are the ones given with --args'] }
   }
   if (p.how === 'returned' && p.next === 'nothing') return { refused: `run ${p.runId} is complete: nothing is left to go on with` }
+  if (name === PAIR) {
+    // At a stop its result says by itself whether an answer goes anywhere.
+    const takes = p.how === 'returned' && p.outcome?.what === 'stopped' && obj(p.result)?.answer === true
+    const stop = typeof p.outcome?.stopPoint === 'string' ? p.outcome.stopPoint : null
+    if (p.how === 'returned' && p.outcome?.what !== 'stopped') return { refused: `run ${p.runId} is parked, and a pair does not go on from there. What it came to is in ${path.join(p.runDir, ACCOUNT_FILE)}: take the branch as it is, or start a new pair` }
+    if (!o.answers.length) {
+      if (p.how !== 'returned' || p.failed > 0) return { args: p.args, replay: true, says: ['the same args as the run before'] }
+      return { refused: takes ? `run ${p.runId} stopped at ${stop} and waits for an answer: with the same args it would stop there again. Pass --answer "<text>"` : `run ${p.runId} ended where nothing goes on from: start a new pair` }
+    }
+    if (!takes || !a || stop === null) return { refused: `run ${p.runId} takes no answer where it ended${p.failed > 0 || p.how !== 'returned' ? ': go on without one' : ''}` }
+    return { args: { ...a, answers: [...answersIn(a.answers), { at: stop, text: o.answers.join('\n\n') }] }, replay: true, says: [`the answer goes in at ${stop}`] }
+  }
   const wrong = decisions.length ? undecided(name, p, decisions) : o.answers.length || p.next === 'new-wave' ? otherEnd(name, p) : null
   if (wrong !== null) return { refused: wrong }
 

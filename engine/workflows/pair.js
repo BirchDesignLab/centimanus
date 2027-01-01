@@ -30,7 +30,7 @@ const CONTRACT = part('The contract', args.contract)
 // ---------- how it ends ----------
 // `more.answer`: an answer of the person's goes somewhere at this stop.
 let head
-const stop = (stopPoint, more) => ({ status: 'stopped', stopPoint, questions: [], ...more, ...(head ? { head } : {}) })
+const stop = (stopPoint, { problem, ...more }) => ({ status: 'stopped', stopPoint, questions: [], ...more, ...(problem ? { problem: problem.replace(/\s+/g, ' ') } : {}), ...(head ? { head } : {}) })
 const failed = (at, label) => stop(at, { problem: `the call "${label}" failed` })
 
 // ---------- two readings ----------

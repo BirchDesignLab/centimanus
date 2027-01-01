@@ -53,6 +53,16 @@ Inspect `git status --short` and `git log -1 --stat`. To get a separate opinion,
 
 Add `--web` to a brief only when external research is intended. A reader seat reads the web first (WebFetch and WebSearch for Claude, live search for Codex), with no shell and no write access; a writer without the web then does the work from its findings. The cap must be 2 or more. Omit `--then push` and `--then pr` unless you authorize that external action. The engine's post-run options do not restrict every command a writable agent can execute.
 
+## Let one vendor check what the other builds
+
+A `pair` takes one contract. Both vendors read it, each alone, and you are asked where they differ. One then writes checks while nothing is built, the other builds in a second folder, and the engine runs the checks and puts mistakes in to see whether they are caught. It is paid, usually 6 calls.
+
+```sh
+npm run engine -- pair contract.md --repo ../example-app --check "node --test --test-reporter=junit {files}" --build "npm run build" --cap 9 --show
+```
+
+**The engine runs those two commands itself, with your rights and no sandbox, on code that the seats wrote.** Look with `--show` first. The account at the end says what was shown and what is only trusted: that no access to the checks was seen is not that there was none. [What each ending means](../engine/README.md#pair-paid).
+
 ## Where a wave's kit comes from
 
 A [wave](../engine/README.md#wave-paid) runs a plan's tasks through a kit of workflow scripts that is not in this repository. It is the folder `tare/sdd` of [BirchDesignLab/tare](https://github.com/BirchDesignLab/tare). Clone that, and name the folder with `--kit <dir>` or in `CENTIMANUS_KIT`. Every wave needs it, also where the kit is already installed in the repo, since the kit's own builder makes the wave's arguments. For a wave started from the page, set `CENTIMANUS_KIT` where you start the server. A brief needs no kit.

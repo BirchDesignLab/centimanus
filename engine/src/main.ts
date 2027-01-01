@@ -272,9 +272,9 @@ import { KEPT_FILE, keepRun } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
-import { PAIR_SCRIPT, PAIR_USAGE, READS, isPairScript, pairArgs, pairSays, pairSeatMap, parsePair } from './pair.ts'
+import { NOT_TAKEN, PAIR_SCRIPT, PAIR_USAGE, READS, isPairScript, pairArgs, pairSays, pairSeatMap, parsePair } from './pair.ts'
 import type { PairArgs } from './pair.ts'
-import { pairSteps } from './pairsteps.ts'
+import { leftOfPair, notAsLeft, pairSteps } from './pairsteps.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
@@ -305,7 +305,7 @@ import type { Facts, Gate, Look, SeatsOnly } from './show.ts'
 import { parseStop, stopRun } from './stop.ts'
 import { catchStrays } from './strays.ts'
 import { BRIEF_LEFT, REVIEW } from './reader.ts'
-import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, byHand, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, takeReview, thenNamed } from './review.ts'
+import { REVIEW_RETRIES, REVIEW_USAGE, approvedBy, builderTold, buildersOf, byHand, elsewhere, freeLines, goesOut, isFile, noPlan, nothingAsked, otherThan, ownChecks, ownWork, parseReview, partOf, placeOf, planOfReview, planReview, pushApproved, reviewArgs, reviewLine, reviewSeats, runIn, scriptIn, takeReview, thenNamed } from './review.ts'
 import type { Asked, Held, Place, Planned, Runs, Steps, Who } from './review.ts'
 import { FLAGS_ALONE, WAVE_USAGE, afterWave, buildWave, dryWave, ensureKit, installedKit, parseWave, whatNow } from './wave.ts'
 import type { Then } from './wave.ts'
@@ -653,7 +653,7 @@ async function afterReview(got: Launched, o: { then: Then | null; place: Place; 
   const p = readPrior(dataDir(), got.runId)
   const made = buildersOf(dataDir(), o.repo, o.place.base, o.head)
   const own = o.who && (ownWork(made, o.who.by) ?? (o.who.by === o.who.builder && !('builder' in builderTold(made)) ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
-  if (own) say(own)
+  for (const line of [own, o.who && ownChecks(made, o.who.by)]) if (line) say(line)
   const ok = approvedBy(p)
   const paid = `to review the branch again, which is paid for: ${o.line}`
   const [told, ends] = [toldOf(o.repo, o.quiet), endOf(o.repo, o.quiet)]
@@ -709,7 +709,7 @@ async function reviewCommand(argv: string[]): Promise<number> {
   const o = parseRun([script, '--cwd', r.repo, ...r.rest])
   const plan = path.basename(r.plan, path.extname(r.plan))
   const built: Built = { args: reviewArgs({ ...place, repo: r.repo, plan: r.plan, head, folder: path.join(r.repo, 'sandbox', 'sdd', plan) }), seatMap: reviewSeats(who.by, who.builder) }
-  const says = [`${VENDORS[by].name} reviews ${place.branch}, from ${place.base.slice(0, 12)} to ${head.slice(0, 12)}${told ? `: ${(told as { says: string }).says}` : ', as --on says'}`, ownWork(made, by), r.then && goesOut(r.then, place)].filter((x) => x !== null)
+  const says = [`${VENDORS[by].name} reviews ${place.branch}, from ${place.base.slice(0, 12)} to ${head.slice(0, 12)}${told ? `: ${(told as { says: string }).says}` : ', as --on says'}`, ownWork(made, by), ownChecks(made, by), r.then && goesOut(r.then, place)].filter((x) => x !== null)
   const own: Own = { gate: r.gate, then: r.then, options: { onto: place.onto }, name: `review of ${place.branch}`, says, retries: REVIEW_RETRIES }
   if (r.gate.show) return looking(() => show(o, undefined, built, own))
   return wholeLaunch(r.then, async (whole) => {
@@ -789,7 +789,7 @@ async function continueCommand(argv: string[]): Promise<number> {
   if (runId === null) throw new Error(USAGE)
   const from = runId
   const before = readPrior(dataDir(), runId)
-  const own: Own = { gate, ...aheadOf(before, ahead) }
+  const own: Own = { gate, ...aheadOf(before, ahead), ...pairGoesOn(before, rest, decisions) }
   if (gate.show) return looking(async () => {
     const next = await onFrom(from, answers, rest, undefined, decisions)
     return show(next.o, next.follows, undefined, own)
@@ -814,6 +814,17 @@ async function continueCommand(argv: string[]): Promise<number> {
 // What `continue` is told of what comes after (--then, --review, --review-cap, --plan): a go-ahead given
 // anew, never carried over. A wave goes on as one that was launched with it. A review goes straight to the
 // push. The plan is kept with a wave's launch, since the kit's args do not name it; an older run has none.
+// What a pair's run is gone on from with: its steps again, and both folders held to what it left.
+function pairGoesOn(before: Prior | { refused: string }, rest: string[], decisions: Decision[]): Own {
+  if ('refused' in before || !isPairScript(before.script)) return {}
+  const not = rest.find((a) => Object.hasOwn(NOT_TAKEN, a))
+  if (not) throw new Error(`${not} is not taken by a pair: ${NOT_TAKEN[not]}`)
+  if (decisions.length) throw new Error('--decide is not taken by a pair: what it asks is answered with --answer')
+  const args = before.args as PairArgs
+  const lines = readJournal(fs.readFileSync(path.join(before.runDir, JOURNAL_FILE), 'utf8'))
+  return { pair: true, name: args.name, says: pairSays(args, true), asLeft: () => notAsLeft({ args, cwd: before.cwd, runId: before.runId, lines }) }
+}
+
 type Ahead = { then: Then | null; asked: Asked; plan: string | null }
 function aheadOf(before: Prior | { refused: string }, o: Ahead): Own {
   if ('refused' in before) return {}
@@ -897,7 +908,7 @@ async function onFrom(runId: string, answers: string[], given: string[], retry?:
 
   const head = git(p.cwd, ['rev-parse', 'HEAD'])
   const newArgs = o.args ? (JSON.parse(fs.readFileSync(path.resolve(o.args), 'utf8')) as unknown) : undefined
-  const plan = planOf(isBriefScript(p.script) ? 'brief' : kitName(path.resolve(p.script)), p, { answers, decisions, ...(o.args ? { args: newArgs } : {}), head: head.ok && head.out ? head.out : null })
+  const plan = planOf(isBriefScript(p.script) ? 'brief' : isPairScript(p.script) ? 'pair' : kitName(path.resolve(p.script)), p, { answers, decisions, ...(o.args ? { args: newArgs } : {}), head: head.ok && head.out ? head.out : null })
   if ('refused' in plan) throw new Error([plan.refused, ...freeOf(p)].join('\n'))
   const now = fs.existsSync(p.script) ? hashOf(fs.readFileSync(p.script)) : null
   const edited = Boolean(p.scriptHash && now && now !== p.scriptHash)
@@ -956,6 +967,7 @@ async function branchCommand(argv: string[]): Promise<number> {
   const data = dataDir()
   const prior = readPrior(data, b.runId)
   if ('refused' in prior) throw new Error(prior.refused)
+  if (isPairScript(prior.script)) throw new Error('a pair is not branched: its calls stand on two folders and on what the engine did between them. Start a new pair')
   const { p } = asAgreed(prior, false)
   const lines = readJournal(fs.readFileSync(path.join(p.runDir, JOURNAL_FILE), 'utf8'))
   const named = lines.find((l) => l.type === 'run_start')?.name
@@ -1148,10 +1160,10 @@ async function branchCommand(argv: string[]): Promise<number> {
 // `review` and `plan`: a wave's, for the review before its pull request (--then pr). `whole`: the launch goes
 // on after this run. `says` and `reasons`: what is said of it, and what stops it, before anything is checked.
 // `pair`: the two commands of a pair were named in this launch or the one it goes on from, so its script gets the
-// steps that run them. `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
+// steps that run them. `asLeft`: what is not as the run before left it, asked anew each time. `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
 // `retries`: how many runs a review by itself may go on with, for its look.
 // `toReview`: the review that is to follow, for a wave that goes on from the one that was launched with it.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; pair?: true; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; pair?: true; asLeft?: () => string[]; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -1215,7 +1227,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
-    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
+    confirm: () => [own.whole?.signal.aborted ? 'the launch was stopped' : null, ...(own.reasons ?? []), ...(own.asLeft?.() ?? []), ...goesHeld(), own.onto === undefined ? null : partOf(cwd, own.onto, a), ...(planned?.reasons ?? []), expect === undefined ? null : differs(expect, facts())].filter((r) => r !== null),
     ...(expect === undefined ? {} : { pingSaid: saidPing(expect) }),
     ...(runIdFile === undefined ? {} : { registered: { file: runIdFile, write: () => fs.writeFileSync(runIdFile, `${runId}\n`, { flag: 'wx' }) } }),
     launch: { addDirs: o.addDirs.map((d) => path.resolve(d)), timeoutMin: o.timeoutMin, atOnce: o.atOnce, lean: o.lean, ...(o.permissionMode ? { permissionMode: o.permissionMode } : {}), ...(o.holdMaxMin === undefined ? {} : { holdMaxMin: o.holdMaxMin }), ...(follows?.retry ? { retry: follows.retry } : {}), ...(own.plan ? { plan: own.plan } : {}), ...(Object.keys(onceIgnored(seatMap)).length ? { fallbacks: 'all' } : {}), ...(own.whole ? { goesOn: true } : {}), ...(toReview ? { review: toReview } : {}) },
@@ -1351,7 +1363,8 @@ async function launch(o: RunOptions, follows?: Follows, built?: Built, own: Own 
   if (end.how === 'returned') {
     // Returned is not passed: the journal's last line says what a reader made of it, if one knew it.
     // The page keeps what a start of its own prints (server/src/child.ts), and a result can hold a person's words.
-    if (idFile === undefined) say(`the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
+    const account = own.pair && (end.result as { account?: unknown } | null)?.account
+    if (idFile === undefined) say(typeof account === 'string' ? `\n${account}` : `the script returned: ${(JSON.stringify(end.result) ?? 'undefined').slice(0, 400)}`)
     say(`full result: ${path.join(runDir, 'result.json')}`)
     // What a brief's calls came to in the tree: each commit, or that nothing was changed.
     for (const line of finishLines(end.finish, readOnly, cwd)) say(line)
@@ -1561,6 +1574,7 @@ async function clearCommand(argv: string[]): Promise<number> {
   for (const s of r.steps) {
     say(`- the engine's own step "${s.name}", in ${s.cwd}: begun, ${s.unended ? 'and the engine could not end what it started' : 'with no end'}.${s.pid === null ? '' : ` It started process ${s.pid}, which may still be running: ${s.command}.`} What it was at is left there as it stood`)
   }
+  for (const line of r.runDir === null ? [] : leftOfPair(r.runDir, r.repo)) say(line)
   say('Nothing was ended. Look for those processes yourself before going again.')
   // A run that died never reached its own end, where its folder is kept in the data folder
   // (keep.ts): it is kept here, once no process holds its checkout and its journal is its own.

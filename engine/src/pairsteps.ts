@@ -11,15 +11,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { bring } from './bring.ts'
 import { JOURNAL_FILE, readJournal } from './journal.ts'
+import type { Line } from './journal.ts'
 import { judge, runCommand } from './judge.ts'
 import type { Check, Judged, Told } from './judge.ts'
 import { runFolderNow } from './keep.ts'
-import { CHECKS_LABEL, READS, cameTo, challenger, checksProblem, cover } from './pair.ts'
+import { CHECKS_LABEL, READS, cameTo, challenger, checksProblem, cover, isPairScript } from './pair.ts'
 import type { Fault, PairArgs } from './pair.ts'
-import { ACCOUNT_FILE, accountOf } from './pairaccount.ts'
+import { accountOf } from './pairaccount.ts'
 import type { Ended, Looked } from './pairaccount.ts'
 import { git, realOf, runsDir } from './paths.ts'
+import { KEPT_ARGS } from './preflight.ts'
 import { lineRan, loadedIn } from './ran.ts'
+import { ACCOUNT_FILE } from './reader.ts'
 import type { Own, Place, StepContext, StepEnd } from './runtime.ts'
 import { MESSAGE_FILE, commitForSeat, headOf } from './seatcommit.ts'
 import { NotSealed, copyProblem, layOut, placeProblem, seal } from './seal.ts'
@@ -400,8 +403,8 @@ function textsAt(cwd: string, commit: string): string[] {
 }
 
 // This run's journal, and those of the runs it goes on from, the newest first, each with the folder it is in now.
-function chain(o: Pick<StepsOptions, 'runDir' | 'runId' | 'data'>): Array<{ lines: ReturnType<typeof readJournal>; runDir: string; now: string }> {
-  const out: Array<{ lines: ReturnType<typeof readJournal>; runDir: string; now: string }> = []
+function chain(o: Pick<StepsOptions, 'runDir' | 'runId' | 'data'>): Array<{ lines: Line[]; runDir: string; now: string }> {
+  const out: Array<{ lines: Line[]; runDir: string; now: string }> = []
   for (let [id, runDir] = [o.runId, o.runDir]; ;) {
     const now = runFolderNow(o.data, id, runDir)
     const lines = readJournal(fs.readFileSync(path.join(now, JOURNAL_FILE), 'utf8'))
@@ -435,4 +438,58 @@ function callsIn(o: StepsOptions): Array<{ label: string; events: string }> {
     }
   }
   return [...out.values()]
+}
+
+// ---------- what a run left ----------
+const wasKnown = (l: Line): boolean => (l.type === 'step_end' && l.known === true) || l.type === 'step_replayed'
+const lastOf = (lines: Line[], name: string): unknown => lines.findLast((l) => l.name === name && wasKnown(l))?.output
+const lastSeal = (lines: Line[]): Sealed | null => (lines.findLast((l) => l.name === 'seal' && wasKnown(l) && (l.output as { seal: unknown }).seal !== null)?.output as { seal: Sealed } | undefined)?.seal ?? null
+const first = (sha: string | null | undefined): string => sha?.slice(0, 12) ?? 'no commit'
+
+/** Why what a pair's run left is not used again: both folders are held to the branch, the commit and the clean tree
+ *  that its journal says, and the sealed checks to their digest. A build that could not be committed is the one
+ *  thing that may lie there. `lines`: the run's journal. */
+export function notAsLeft(o: { args: PairArgs; cwd: string; runId: string; lines: Line[] }): string[] {
+  const began = o.lines.find((l) => l.type === 'preflight_ok') as { head?: string; branch?: string } | undefined
+  const place = lastOf(o.lines, 'place') as { base: string } | undefined
+  const built = (lastOf(o.lines, 'land') as { head: string } | undefined)?.head ?? place?.base
+  const whole = (lastOf(o.lines, 'commit the checks') as { head: string } | undefined)?.head ?? built ?? began?.head
+  const land = o.lines.findLast((l) => l.name === 'land' && (l.type === 'step_start' || l.type === 'step_end' || l.type === 'step_replayed'))
+  const landing = land !== undefined && !wasKnown(land)
+  const why: string[] = []
+  const held = (cwd: string, branch: string | undefined, heads: Array<string | null | undefined>, dirty: boolean): void => {
+    const now = headOf(cwd)
+    if (now === null) return void why.push(`${cwd} is no checkout any more`)
+    const on = git(cwd, ['branch', '--show-current']).out
+    if (on !== branch) why.push(`${cwd} is on ${on || 'no branch'} and was on ${branch}`)
+    if (!heads.includes(now)) why.push(`${cwd} is at ${first(now)} and was at ${first(heads[0])}`)
+    const all = git(cwd, ['status', '--porcelain', '--untracked-files=all'])
+    if (!dirty && (!all.ok || all.out)) why.push(`${cwd} has changes that are in no commit: ${all.out.split('\n').slice(0, 5).map((l) => l.trim().replace(/^\S+\s+/, '')).join(', ')}`)
+  }
+  const { folder, made } = o.args
+  held(o.cwd, began?.branch, [whole, ...(landing ? [headOf(folder)] : [])], false)
+  if (place) held(folder, made, landing ? [headOf(folder)] : [built], landing)
+  else if (fs.existsSync(folder) || git(o.cwd, ['show-ref', '--verify', '--quiet', `refs/heads/${made}`]).ok) why.push(`${folder} or its branch ${made} is there, and the run before did not come so far as to say that it made them`)
+  const seal = lastSeal(o.lines)
+  const wrong = seal && copyProblem(seal.files, seal.digest, seal.copy)
+  if (wrong) why.push(`the sealed checks: ${wrong}`)
+  return why.length ? [`it is not as run ${o.runId} left it, so nothing of that is used again: ${why.join('; ')}. Put it back as it was, or start a new pair`] : []
+}
+
+/** What a pair's run that died left in its two folders, for `clear`. Nothing for any other run. */
+export function leftOfPair(runDir: string, step: string): string[] {
+  try {
+    const lines = readJournal(fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8'))
+    if (!isPairScript(String(lines.find((l) => l.type === 'run_start')?.script))) return []
+    const { folder, made } = JSON.parse(fs.readFileSync(path.join(runDir, KEPT_ARGS), 'utf8')) as PairArgs
+    const seal = lastSeal(lines)
+    const lie = seal?.files.filter((f) => fs.existsSync(path.join(step, f.path)) && !git(step, ['ls-files', '--error-unmatch', '--', f.path]).ok).map((f) => f.path) ?? []
+    const all = git(folder, ['status', '--porcelain', '--untracked-files=all']).out.split('\n').filter(Boolean)
+    return [
+      ...(lie.length ? [`the pair's checks lie in ${step}, in no commit: ${lie.join(', ')}. The sealed ones are in ${seal?.copy}`] : []),
+      ...(fs.existsSync(folder) ? [`the pair's second folder is ${folder}, on branch ${made}, at ${first(headOf(folder))}, ${all.length ? `with changes in no commit: ${all.slice(0, 5).map((l) => l.trim().replace(/^\S+\s+/, '')).join(', ')}` : 'with nothing uncommitted in it'}`] : []),
+    ]
+  } catch {
+    return [] // What cannot be read is said by what reads the journal.
+  }
 }

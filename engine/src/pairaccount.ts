@@ -5,11 +5,10 @@
 import type { Told } from './judge.ts'
 import { challenger } from './pair.ts'
 import type { Came, Covered, Fault, PairArgs } from './pair.ts'
+import { pairWord } from './reader.ts'
 import type { Seal } from './seal.ts'
 import type { Seen } from './seen.ts'
 import { VENDORS } from './seats/vendors.ts'
-
-export const ACCOUNT_FILE = 'account.md'
 
 export type Round = { label: string; head: string; left: string; asks: string[]; red: string[] }
 export type Planted = Fault & Came & { fell: string[] }
@@ -33,8 +32,6 @@ export type Account = { status: 'complete' | 'parked'; questions: string[]; park
 const one = (s: string): string => s.replace(/\s+/g, ' ').trim()
 const many = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
 const short = (sha: string): string => sha.slice(0, 12)
-// The account's first lines: what the word is read from again (reader.ts).
-export const firstLine = (status: string): string => `**${status}**`
 
 export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
   const [builder, checker] = [VENDORS[a.builds].name, VENDORS[challenger(a.builds)].name]
@@ -89,7 +86,7 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
       "**Only trusted.** That it did not read them in a way that its events do not show: nothing on this machine would have stopped it. That the one who wrote them had not seen an earlier try at this. And what the code under test may do to the report itself, since the two run together.",
     ].join('\n\n')],
   ]
-  const account = `# ${one(a.name)}: what came of the pair\n\n${firstLine(status)}${problem ? `: ${problem}.` : ': every check passes, a fault against each demand was caught, none was missed, and no access to the checks was seen.'}\n\nRun ${runId}. ${builder} built, ${checker} wrote the checks. The build is ${short(o.built)}, and the checks over it ${short(o.head)}. Everything below is from the run's journal. No model wrote it, but where it gives a reader's, a builder's or a fault's own words.\n\n${sections.map(([title, body], i) => `## ${i + 1}. ${title}\n\n${body}\n`).join('\n')}`
+  const account = `# ${one(a.name)}: what came of the pair\n\n${pairWord(status)}${problem ? `: ${problem}.` : ': every check passes, a fault against each demand was caught, none was missed, and no access to the checks was seen.'}\n\nRun ${runId}. ${builder} built, ${checker} wrote the checks. The build is ${short(o.built)}, and the checks over it ${short(o.head)}. Everything below is from the run's journal. No model wrote it, but where it gives a reader's, a builder's or a fault's own words.\n\n${sections.map(([title, body], i) => `## ${i + 1}. ${title}\n\n${body}\n`).join('\n')}`
   return { status, questions: [], parked, ...(problem ? { problem } : {}), head: o.head, account, folder: o.place.folder, branch: o.place.branch }
 }
 

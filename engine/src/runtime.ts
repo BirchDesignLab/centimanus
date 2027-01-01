@@ -20,7 +20,7 @@ import { refusedDir, runsDir, stopFile } from './paths.ts'
 import { spaced } from './post.ts'
 import { KEPT_ARGS, KEPT_PLAN, KEPT_SEATS, addedFiles, cameFrom, canRun, claimFolder, everyRule, fallbackOf, folderHolds, goOnAfter, onceIgnored, opensAt, preflight, runFolder, swapSeats, tierReasons, vendorsIn } from './preflight.ts'
 import type { Checked, Claim, Closed, Guard, Launch } from './preflight.ts'
-import { REVIEW, readResult, reviewEnd } from './reader.ts'
+import { ACCOUNT_FILE, PAIR, REVIEW, pairEnd, readResult, reviewEnd } from './reader.ts'
 import { MESSAGE_FILE, READ_ONLY_NOTE, commitForSeat, commitModeOf, engineCommits, engineNote, headOf, isBriefScript, keepLeft, readOnlyCall, reportCommit, treeAt, webCall, worktreeNote } from './seatcommit.ts'
 import type { Finish } from './seatcommit.ts'
 import { beatLine } from './seats/heartbeat.ts'
@@ -695,7 +695,9 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     // Then it is read, if a reader knows it.
     const read = end.how === 'returned' ? readResult(st.root, end.result) : null
     // A review is held to the commit checked out now, while the run still has the checkout.
-    const reading = end.how === 'returned' && st.root === REVIEW ? reviewEnd(read, headOf(o.cwd)) : read
+    // A pair is held to its account.
+    const account = path.join(o.runDir, ACCOUNT_FILE)
+    const reading = end.how !== 'returned' ? null : st.root === REVIEW ? reviewEnd(read, headOf(o.cwd)) : st.root === PAIR ? pairEnd(read, end.result, fs.existsSync(account) ? fs.readFileSync(account, 'utf8') : null) : read
     // What a brief's calls came to in the tree, when it has anything to say.
     const finish = st.finish.commits.length || st.finish.left.length || st.finish.moved?.length ? st.finish : null
     if (end.how === 'returned' && finish) end = { ...end, finish }

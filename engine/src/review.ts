@@ -13,8 +13,9 @@ import { runFolderNow } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName } from './kit.ts'
 import { describeSeats } from './launch.ts'
 import { pushArgs } from './outgoing.ts'
+import { challenger, isPairScript } from './pair.ts'
 import { git, runsDir } from './paths.ts'
-import { KEPT_PLAN, fallbackOf, vendorsIn } from './preflight.ts'
+import { KEPT_ARGS, KEPT_PLAN, fallbackOf, vendorsIn } from './preflight.ts'
 import type { Tree } from './preflight.ts'
 import { REVIEW } from './reader.ts'
 import { ruleFor } from './runtime.ts'
@@ -311,18 +312,22 @@ function builtNothing(lines: Line[], l: Line): boolean {
 // commits is of a run whose builders are known. A run that goes on from another, and found a tree that was not
 // clean as its first call began, commits what the one before left: whoever built there built its commits too, as
 // far back as that goes. A journal with a line that cannot be read, or is not there, names those it has, and `whole`
-// is false: the line may be of another one.
-export function buildersOf(data: string, repo: string, base: string, head: string): { by: Map<string, string[]>; whole: boolean } {
+// is false: the line may be of another one. `checks`: who wrote the checks of a pair, with the pairs: its builder is
+// the one it was launched with, whichever of its runs made the last call.
+export function buildersOf(data: string, repo: string, base: string, head: string): { by: Map<string, string[]>; checks: Map<string, string[]>; whole: boolean } {
   const list = (range: string): string[] => git(repo, ['rev-list', range]).out.split('\n').filter(Boolean)
   const open = new Set(list(`${base}..${head}`))
   const left = new Set(open)
-  const by = new Map<string, string[]>()
+  const [by, checks] = [new Map<string, string[]>(), new Map<string, string[]>()]
+  const add = (to: Map<string, string[]>, seat: string, run: string): Map<string, string[]> => to.set(seat, [...new Set([...(to.get(seat) ?? []), run])])
   let broken = false // a run that counts cannot be read, or not all of it
-  const linesOf = (runId: string): { lines: Line[]; torn: boolean } | null => {
+  const linesOf = (runId: string): { lines: Line[]; torn: boolean; builds: Vendor | null } | null => {
     try {
       const reg = JSON.parse(fs.readFileSync(path.join(runsDir(data), `${runId}.json`), 'utf8')) as { runDir: string }
-      const { lines, damaged, missing } = readJournalChecked(fs.readFileSync(path.join(runFolderNow(data, runId, reg.runDir), JOURNAL_FILE), 'utf8'))
-      return { lines, torn: damaged + missing > 0 }
+      const folder = runFolderNow(data, runId, reg.runDir)
+      const { lines, damaged, missing } = readJournalChecked(fs.readFileSync(path.join(folder, JOURNAL_FILE), 'utf8'))
+      const pair = isPairScript(String(lines.find((l) => l.type === 'run_start')?.script)) ? (JSON.parse(fs.readFileSync(path.join(folder, KEPT_ARGS), 'utf8')) as { builds?: unknown }).builds : null
+      return { lines, torn: damaged + missing > 0, builds: isVendor(pair) ? pair : null }
     } catch {
       return null
     }
@@ -353,12 +358,14 @@ export function buildersOf(data: string, repo: string, base: string, head: strin
     const added = read.lines.findLast((l) => l.type === 'files_added')
     const [from, to] = [added?.from, added?.to]
     if (typeof from !== 'string' || typeof to !== 'string' || from === to || !open.has(to)) continue
-    const who = built(runId, read)
+    const who: Array<[string, string]> = read.builds ? [[read.builds, runId]] : built(runId, read)
+    if (read.builds) add(checks, challenger(read.builds), runId)
+    if (read.torn) broken = true
     if (!who.length) continue
-    for (const [seat, run] of who) by.set(seat, [...new Set([...(by.get(seat) ?? []), run])])
+    for (const [seat, run] of who) add(by, seat, run)
     for (const sha of list(`${from}..${to}`)) left.delete(sha)
   }
-  return { by, whole: open.size > 0 && left.size === 0 && !broken }
+  return { by, checks, whole: open.size > 0 && left.size === 0 && !broken }
 }
 
 // What follows an approval, for the look at a review that is named with --then.
@@ -378,6 +385,12 @@ export function ownWork(b: { by: Map<string, string[]> }, by: Vendor): string | 
   const runs = b.by.get(by)
   const { name } = VENDORS[by]
   return runs ? `${name} reviewed this branch and built in it too (run ${runs.join(', ')}): the review is not independent` : null
+}
+
+// Said before such a review and after it. Its findings on those checks are of its vendor's own work.
+export function ownChecks(b: { checks: Map<string, string[]> }, by: Vendor): string | null {
+  const runs = b.checks.get(by)
+  return runs ? `${VENDORS[by].name} reviews this branch and wrote the checks in it too (pair ${runs.join(', ')}): of those it is no second pair of eyes` : null
 }
 
 // ---------- the approval, and the push of that commit ----------
@@ -468,7 +481,7 @@ function openOf(said: Ran): string | null {
 // A word of a printed command as PowerShell and bash both read it back. A branch that neither pair of quotes can carry
 // is left to be written by hand, and so is one that is not to be said (no branch has a space in its name).
 const BY_HAND = '<the branch>'
-function word(v: string): string {
+export function word(v: string): string {
   if (v.endsWith(BY_HAND) || /^[\p{L}\p{N}_./:-][\p{L}\p{M}\p{N}_./:+=@#-]*$/u.test(v)) return v
   if (!/[$`\\!"\u201c-\u201e]/.test(v)) return `"${v}"`
   return /['"\u2018-\u201b]/.test(v) ? v.replace(/^(.*:refs\/heads\/)?.*$/, `$1${BY_HAND}`) : `'${v}'`

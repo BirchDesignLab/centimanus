@@ -11,13 +11,13 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { BRIEF_LEFT, REVIEW } from './reader.ts'
+import { ACCOUNT_FILE, BRIEF_LEFT, PAIR, REVIEW } from './reader.ts'
 import { branchMoved, decidable } from './continue.ts'
 import type { Prior } from './continue.ts'
 import { envVar } from './env.ts'
 import { MANIFEST, compareVersions } from './kit.ts'
 import { pushArgs } from './outgoing.ts'
-import { againLine, byHand, isFile, nothingAsked, openPull, stoppedAtPush, tail, takeReview, thenNamed, track } from './review.ts'
+import { againLine, byHand, isFile, nothingAsked, openPull, reviewLine, stoppedAtPush, tail, takeReview, thenNamed, track, word } from './review.ts'
 import type { Asked, Held, Left, Runs, Steps } from './review.ts'
 import { noGate, takeGate, wholeGate } from './show.ts'
 import type { Gate } from './show.ts'
@@ -226,6 +226,7 @@ export function whatNow(p: Prior): string[] {
     moved ? `to run it fresh on ${moved.to?.slice(0, 12) ?? "the branch's head"}${again ? `, checked out: ${again}` : `, write the args with that head: ${go} --args <file>`}` : `to run it again fresh, with nothing answered from this run: ${go}`,
     'it is paid for again and can end the same way: if it does with the branch as it is, look at how the review is set up',
   ]
+  if (p.root === PAIR && out) return pairNow(p, out, go, failed)
   if (p.unread) return [`the review returned a result that cannot be read, so it is not an approval: ${result}`, ...fresh]
   // A script nobody can read the result of (a brief): what is known is whether its calls came back.
   if (!out) return failed
@@ -286,6 +287,26 @@ export function whatNow(p: Prior): string[] {
   else if (items) lines.push(`to go on, every finding decided: ${go} ${plain ? items.map(decide).join(' ') : `${decide('<item>')}   (once for each finding)`}`)
   else lines.push(`to go on: ${go} --answer "<your answer>"`)
   return lines
+}
+
+// The same of a pair. Its account says the rest.
+function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: string[]): string[] {
+  const [args, r] = [obj(p.args), obj(p.result)]
+  const account = path.join(p.runDir, ACCOUNT_FILE)
+  const why = typeof out.problem === 'string' ? [`  it says: ${out.problem}`] : []
+  const folder = typeof args.folder === 'string' && fs.existsSync(args.folder) ? [`the second folder is not needed any more once you are done with it: git -C ${word(p.cwd)} worktree remove ${word(args.folder)} ; git -C ${word(p.cwd)} branch -d ${word(String(args.made))}`] : []
+  if (out.what === 'complete') {
+    return [
+      `complete${typeof out.head === 'string' ? `, at HEAD ${out.head.slice(0, 12)}` : ''}. What was shown, and what is only trusted: ${account}`,
+      `to have the branch reviewed and its pull request opened, which is paid for: ${reviewLine({ repo: p.cwd, plan: typeof args.file === 'string' ? args.file : '<contract.md>', on: null, then: 'pr' })}`,
+      ...folder,
+    ]
+  }
+  if (out.what === 'parked') return ['parked', ...why, `what it came to: ${account}`, 'nothing goes on from here: take the branch as it is, or start a new pair', ...folder]
+  return [
+    `stopped${typeof out.stopPoint === 'string' ? `, at ${out.stopPoint}` : ''}`, ...why, ...strings(r.questions).map((q) => `  it asks: ${q}`),
+    ...(failed.length ? failed : r.answer === true ? [`to go on: ${go} --answer "<your answer>"`] : ['nothing goes on from here: start a new pair', ...folder]),
+  ]
 }
 
 // What is done with a wave that came out complete and is not reviewed, named when it was launched: its
