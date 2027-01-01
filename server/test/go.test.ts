@@ -94,7 +94,7 @@ test('a look makes the folder and asks the engine, and the ticket starts that ve
   const l = await b.look()
   assert.ok(l.ok && l.ticket)
   const { digest: _d, name: _n, ...said } = LOOK
-  assert.deepEqual(l.look, { ...said, folder: { made: true, from: 'origin/main' } }, 'the digest stays here')
+  assert.deepEqual(l.look, { ...said, folder: { made: true, from: 'origin/main' }, dest: { base: 'main', into: null, pull: null } }, 'the digest stays here')
   const own = ['brief', 'C:/briefs/a.md', '--on', 'codex', '--repo', 'C:/work/example-b-a', '--cap', '3']
   assert.deepEqual(b.calls(), [['folder', '--repo', 'C:/work/example', '--branch', 'b-a', '--base', 'main', '--at', 'C:/work/example-b-a'], [...own, '--show']])
   assert.equal(b.seen.reads, 1)
