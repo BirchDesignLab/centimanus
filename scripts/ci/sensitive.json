@@ -101,10 +101,10 @@
     },
     {
       "id": "S17",
-      "title": "The blind pair: what a check came to",
-      "why": "The engine runs the project's own code here, with the person's rights and no sandbox, and the person believes its word: a crash, a run that never was or a report that somebody else wrote taken for a pass lets a wrong build through, and a key that the command is given is in the hands of code that nobody read.",
-      "files": ["engine/src/judge.ts", "engine/src/junit.ts"],
-      "proofs": ["engine/test/judge.test.ts", "engine/test/junit.test.ts"]
+      "title": "The blind pair: the sealed checks and what they came to",
+      "why": "The engine runs the project's own code here, with the person's rights and no sandbox, and the person believes its word: a crash, a run that never was or a report that somebody else wrote taken for a pass lets a wrong build through, and a key that the command is given is in the hands of code that nobody read. Checks that were changed after they were sealed, or that the builder came across, and a search that is blind and says that nothing was seen, make the account untrue.",
+      "files": ["engine/src/judge.ts", "engine/src/junit.ts", "engine/src/seal.ts", "engine/src/seen.ts"],
+      "proofs": ["engine/test/judge.test.ts", "engine/test/junit.test.ts", "engine/test/seal.test.ts", "engine/test/seen.test.ts"]
     },
     {
       "id": "S14",
