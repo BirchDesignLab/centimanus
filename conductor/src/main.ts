@@ -204,10 +204,12 @@ const itemsFor = (step: Step, program: Program): Item[] => (step.kind === 'sessi
  * starts it with no shell between. A value the step does not name is not in the list: it is in
  * `missing`, and the list is not to be run while that has anything in it.
  */
-export function engineArgs(step: Step, program: Program): { args: string[]; missing: Missing[] } {
+export const engineArgs = (step: Step, program: Program): { args: string[]; missing: Missing[] } => listed(itemsFor(step, program))
+
+function listed(items: Item[]): { args: string[]; missing: Missing[] } {
   const args: string[] = []
   const missing: Missing[] = []
-  for (const { flag, value, hole } of itemsFor(step, program)) {
+  for (const { flag, value, hole } of items) {
     if (value === undefined) missing.push({ what: flag ?? 'brief file', hole: hole as string })
     else args.push(...(flag === undefined ? [value] : [flag, value]))
   }
@@ -222,6 +224,33 @@ export const sessionCommand = (step: Step, program: Program): string => printed(
 
 // The command for a step that may start, whichever its kind.
 export const commandFor = (step: Step, program: Program): string => printed(itemsFor(step, program))
+
+// The cap of a review where the step names none: REVIEW_CAP in engine/src/review.ts, to which a test holds it.
+export const REVIEW_CAP = 8
+
+/**
+ * The review of a wave's branch by itself, with its pull request once it is approved (`engine review`). Who reviews
+ * is said only where the step says it: else the engine goes by who built.
+ */
+const reviewItems = (step: Step, program: Program): Item[] => [
+  { value: 'review' },
+  { flag: '--repo', value: stepFolder(step, program) },
+  { flag: '--plan', value: planPath(program), hole: '<plan.md>' },
+  { flag: '--cap', value: String(step.reviewCap ?? REVIEW_CAP) },
+  ...(step.review === undefined || step.review === 'none' ? [] : [{ flag: '--on', value: step.review }]),
+  { flag: '--then', value: 'pr' },
+]
+export const reviewArgs = (step: Step, program: Program): { args: string[]; missing: Missing[] } => listed(reviewItems(step, program))
+export const reviewCommand = (step: Step, program: Program): string => printed(reviewItems(step, program))
+
+/**
+ * What opens the pull request of a commit that a review approved, by hand and free: the two that the engine prints
+ * for it (`byHand`, engine/src/review.ts), into the program's base.
+ */
+export const openLines = (program: Program, branch: string, sha: string): string[] => [
+  `git -C ${quote(repoFolder(program.repo), 'the repository')} push --no-follow-tags --recurse-submodules=no origin ${quote(`${sha}:refs/heads/${branch}`, 'the commit and the branch')}`,
+  oneLine(`gh pr create --base ${quote(program.base, 'the base')} --head ${quote(branch, 'the branch')}   # in ${repoFolder(program.repo)}`),
+]
 
 /**
  * What to run for a stopped run, mirroring what the engine accepts (planOf and readPrior in

@@ -212,7 +212,7 @@ type Verdict =
   | { is: 'unknown'; why: string; ended?: string }
 
 // A run that ended at precondition never began: it does not count.
-const began = (r: Run): boolean => !(r.ended.known && r.ended.value && r.how.known && r.how.value === 'precondition')
+export const began = (r: Run): boolean => !(r.ended.known && r.ended.value && r.how.known && r.how.value === 'precondition')
 
 // Why a review is not approved. Words a facts file gave as a question are its reason.
 function reasonIn(run: Run): Review {
@@ -222,7 +222,7 @@ function reasonIn(run: Run): Review {
 
 // What a review came to, for the words beside a merge.
 type CameTo = { is: 'approved' | 'not known' } | { is: 'not approved' | 'unfinished'; text: string }
-function cameTo(run: Run): CameTo {
+export function cameTo(run: Run): CameTo {
   if (!run.ended.known || !run.how.known) return { is: 'not known' }
   if (!run.ended.value) return run.ownerAlive.known && !run.ownerAlive.value ? { is: 'unfinished', text: '(died)' } : { is: 'not known' }
   if (run.how.value !== 'returned') return { is: 'unfinished', text: `(${run.how.value ?? 'ended'})` }
@@ -235,7 +235,7 @@ function cameTo(run: Run): CameTo {
   return { is: 'unfinished', text: `(${at})${run.asks.known && run.asks.value.length > 0 ? `, and asks: ${run.asks.value.join(' | ')}` : ''}` }
 }
 
-const isReviewRun = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
+export const isReviewRun = (r: Run): boolean => r.isReview === true || (r.next.known && notApproved(r.next.value))
 
 // A merge is the developer's, so what the newest review came to is said beside it, and that a run came
 // after it. Nothing for an approval with no run after it, or where no run is known to be a review.

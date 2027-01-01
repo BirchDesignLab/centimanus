@@ -4,6 +4,11 @@
 // folder, since the engine reads a brief from a file, and prints the command a session step with that brief
 // has. It starts no run and pays for nothing.
 //
+// `--json` gives the same to a program, as one object: the record and its version, the file, the words of the
+// brief with their digest, the engine's arguments as a list, which logs are in it, the standing it was made
+// from, and what stands against a start now. That holds one thing that the text leaves to the person: whether the
+// step's folder is at the very commit of the pull request, by git's files (tip.ts). Not known is against it.
+//
 // A log and a check's name are somebody else's words. They go into the brief inside a fence that is longer
 // than any in them, and into no command: of an address only the digits of the run and the job are used.
 
@@ -20,12 +25,13 @@ import { call } from './facts.ts'
 import type { Runner } from './facts.ts'
 import { vendorOf } from './forecast.ts'
 import { headsOf, metaOf, readArgs } from './make.ts'
-import { Usage, commandFor, oneLine, quote, repoFolder, statesOf, stepFolder } from './main.ts'
+import { Usage, commandFor, engineArgs, oneLine, quote, repoFolder, statesOf, stepFolder } from './main.ts'
 import type { Io } from './main.ts'
 import type { Program, Step } from './program.ts'
 import type { PrRef } from './state.ts'
+import { tipOf } from './tip.ts'
 
-export const FIX_USAGE = 'usage: conduct fix <program> <step> [--on claude|codex] [--project <p>] [--who <text>] [--db <file>]'
+export const FIX_USAGE = 'usage: conduct fix <program> <step> [--on claude|codex] [--project <p>] [--who <text>] [--db <file>] [--json]'
 
 // The most logs that are asked for, and the most characters of them that go into a brief, of one and of all.
 export const LOGS_MOST = 8
@@ -138,14 +144,29 @@ export function fixBrief(o: { step: Step; program: Program; pr: PrRef; standing:
 
 // ---------- the command ----------
 
+// What `--json` prints. `cut`: how many characters of a log were left out. `why`: why a log is not in it. `noLog`:
+// the checks that name no job. `split`: two writers wrote the brief at once, and these are its versions. `against`:
+// what stands against a start now, each with the free command that settles it.
+export type FixJson =
+  | { ok: false; problems: string[] }
+  | {
+      ok: true; project: string; program: string; step: string; record: string; version: number; split: number[] | null
+      file: string; digest: string; brief: string; args: string[]
+      logs: { job: string; cut: number; why: string | null }[]; noLog: string[]
+      pull: number; standing: Standing; against: string[]
+    }
+
 /** Runs `conduct fix`. Returns the exit code: 0 done, 2 refused or wrong usage, 3 landed and split. */
 export function fix(argv: string[], io: Io): number {
+  const json = argv.includes('--json')
+  const print = (j: FixJson): void => io.out(`${JSON.stringify(j)}\n`)
   const wrong = (why: string): number => {
-    io.err(`${why}\n`)
+    if (json) print({ ok: false, problems: [why] })
+    else io.err(`${why}\n`)
     return 2
   }
   const string = { type: 'string' as const }
-  const a = readArgs(argv, { on: string, project: string, who: string, db: string, help: { type: 'boolean' } })
+  const a = readArgs(argv, { on: string, project: string, who: string, db: string, json: { type: 'boolean' }, help: { type: 'boolean' } })
   if (typeof a === 'string') return wrong(`${a}\n${FIX_USAGE}`)
   if (a.flag.has('help')) {
     io.out(`${FIX_USAGE}\n`)
@@ -198,37 +219,60 @@ export function fix(argv: string[], io: Io): number {
   if (!kept.ok) return wrong(`${kept.refused}\nNo brief was made.`)
   // Named by its version and its own words, so that a later brief never takes the place of one whose command
   // was printed: a version is one database's, and two of them may keep their briefs in this folder.
-  const file = path.join(io.env.data, 'briefs', `${kept.id}-${`${program.name}-${step.id}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80)}-${createHash('sha256').update(body).digest('hex').slice(0, 12)}-fix.md`)
+  const digest = createHash('sha256').update(body).digest('hex')
+  const file = path.join(io.env.data, 'briefs', `${kept.id}-${`${program.name}-${step.id}`.replace(/[^A-Za-z0-9._-]+/g, '-').slice(0, 80)}-${digest.slice(0, 12)}-fix.md`).replace(/\\/g, '/')
   fs.mkdirSync(path.dirname(file), { recursive: true })
   try {
     fs.writeFileSync(file, body, { flag: 'wx' })
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
-    if (fs.readFileSync(file, 'utf8') !== body) return wrong(`${file.replace(/\\/g, '/')} is there with other words. It was left as it is, and no command is printed: move it away and ask again`)
+    if (fs.readFileSync(file, 'utf8') !== body) return wrong(`${file} is there with other words. It was left as it is, and no command is printed: move it away and ask again`)
   }
 
-  io.out(`brief ${record}: version ${kept.id} (project ${project})\n  ${file.replace(/\\/g, '/')}\n`)
   const none = jobless(standing, pr.url)
+  const pull = `git -C ${at} pull --ff-only origin ${branch}`
+  const push = `git -C ${at} push origin ${branch}`
+  // What is seen to stand against a start.
+  const stands: string[] = []
+  if (after) stands.push(`see to run ${after.runId}, which ${after.died ? 'died' : `ended without finishing (${after.how})`}: npm run engine -- wait ${quote(after.runId, 'the run id')}`)
+  if (!io.env.exists(folder)) stands.push(`make the worktree ${folder}: npm run engine -- folder --repo ${quote(repoFolder(program.repo), '--repo')} --branch ${branch} --base ${quote(program.base, '--base')} --at ${at}`)
+  else {
+    const there = branchOf(folder)
+    if (there !== step.branch) stands.push(`${folder} is on ${there === null ? 'no branch that can be read' : `branch ${there}`}, not ${step.branch}: git -C ${at} switch ${branch}`)
+  }
+  // A brief is one call. The command is the one a session step with this brief has.
+  const mend: Step = { id: step.id, kind: 'session', needs: [], ...(step.branch === undefined ? {} : { branch: step.branch }), brief: file, on, cap: 1, then: 'push' }
+
+  if (json) {
+    const against = stands.map(oneLine)
+    const tip = tipOf(folder, step.branch ?? '')
+    if (standing.head === null) against.push(`gh did not say which commit pull request #${pr.number} stands at, so whether the folder is at it is not known`)
+    else if (against.length === 0 && !tip.known) against.push(tip.why)
+    else if (against.length === 0 && tip.known && tip.value !== standing.head) against.push(`${folder} is at ${tip.value.slice(0, 12)}, and pull request #${pr.number} at ${standing.head.slice(0, 12)}. If the folder is behind: ${pull}`, `If it is ahead (a push that failed), push that first: ${push}`)
+    print({
+      ok: true, project, program: program.name, step: step.id, record, version: kept.id, split: kept.split ?? null,
+      file, digest, brief: body, args: engineArgs(mend, program).args,
+      logs: logs.map((l) => ({ job: l.job, cut: l.text === null ? 0 : l.cut, why: l.text === null ? l.why : null })), noLog: none.map((f) => oneLine(f.name)),
+      pull: pr.number, standing, against,
+    })
+    return kept.split ? 3 : 0
+  }
+
+  io.out(`brief ${record}: version ${kept.id} (project ${project})\n  ${file}\n`)
   if (none.length > 0) io.out(logs.length === 0 ? '  no log is in it: none of these checks names a job of this repository\n' : `  no log is in it of ${none.map((f) => oneLine(f.name)).join(', ')}: they name no job of this repository\n`)
   for (const log of logs) {
     if (log.text === null) io.out(`  the log of job ${log.job} is not in it: ${log.why}\n`)
     else if (log.cut > 0) io.out(`  the log of job ${log.job} was cut to its end: ${log.cut} characters were left out\n`)
   }
-
-  const first: string[] = []
-  if (after) first.push(`see to run ${after.runId}, which ${after.died ? 'died' : `ended without finishing (${after.how})`}: npm run engine -- wait ${quote(after.runId, 'the run id')}`)
-  if (!io.env.exists(folder)) first.push(`make the worktree ${folder}: npm run engine -- folder --repo ${quote(repoFolder(program.repo), '--repo')} --branch ${branch} --base ${quote(program.base, '--base')} --at ${at}`)
-  else {
-    const there = branchOf(folder)
-    if (there !== step.branch) first.push(`${folder} is on ${there === null ? 'no branch that can be read' : `branch ${there}`}, not ${step.branch}: git -C ${at} switch ${branch}`)
-  }
-  first.push(`the folder is to have nothing uncommitted, and to stand where the pull request does${standing.head === null ? '' : ` (${standing.head.slice(0, 12)})`}: git -C ${at} pull --ff-only origin ${branch}`)
-  // git says "Already up to date" there, and a second paid call would find the work done and push nothing.
-  first.push(`if it is ahead of the pull request (a push that failed), push that first: git -C ${at} push origin ${branch}`)
+  const first = [
+    ...stands,
+    `the folder is to have nothing uncommitted, and to stand where the pull request does${standing.head === null ? '' : ` (${standing.head.slice(0, 12)})`}: ${pull}`,
+    // git says "Already up to date" there, and a second paid call would find the work done and push nothing.
+    `if it is ahead of the pull request (a push that failed), push that first: ${push}`,
+  ]
   io.out(`\nfirst\n${first.map((l) => `  - ${oneLine(l)}\n`).join('')}`)
   io.out(`\nto run it: one paid call on ${on === 'claude' ? 'Claude' : 'Codex'}, and what it changed is committed and pushed. Nothing was started\n`)
-  // A brief is one call. The command is the one a session step with this brief has.
-  io.out(`  ${commandFor({ id: step.id, kind: 'session', needs: [], ...(step.branch === undefined ? {} : { branch: step.branch }), brief: file.replace(/\\/g, '/'), on, cap: 1, then: 'push' }, program)}\n`)
+  io.out(`  ${commandFor(mend, program)}\n`)
   if (kept.split) {
     io.err(`brief ${record} is now split: two writers wrote over the same version. Current versions: ${kept.split.join(', ')}.\n`)
     return 3

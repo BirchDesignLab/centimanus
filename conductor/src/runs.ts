@@ -76,6 +76,9 @@ export type Run = {
   // There for a branch review whose journal could be read, however it ended. Left out, the run is no review
   // or is not known to be one.
   isReview?: true
+  // There for a branch review that ended. `head`: the commit its result is about. `all`: every one it is known to
+  // have had, with the one it was given and the one it ended at.
+  commits?: { head: string | null; all: string[] }
 }
 
 export type RunsFrom = {
@@ -153,7 +156,8 @@ function readJournal(text: string): { lines: Line[]; damaged: number; missing: n
   return { lines, damaged: written - lines.length, missing }
 }
 
-type Seen = { start: Line; end: Line | undefined; root: string }
+// left: the commit that was checked out as the run ended (`files_added`, engine/src/runtime.ts).
+type Seen = { start: Line; end: Line | undefined; root: string; left: string | null }
 
 // The run's own journal, or why it tells nothing.
 function journalOf(runDir: string, runId: string): Known<Seen> {
@@ -175,7 +179,8 @@ function journalOf(runDir: string, runId: string): Known<Seen> {
   // engine/src/continue.ts has it.
   const trail = read.lines.find((l) => l.type === 'workflow_start')?.trail
   const root = typeof trail === 'string' ? trail : String(start.script ?? '').split(/[\\/]/).at(-1)?.replace(/\.js$/, '') ?? ''
-  return known({ start, end, root })
+  const to = read.lines.findLast((l) => l.type === 'files_added')?.to
+  return known({ start, end, root, left: typeof to === 'string' ? to : null })
 }
 
 function pidFromLock(lock: unknown, runId: string): number | null {
@@ -209,6 +214,17 @@ function folderNow(data: string, fileId: string, runDir: string): string {
   return fs.existsSync(path.join(kept, 'journal.jsonl')) ? kept : runDir
 }
 
+const shaOf = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null)
+
+// The commit that a review's kept args name, or null where they are not there, cannot be read or name none.
+function givenTo(runDir: string): string | null {
+  try {
+    return shaOf(obj(JSON.parse(fs.readFileSync(path.join(runDir, 'args.json'), 'utf8')))?.head)
+  } catch {
+    return null
+  }
+}
+
 // Why a review is not approved, and what a `continue` of it takes, from the run's end, its kept args and
 // its result.
 function reviewOf(runDir: string, next: string, outcome: Obj): Review {
@@ -226,13 +242,8 @@ function reviewOf(runDir: string, next: string, outcome: Obj): Review {
   const at = typeof outcome.head === 'string' ? outcome.head : null
   const out = typeof outcome.checkedOut === 'string' ? outcome.checkedOut : null
   const past = out ?? at ?? (typeof lastFix === 'string' ? lastFix : null)
-  let named: string | null = null
-  try {
-    const head = obj(JSON.parse(fs.readFileSync(path.join(runDir, 'args.json'), 'utf8')))?.head
-    if (typeof head === 'string' && head.trim()) named = head.trim().toLowerCase()
-  } catch {
-    // Not there or not to be read: the engine then takes only new args.
-  }
+  // With none the engine takes only new args.
+  const named = givenTo(runDir)
   if (named === null || out !== null || commits.length > 0 || (at !== null && !at.toLowerCase().startsWith(named))) return { why, args: 'new', head: past }
   // At the head its args name, or it names none: then only a result with no fix commit can tell.
   return { why, args: at !== null || result.known ? 'same' : 'either', head: null }
@@ -250,7 +261,7 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
     // Nothing is known of the end. Its owner may still be asked of by its lock, if that is there.
     return { runId, ended: seen, how: seen, what: seen, asks: seen, ownerAlive: alive(pidFromLock(reg.lock, runId), seen.why), next: seen, stopPoint: seen }
   }
-  const { start, end, root } = seen.value
+  const { start, end, root, left } = seen.value
   const isReview = root === 'branch-review' ? { isReview: true as const } : {}
   if (!end) {
     const pid = typeof start.pid === 'number' ? start.pid : pidFromLock(reg.lock, runId)
@@ -281,7 +292,9 @@ function readRun(reg: Obj, runId: string, isAlive: (pid: number) => boolean, dat
   const stopPoint: Known<string | null> = known(typeof outcome?.stopPoint === 'string' ? outcome.stopPoint : null)
   // `launch.review` as main.ts of engine/src writes it.
   const toReview = obj(start.launch)?.review
-  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...(review ? { review } : {}) }
+  const head = shaOf(outcome?.head)
+  const commits = root === 'branch-review' ? { commits: { head, all: [...new Set([givenTo(runDir), head, shaOf(outcome?.checkedOut), shaOf(left)].filter((c) => c !== null))] } } : {}
+  return { runId, ended: known(true), how, what, asks, ownerAlive: known(false), next, stopPoint, ...(typeof toReview === 'string' ? { toReview } : {}), ...isReview, ...commits, ...(review ? { review } : {}) }
 }
 
 // `en_` and eight base-36 characters of Date.now(): when the run was made. Null for an id of any

@@ -426,3 +426,19 @@ test('a review an older engine called complete is not known to be; one with its 
   assert.equal(ok(reviewed({ outcome: { ...old, residual: 0, residualBlocking: 0 }, next: 'nothing' }).what), 'complete')
   assert.equal(ok(reviewed({ outcome: old, next: 'nothing', script: 'sdd-wave.js' }).what), 'complete', 'a wave has no residual and needs none')
 })
+
+test('the commits a review had: the one it was given, the one its result is of, and the one it ended at; no other run has any', () => {
+  const R3 = '3'.repeat(40)
+  const given = (over: object, args?: unknown, ...more: Line[]): unknown => {
+    const w = world()
+    const id = w.id(1)
+    const f = w.register(id)
+    w.journal(f, [start(id, { script: 'branch-review.js' }), ...more, end('returned', { outcome: { what: 'stopped', ...none, ...over }, next: 'adjudicate' })])
+    if (args !== undefined) fs.writeFileSync(path.join(f, 'args.json'), JSON.stringify(args))
+    return first(runsFor(w.repo, { data: w.data, isAlive: NEVER })).commits
+  }
+  assert.deepEqual(given({ head: R2, checkedOut: R3 }, { head: R1.slice(0, 9).toUpperCase() }), { head: R2, all: [R1.slice(0, 9), R2, R3] })
+  assert.deepEqual(given({}, { head: R1 }, { type: 'files_added', from: R1, to: R3, files: [] }), { head: null, all: [R1, R3] }, 'where it was as it ended')
+  assert.deepEqual(given({}), { head: null, all: [] })
+  assert.ok(!('commits' in reviewed({ outcome: { what: 'complete', ...none, head: R1 }, next: 'nothing', script: 'sdd-wave.js' })))
+})
