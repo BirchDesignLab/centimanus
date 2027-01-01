@@ -305,3 +305,43 @@ for (const [from, to] of [['claude', 'codex'], ['codex', 'claude']] as const) te
   const named = await look('--review', to)
   assert.match(String(named[at(named, 'then the review')]), new RegExp(`: ${a} has no room now, so ${b} builds and reviews: the review is not independent`))
 })
+
+test('a vendor that did all of a task, and was refused before it could say so, has built here; and so may one that left a changed file', async () => {
+  const wave = (left: (s: Setup) => void, next: (s: Setup, prompt: string) => object | undefined): Setup => {
+    const s = knownWave()
+    const { reply } = s
+    let gone = false
+    s.reply = (req, on) => {
+      if (req.label === 'implementer' && on === 'claude' && !gone) {
+        gone = true
+        left(s)
+      } else if (req.label === 'implementer') {
+        const output = next(s, req.prompt)
+        if (output) return { output }
+      }
+      return reply(req, on)
+    }
+    return s
+  }
+  // Codex finds the first task done, the tree as clean as Claude's call found it, and only the commit another.
+  const all = () => wave((s) => sh(s.dir, 'commit', '-q', '--allow-empty', '-m', 'by claude'), (s, prompt) => (prompt.startsWith('build 1') ? { status: 'DONE', head: head(s), commits: [] } : undefined))
+  // What Codex commits is of both, with the commit still the one Claude's call found.
+  const file = () => wave((s) => fs.writeFileSync(path.join(s.dir, 'half.txt'), 'half\n'), () => undefined)
+  for (const made of [all, file]) {
+    const s = made()
+    assert.equal(await waveCommand(s.argv), 0, text(s).slice(-3000))
+    assert.match(text(s), /the whole branch is reviewed: Codex reviews, .*not independent$/m)
+    assert.equal(labels(s.codex).at(-1), 'reviewer')
+  }
+})
+
+test('a call that waited for room at the other vendor asks the cap once more: what was paid for meanwhile counts', async () => {
+  // Claude refuses all three, and Codex has room for one of them at a time: two wait, and the cap is for one.
+  const got = await start({
+    labels: [], map: { ...BOTH, codex: { fallback: OPUS, reserve: 10 } },
+    own: { cap: 5, lookMs: 5, holdSpareMs: 5, script: scriptOf("return await parallel([1, 2, 3].map((i) => () => agent('x' + i, { label: 'a' + i })))") },
+    claude: () => WALL.claude(), codex: () => ({ output: 'ok', afterMs: 500 }), codexLimits: () => limits(Date.now(), 85, 10),
+  })
+  assert.equal(got.of('agent_reserved').length, 5, got.logs)
+  assert.equal(got.end.how, 'capped')
+})
