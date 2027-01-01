@@ -260,6 +260,21 @@ test('a review is not started where the last one had this commit, and not over a
   no(await b.look(REVIEW), /^the review needs the base checked out$/)
 })
 
+test('over a red pull request a review is of the very commit it stands at, at the look and at the go', async (t) => {
+  const b = bench(t, UNREVIEWED, REVIEWED)
+  const at = (head: string): With => ({ ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: failing(['unit'], { head }) } })
+  b.world.build = at(NEXT)
+  no(await b.look(REVIEW), /its branch is at a{12} here, and pull request #7 at e{12}/)
+  assert.deepEqual(b.calls(), [], 'the engine was asked nothing')
+  for (const [now, why] of [[at(NEXT), /pull request #7 at e{12}/], [UNREVIEWED, /changed since it was looked at/]] as const) {
+    b.world.build = at(HEAD)
+    const ticket = await b.ticket(REVIEW)
+    b.world.build = now
+    no(await b.start(ticket), why)
+  }
+  assert.deepEqual(b.starts(), [])
+})
+
 test('who reviews is asked of the person where the engine cannot tell who built, and only there; the step that names its reviewer keeps it', async (t) => {
   const b = bench(t, UNREVIEWED, REVIEWED)
   // The engine's own words, for each way that it cannot tell.

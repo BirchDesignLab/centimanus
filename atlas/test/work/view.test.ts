@@ -629,6 +629,7 @@ const review = (runId: string, more: Partial<Run> = {}): Run => over(runId, { is
 const LEFT: Partial<Run> = { what: known('stopped'), next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'new', head: REV } }
 const A = (w: With): StepView => step(look({ program: WAVE(), tip: REV, ...w }))
 const RED: With = { prs: [pr(7, 'site-a')], standings: red() }
+const APART = ['git -C C:/work/example-site-a pull --ff-only origin site-a   # if it is behind', 'git -C C:/work/example-site-a push origin site-a   # if it is ahead (a push that failed), unless the engine held it back for what is in it']
 const said = (x: StepView['mend'] | StepView['review']): string => (x === null ? 'none' : x.answer === 'clear' ? 'clear' : x.reasons.map((r) => r.text).join('\n'))
 
 test('a red pull request may be mended: by the vendor that built it, by Claude with conflicts, and by whom the person says where neither is known', () => {
@@ -664,7 +665,7 @@ test("a complete wave's branch may be reviewed: none came of it, or none of the 
   const { review: r } = A({ runs: { A: known([over('en_1')]) } })
   const place = { repo: 'C:/work/example', branch: 'site-a', base: 'main', at: 'C:/work/example-site-a' }
   const args = ['review', '--repo', place.at, '--plan', 'C:/work/example/docs/plan.md', '--cap', '8', '--then', 'pr']
-  assert.deepEqual(r, { answer: 'clear', command: `npm run engine -- ${args.join(' ')}`, launch: { args, missing: [], then: 'pr', place }, on: null, builds: 'codex', head: REV, run: 'en_1' })
+  assert.deepEqual(r, { answer: 'clear', command: `npm run engine -- ${args.join(' ')}`, launch: { args, missing: [], then: 'pr', place }, on: null, builds: 'codex', pull: null, head: REV, run: 'en_1' })
   const who = (o: Record<string, unknown>): unknown => {
     const c = A({ program: WAVE(o), runs: { A: known([over('en_1')]) } }).review
     return c?.answer === 'clear' ? [c.on, c.builds, c.launch.args.includes('--on')] : said(c)
@@ -676,7 +677,19 @@ test("a complete wave's branch may be reviewed: none came of it, or none of the 
   for (const more of [{}, LEFT, { how: known('capped') }] as Partial<Run>[]) assert.equal(as({ tip: NEXT, runs: { A: known([review('en_2', more), wave]) } }), 'clear', JSON.stringify(more))
   assert.equal(as({ tip: NEXT, runs: { A: known([over('en_3'), review('en_2', LEFT), wave]) } }), 'clear', 'with a brief after it')
   assert.equal(as({ runs: { A: known([run('en_2', { isReview: true, ownerAlive: known(false) }), wave]) } }), 'clear', 'one that died is made again')
-  assert.equal(as({ ...RED, tip: NEXT, runs: { A: known([over('en_3'), review('en_2'), wave]) } }), 'clear', 'also with a pull request that is red')
+  const at = A({ ...RED, standings: red({ head: NEXT }), tip: NEXT, runs: { A: known([over('en_3'), review('en_2'), wave]) } }).review
+  assert.deepEqual(at?.answer === 'clear' && at.pull, { number: 7, head: NEXT }, 'also with a pull request that is red')
+})
+
+test('a branch that is not where its red pull request is is not reviewed: its push would fail, or it is not what is up for the merge', () => {
+  const runs = { A: known([over('en_1')]) }
+  for (const more of [{ runs }, { runs: { A: known([review('en_2', { commits: { head: NEXT, all: [NEXT] } }), over('en_1')]) } }]) {
+    const r = A({ ...RED, ...more, tip: NEXT }).review
+    assert.match(said(r), /^its branch is at b{12} here, and pull request #7 at a{12}$/)
+    assert.deepEqual(r?.answer === 'withheld' && r.commands, APART)
+  }
+  assert.match(said(A({ ...RED, runs, standings: red({ head: null }) }).review), /did not say which commit pull request #7 stands at/)
+  assert.equal(said(A({ ...RED, runs }).review), 'clear')
 })
 
 test('it is not reviewed where nothing is complete, where one is out, with a pull request that is not red, and where the last one had this very commit', () => {
@@ -723,7 +736,7 @@ test('an approval is enough to push by only where its kept result says so, of al
     held(of(w, { approval: undefined }), /by its journal alone/, 'nothing is said of it')
     held(of({ ...w, cover: null }), /^review en_2 approved a{12}, where the branch is, and whether it read all of it is not known$/, 'of what is not known')
     assert.equal(said(of({ ...w, cover: 'part' })), 'clear', 'of a part only')
-    assert.equal(said(of({ ...w, tip: NEXT }, gone)), 'clear', 'over another commit it does not count')
+    assert.equal(said(of({ ...w, ...('prs' in w ? { standings: red({ head: NEXT }) } : {}), tip: NEXT }, gone)), 'clear', 'over another commit it does not count')
   }
   const other = { what: notKnown('its journal calls the review approved, and its kept result does not say the same'), approval: undefined }
   assert.match(said(of(RED, other)), /^what review en_2 came to is not known: its journal calls the review approved, and its kept result does not say the same$/)

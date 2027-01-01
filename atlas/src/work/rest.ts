@@ -8,7 +8,7 @@
 
 import { isRed } from '../../../conductor/src/checks.ts'
 import type { Standing } from '../../../conductor/src/checks.ts'
-import { openLines, quote, reviewArgs, reviewCommand } from '../../../conductor/src/main.ts'
+import { apart, openLines, quote, reviewArgs, reviewCommand } from '../../../conductor/src/main.ts'
 import type { Program, Step } from '../../../conductor/src/program.ts'
 import type { Known } from '../../../conductor/src/known.ts'
 import { vendorOf } from '../../../conductor/src/forecast.ts'
@@ -22,9 +22,10 @@ import type { Launch, Reason } from './view.ts'
 type Vendor = 'claude' | 'codex'
 export type Mend = { answer: 'clear'; on: Vendor | null; pull: number; standing: Standing; run: string | null; place: Launch['place'] } | { answer: 'withheld'; reasons: Reason[] }
 // `on`: who reviews, where the step names one, else null: the engine goes by who built, and where it cannot tell it
-// asks. `builds`: who the step says builds it. `head`: the commit that would be reviewed. `commands`: the free ones: what opens the pull request of a commit that is
+// asks. `builds`: who the step says builds it. `pull`: its red pull request, which the push updates, with the commit
+// it stands at. `head`: the commit that would be reviewed, the same one where there is a pull request. `commands`: the free ones: what opens the pull request of a commit that is
 // approved already, or what the engine says of a review of which it is not known.
-export type ReviewBranch = { answer: 'clear'; command: string; launch: Launch; on: Vendor | null; builds: Vendor | null; head: string; run: string } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
+export type ReviewBranch = { answer: 'clear'; command: string; launch: Launch; on: Vendor | null; builds: Vendor | null; pull: { number: number; head: string } | null; head: string; run: string } | { answer: 'withheld'; reasons: Reason[]; commands: string[] }
 
 export type Of = {
   step: Step
@@ -49,6 +50,8 @@ const builderOf = (step: Step): Vendor | null => {
 }
 const says = (text: string, source: Reason['source'] = 'engine runs'): Reason => ({ source, text })
 
+const noHead = (pull: number): Reason => says(`gh did not say which commit pull request #${pull} stands at`, 'pull requests')
+
 export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend | null {
   const red = redOf(state)
   if (!red?.standing) return null
@@ -56,7 +59,7 @@ export function mendOf({ step, state, runs, unsure, against, place }: Of): Mend 
   const reasons = [...against]
   if (after) reasons.push(says(`its newest run, ${after.runId}, ${after.died ? 'died' : `ended without finishing (${after.how})`}: that is settled first`))
   if (unsure !== null) reasons.push(says(unsure))
-  if (standing.head === null) reasons.push(says(`gh did not say which commit pull request #${pr.number} stands at`, 'pull requests'))
+  if (standing.head === null) reasons.push(noHead(pr.number))
   if (reasons.length > 0) return { answer: 'withheld', reasons }
   const on = standing.conflicts === 'yes' ? 'claude' : builderOf(step)
   return { answer: 'clear', on, pull: pr.number, standing, run: (runs.known && runs.value.find(began)?.runId) || null, place }
@@ -85,6 +88,13 @@ export function reviewOf({ step, program, state, runs, against, place, tip, cove
   if (against.length > 0) return no(against)
   if (!tip.known) return no([says(tip.why)])
   const head = tip.value
+  const red = redOf(state)
+  const pull = red && { number: red.pr.number, head: red.standing?.head ?? null }
+  if (pull?.head === null) return no([noHead(pull.number)])
+  if (pull && pull.head !== head) {
+    const { says: where, commands } = apart(step, program, pull.number, pull.head as string, head)
+    return no([says(where, 'pull requests')], commands)
+  }
   if (seen) {
     const got = cameTo(seen)
     const commits = seen.commits ?? { head: null, all: [] }
@@ -105,5 +115,5 @@ export function reviewOf({ step, program, state, runs, against, place, tip, cove
     }
   }
   const { args, missing } = reviewArgs(step, program)
-  return { answer: 'clear', command: reviewCommand(step, program), launch: { args, missing, then: 'pr', place }, on: step.review === undefined || step.review === 'none' ? null : step.review, builds: builderOf(step), head, run: newest.runId }
+  return { answer: 'clear', command: reviewCommand(step, program), launch: { args, missing, then: 'pr', place }, on: step.review === undefined || step.review === 'none' ? null : step.review, builds: builderOf(step), pull: pull && { number: pull.number, head }, head, run: newest.runId }
 }

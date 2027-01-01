@@ -255,6 +255,19 @@ export const openLines = (step: Step, program: Program, branch: string, sha: str
 ]
 
 /**
+ * That a step's branch is not where its pull request is, and the two free commands that settle it: which of them it
+ * takes is the person's to see. Nothing is paid for on that branch before: what it came to could not be pushed.
+ */
+export const apart = (step: Step, program: Program, pull: number, head: string, tip: string): { says: string; commands: string[] } => {
+  const at = `git -C ${quote(stepFolder(step, program), "the step's folder")}`
+  const branch = quote(step.branch ?? '', 'the branch')
+  return {
+    says: `its branch is at ${tip.slice(0, 12)} here, and pull request #${pull} at ${head.slice(0, 12)}`,
+    commands: [`${at} pull --ff-only origin ${branch}   # if it is behind`, `${at} push origin ${branch}   # if it is ahead (a push that failed), unless the engine held it back for what is in it`],
+  }
+}
+
+/**
  * What to run for a stopped run, mirroring what the engine accepts (planOf and readPrior in
  * engine/src/continue.ts, read 12-16-26), with no --args and no --answer given:
  *   no run_end (died): readPrior refuses it ("it is running, or it died"); `clear` then gives the
