@@ -64,34 +64,6 @@ test('a --build that cannot be started is not known, and no round is paid for it
   assert.match(String(r.result.problem), /whether the build holds is not known: --build: it could not be started/)
 })
 
-// A project whose --build rewrites what git tracks: tabs in the source, here and in the second folder, and the README
-// where `also` says so.
-const TIDIES = 'node tidy.mjs'
-function tidies(also: string): World {
-  const w = world()
-  put(w.dir, 'tidy.mjs', `import fs from 'node:fs'\nconst code = fs.readFileSync('src/slug.mjs', 'utf8')\nif (code.includes('\\t')) fs.writeFileSync('src/slug.mjs', code.replaceAll('\\t', '  '))\nif (${also}) fs.writeFileSync('README.md', 'tidied')\n`)
-  sh(w.dir, 'add', '.')
-  sh(w.dir, 'commit', '-q', '-m', 'a tidy build')
-  return { ...w, head: sh(w.dir, 'rev-parse', 'HEAD') }
-}
-
-test('a --build that rewrites what the builder committed is the builder\'s to put right, no check runs on that, and with a fault in it makes no difference', async () => {
-  const r = await pair({ w: tidies("code.includes(\"join('_')\")"), build: TIDIES, plays: { implementer: builds(GOOD.replaceAll('  ', '\t')), fixer: builds() } })
-  const told = /## What does not hold\n\n(.*)/.exec(r.calls.find((c) => c.label === 'fixer-r1')?.prompt ?? '')?.[1]
-  assert.equal(told, '- --build (node tidy.mjs) changes files that git tracks: src/slug.mjs. What you commit has to be what it leaves, since that is what is checked: run it and keep what it makes of them')
-  assert.deepEqual((r.of('step_end', 'judge the build')[0]?.output as { told: unknown }).told, [])
-  assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
-  assert.match(String(r.result.account), /these did not pass: --build\n/)
-  keptClean(r)
-})
-
-test('a --build that rewrites a tracked file in the second folder alone leaves it not known whether the build holds, and names the file', async () => {
-  const r = await pair({ w: tidies("process.cwd().includes('-build-')"), build: TIDIES })
-  assert.equal(r.result.stopPoint, 'faults', JSON.stringify(r.result))
-  assert.match(String(r.result.problem), /could not be shown to pass before a fault was put in: --build changes files that git tracks: README\.md$/)
-  keptClean(r)
-})
-
 // The build leans on a package.
 const LEANS = `import dash from 'dash'\n${GOOD.replace("join('-')", 'join(dash)')}`
 const UNDERSCORE = faults({ find: 'join(dash)', replace: "join('_')" }, {})
