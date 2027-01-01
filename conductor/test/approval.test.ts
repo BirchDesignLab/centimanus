@@ -16,13 +16,15 @@ import { approvedIn, runsFor } from '../src/runs.ts'
 import type { Run } from '../src/runs.ts'
 import { coverOf } from '../src/tip.ts'
 
-const ID = 'en_aaaaaaaaaaaaaaaa'
+// A run's id has the time it was made in it.
+const idAt = (ms: number): string => `en_${ms.toString(36).padStart(8, '0')}aaaaaaaa`
 const [SHA, OTHER] = ['1'.repeat(40), '2'.repeat(40)] as [string, string]
 const APPROVES = { verdict: 'approve', reviewedSha: SHA, artifactPath: null, artifactWritten: false, findings: [], residual: [] }
 const COMPLETE = { what: 'complete', questions: 0, escalated: 0, parked: 0, head: SHA, residual: 0, residualBlocking: 0 }
 
 // One review that returned: what its journal says of it, its kept result (a text is written as it is) and its args.
-function reviewed(o: { outcome?: object; result?: unknown; args?: object; launch?: object; repo?: string } = {}) {
+function reviewed(o: { outcome?: object; result?: unknown; args?: object; launch?: object; repo?: string; at?: number } = {}) {
+  const ID = idAt(o.at ?? Date.now())
   const root = tmp('conductor-approval')
   const [data, dir, repo] = [path.join(root, 'data'), path.join(root, 'run'), o.repo ?? path.join(root, 'app')]
   for (const d of [path.join(data, 'engine-runs'), dir]) fs.mkdirSync(d, { recursive: true })
@@ -105,12 +107,19 @@ function repository() {
     git('fetch', '-q', 'origin')
     return sha
   }
-  return { repo: path.join(root, 'mine'), git, main, commit: (file: string) => made('mine', file), tip: () => git('rev-parse', 'HEAD') }
+  // Origin's main set to another commit there, and that seen here by a fetch.
+  const setBack = (to: string): void => {
+    at(path.join(root, 'origin.git'))('update-ref', 'refs/heads/main', to)
+    git('fetch', '-q', 'origin')
+  }
+  return { repo: path.join(root, 'mine'), git, main, setBack, commit: (file: string) => made('mine', file), tip: () => git('rev-parse', 'HEAD') }
 }
 
 test('whether a review read the whole branch or a part of it: never whole where the engine says a part, and not known where the files of git do not show it', () => {
   const r = repository()
-  const fork = r.tip()
+  // The first move of origin's main that is in a log here: a clone writes none.
+  const fork = r.main('before.txt')
+  r.git('reset', '-q', '--hard', 'origin/main')
   const first = r.commit('one.txt')
   const second = r.commit('two.txt')
   const as = (a: { base: unknown; slices?: unknown }, held = false, into = 'main'): string => {
@@ -152,6 +161,76 @@ test('whether a review read the whole branch or a part of it: never whole where 
   // No log of it, and no such repository.
   fs.rmSync(path.join(r.repo, '.git', 'logs'), { recursive: true })
   assert.match(as({ base: fork }), unknown)
-  const none = coverOf(path.join(r.repo, 'nowhere'), 'site/a', 'main', { sha: SHA, base: fork, sliced: false, held: false })
+  const none = coverOf(path.join(r.repo, 'nowhere'), 'site/a', 'main', { sha: SHA, base: fork, sliced: false, held: false, began: null })
   assert.match(none.known ? '' : none.why, unknown)
+})
+
+// The branch has origin's main as it was a moment ago, and a commit over it. `look`: what is said here of a review from
+// `base` on that the engine held to the whole branch as it began, and what the engine says of it now.
+function held() {
+  const r = repository()
+  const [first, later] = [r.main('a.txt'), r.main('b.txt')]
+  for (const to of [first, later]) r.git('merge', '-q', '--ff-only', to)
+  const head = r.commit('one.txt')
+  const at = Date.now()
+  const look = (o: { base?: string; slices?: unknown; at?: number } = {}): { here: string; engine: string | null } => {
+    const args = { base: o.base ?? later, head, ...(o.slices ? { slices: o.slices } : {}) }
+    const { run } = reviewed({ repo: r.repo, result: { ...APPROVES, reviewedSha: head }, outcome: { ...COMPLETE, head }, args, launch: { goesOn: true }, at: o.at ?? at })
+    const got = coverOf(r.repo, 'site/a', 'main', run.approval ?? assert.fail())
+    return { here: got.known ? got.value : got.why, engine: partOf(r.repo, 'main', args, head) }
+  }
+  // A second later by the clock of git's logs, which has no less.
+  const wait = (): Promise<unknown> => new Promise((go) => setTimeout(go, at - (at % 1000) + 1050 - Date.now()))
+  return { ...r, look, wait, first, later, log: path.join(r.repo, '.git', 'logs', 'refs', 'remotes', 'origin', 'main') }
+}
+const SINCE = /^whether it read all that a pull request into main would hold is not known: .*since the review began/
+
+test("that the engine held a review to the whole branch counts only while origin's branch has only been added to since: set back, it is not known, as the engine then refuses the push", async () => {
+  const r = held()
+  assert.deepEqual(r.look(), { here: 'whole', engine: null })
+  await r.wait()
+  r.main('c.txt')
+  assert.deepEqual(r.look(), { here: 'whole', engine: null }, 'main went on')
+  const sliced = { slices: [{ files: ['one.txt'] }] }
+  assert.deepEqual(r.look(sliced), { here: 'whole', engine: null })
+  // Set back to before the commit that the review reads from: it did not read all of what would go out.
+  r.setBack(r.first)
+  const back = r.look()
+  assert.match(back.engine ?? '', /^the review reads from \w{12} on, and the branch parts from main at \w{12}/)
+  assert.match(back.here, SINCE)
+  // It counts no more once main is there again: what came between is not looked through.
+  r.setBack(r.later)
+  assert.match(r.look(sliced).here, SINCE)
+  assert.equal(r.look().here, 'whole', "by the commit alone, where main stands: no word of the engine's is needed")
+  // What was before the review is no matter: the engine looked after it.
+  await new Promise((go) => setTimeout(go, 1100))
+  assert.equal(r.look({ ...sliced, at: Date.now() }).here, 'whole')
+})
+
+test("with no log of origin's branch that goes back to before the review, with a move in it that does not say what it was, or with lines gone from it, it is not known", async () => {
+  const r = held()
+  const sliced = { slices: [{ files: ['one.txt'] }] }
+  await r.wait()
+  r.main('c.txt')
+  const was = fs.readFileSync(r.log, 'utf8')
+  const lines = was.trim().split('\n')
+  const last = lines.at(-1) as string
+  for (const [name, text] of [
+    ['none', null], ['empty', ''],
+    ['only from after it', `${last}\n`],
+    ['a push, which git writes the same way when it is forced', was.replace(/fetch -q origin: fast-forward\n$/, 'update by push\n')],
+    ['a gap', [...lines.slice(0, -1), last.replace(/^\w{40}/, OTHER)].join('\n') + '\n'],
+    ['it ends before where main stands', `${lines.slice(0, -1).join('\n')}\n`],
+  ] as const) {
+    if (text === null) fs.rmSync(r.log)
+    else fs.writeFileSync(r.log, text)
+    assert.match(r.look(sliced).here, SINCE, name)
+  }
+  fs.writeFileSync(r.log, was)
+  assert.equal(r.look(sliced).here, 'whole')
+  // Another default branch of origin's than the one the engine held it to.
+  r.git('update-ref', 'refs/remotes/origin/next', 'origin/main')
+  r.git('remote', 'set-head', 'origin', 'next')
+  r.git('remote', 'set-head', 'origin', 'main')
+  assert.match(r.look(sliced).here, SINCE)
 })

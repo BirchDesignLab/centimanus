@@ -65,35 +65,63 @@ export function defaultOf(folder: string): Known<string> {
 // push) what it stood at before says nothing of what it holds now.
 const ADDS = /^(?:commit|merge|pull|cherry-pick|revert|fetch|branch: Created)(?!.*(?:amend|rebase|forced))/
 
-// The commits a ref is known to have stood at, oldest first, each of which it still holds.
-function stoodAt(folder: string, branch: string, where: string): string[] {
-  const root = rootOf(folder)
-  const now = tipOf(folder, branch, where)
-  if (root === undefined || !now.known) return []
-  let at: string[] = []
-  for (const line of (textOf(path.join(root, '.git', 'logs', where, branch)) ?? '').split('\n')) {
-    const [, from, to, why] = /^([0-9a-f]+) ([0-9a-f]+) [^\t]*\t?(.*)$/.exec(line) ?? []
-    if (from !== undefined && to !== undefined) at = ADDS.test(why ?? '') ? [...at, from, to] : [to]
+// One move of a ref by its log: when (git keeps whole seconds), and whether it only added to what the ref held. One that
+// does not begin where the one before it ended says that others are gone from the log, so nothing is known to be added.
+type Move = { from: string; to: string; at: number; adds: boolean }
+function movesOf(folder: string, branch: string, where: string, now: string): Move[] {
+  const moves: Move[] = []
+  for (const line of (textOf(path.join(rootOf(folder) ?? '', '.git', 'logs', where, branch)) ?? '').split('\n')) {
+    const [, from, to, at, why] = /^([0-9a-f]+) ([0-9a-f]+) [^\t]*?(\d+) [+-]\d{4}(?:\t(.*))?$/.exec(line) ?? []
+    if (from !== undefined && to !== undefined) moves.push({ from, to, at: Number(at), adds: ADDS.test(why ?? '') && (moves.length === 0 || moves.at(-1)?.to === from) })
   }
-  return [...at.filter((sha) => !/^0+$/.test(sha)), now.value]
+  // A log that ends elsewhere than where the ref stands tells nothing of it.
+  return moves.at(-1)?.to === now ? moves : []
+}
+
+// The commits a ref is known to have stood at, oldest first, each of which it still holds.
+function stoodAt(moves: Move[], now: string): string[] {
+  const at = moves.slice(Math.max(0, moves.findLastIndex((m) => !m.adds))).flatMap((m) => (m.adds ? [m.from, m.to] : [m.to]))
+  return [...at.filter((sha) => !/^0+$/.test(sha)), now]
+}
+
+// Whether a ref has only been added to since a time (ms), by a log that goes back to before it. A move in the very second
+// counts as one since then.
+function onlyAdded(moves: Move[], since: number): boolean {
+  const second = Math.floor(since / 1000)
+  return moves[0] !== undefined && moves[0].at <= second && moves.every((m) => m.at < second || m.adds)
+}
+
+// Whether the file that names origin's default branch was written since a time (ms): it may have named another one before.
+function isNamedSince(folder: string, since: number): boolean {
+  return fs.statSync(path.join(rootOf(folder) ?? '', '.git', ORIGIN, 'HEAD')).mtimeMs >= since
 }
 
 /**
  * Whether a review of a branch read all that its pull request into `base` would hold, or a part of it. The engine asks
  * git for that (`partOf`, engine/src/review.ts): a review must read from where the two part, or from before. Here it is
- * the whole where the engine held it to that, for that same branch of origin's, or where it reads from a commit that
- * both the branch and origin's `base` stood at; and a part where it reads from one that only the branch did. Where
- * neither shows it is not known.
+ * the whole where it reads from a commit that both the branch and origin's `base` stood at; and a part where it reads
+ * from one that only the branch did. Where neither shows it is not known.
+ *
+ * It is the whole too where the engine held it to that as it began, for that same branch of origin's, and that branch
+ * has only been added to since. One that was set back in the meantime parts from the branch earlier, and the engine, which
+ * asks once more before it pushes, then refuses. So after any other move, and with no log that shows there was none, what
+ * the engine saw to is no proof.
  */
 export function coverOf(folder: string, branch: string, base: string, a: Approval): Known<'whole' | 'part'> {
-  const no = notKnown(`whether it read all that a pull request into ${base} would hold is not known`)
+  const words = `whether it read all that a pull request into ${base} would hold is not known`
+  const no = notKnown(words)
   const into = defaultOf(folder)
   try {
-    const [own, theirs] = [stoodAt(folder, branch, 'refs/heads'), stoodAt(folder, base, ORIGIN)]
-    if (a.base === null || own.length === 0 || theirs.length === 0) return no
-    if (a.held && into.known && into.value === base) return known('whole')
-    if (!own.includes(a.base)) return no
-    if (theirs.includes(a.base)) return a.sliced ? no : known('whole')
+    const [tip, onto] = [tipOf(folder, branch), tipOf(folder, base, ORIGIN)]
+    if (a.base === null || !tip.known || !onto.known) return no
+    const moves = movesOf(folder, base, ORIGIN, onto.value)
+    const isHeld = a.held && into.known && into.value === base
+    if (isHeld && a.began !== null && onlyAdded(moves, a.began) && !isNamedSince(folder, a.began)) return known('whole')
+    const own = stoodAt(movesOf(folder, branch, 'refs/heads', tip.value), tip.value)
+    const [isOurs, isTheirs] = [own.includes(a.base), stoodAt(moves, onto.value).includes(a.base)]
+    if (isOurs && isTheirs && !a.sliced) return known('whole')
+    if (isHeld) return notKnown(`${words}: the engine saw to it at the launch, and that origin's ${base} has only been added to since the review began is not known here`)
+    if (!isOurs || isTheirs) return no
     // The commit it was made at may be one of origin's that no log here shows.
     return own[0] === a.base ? no : known('part')
   } catch {

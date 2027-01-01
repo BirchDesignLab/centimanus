@@ -627,7 +627,7 @@ const red = (over: Partial<Standing> = {}): [number, Standing][] => [[7, { head:
 const over = (runId: string, more: Partial<Run> = {}): Run => run(runId, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...more })
 const wave = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isWave: true, ...more })
 // A review that read REV: approved, or with findings left.
-const review = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isReview: true, commits: { head: REV, all: [REV] }, approval: { sha: REV, base: NEXT, sliced: false, held: true }, ...more })
+const review = (runId: string, more: Partial<Run> = {}): Run => over(runId, { isReview: true, commits: { head: REV, all: [REV] }, approval: { sha: REV, base: NEXT, sliced: false, held: true, began: null }, ...more })
 const LEFT: Partial<Run> = { what: known('stopped'), next: known('adjudicate'), review: { why: '2 finding(s) left', args: 'new', head: REV } }
 const A = (w: With): StepView => step(look({ program: WAVE(), tip: REV, ...w }))
 const RED: With = { prs: [pr(7, 'site-a')], standings: red() }
@@ -773,7 +773,7 @@ test('an approval is enough to push by only where its kept result says so, of al
     assert.match(said(r), why, name)
     assert.deepEqual(r?.answer === 'withheld' && r.commands, WAIT, name)
   }
-  const gone = { approval: { sha: null, base: NEXT, sliced: false, held: true } }
+  const gone = { approval: { sha: null, base: NEXT, sliced: false, held: true, began: null } }
   for (const w of [{}, RED]) {
     held(of(w, gone), /^review en_2 approved a{12} by its journal alone: its kept result is gone, so whether it did is not known$/, 'its result is gone')
     held(of(w, { approval: undefined }), /by its journal alone/, 'nothing is said of it')

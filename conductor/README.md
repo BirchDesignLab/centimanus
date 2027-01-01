@@ -430,7 +430,7 @@ The conductor records programs, plans, briefs, completions and rulings through r
 | `conductor/src/make.ts` | What `add` and `plan` share: their arguments, the checks of a printed command's words, and reads of the records. |
 | `conductor/src/checks.ts` | What the checks of an open pull request came to and whether it has conflicts, from what `gh` gave; the run and the job in a check's address. Pure. |
 | `conductor/src/fix.ts` | `conduct fix`: the failed jobs' logs, the brief that mends a pull request, and its command, as text or as one object. |
-| `conductor/src/tip.ts` | The commit a branch stands at, from git's own files. |
+| `conductor/src/tip.ts` | The commit a branch stands at, and whether a review read all of it, from git's own files. |
 | `conductor/src/program.ts` | Reads and checks a program as text; puts steps in an order that respects needs and finds the longest chain. Pure. |
 | `conductor/src/state.ts` | The reducer: each step's state, the queue of what waits on the developer, and which steps may start. Pure. |
 | `conductor/src/facts.ts` | Reads pull requests and their checks through `gh`, and rulings and dones from the records. Read only. |

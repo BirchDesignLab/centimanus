@@ -243,7 +243,7 @@ test("review the branch: the step's own command, a look at it, and that very lau
 
 test('a review is not started where the last one had this commit, and not over a branch that moved between the look and the go', async (t) => {
   const b = bench(t, UNREVIEWED, REVIEWED)
-  const read = (id: string, over: Partial<Run> = {}): Run => ended(id, { isReview: true, commits: { head: HEAD, all: [HEAD] }, approval: { sha: HEAD, base: HEAD, sliced: false, held: true }, ...over })
+  const read = (id: string, over: Partial<Run> = {}): Run => ended(id, { isReview: true, commits: { head: HEAD, all: [HEAD] }, approval: { sha: HEAD, base: HEAD, sliced: false, held: true, began: null }, ...over })
   const left = read(RUN, { what: known('stopped'), next: known('adjudicate') })
   for (const [runs, why] of [[[read(RUN), built], /approved .*pull request, which is free/], [[left, built], /settle what it left first/], [[run(RUN, { isReview: true }), built], /is running/]] as const) {
     b.world.build = { ...UNREVIEWED, runs: { a: [...runs] } }
