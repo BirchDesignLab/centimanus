@@ -144,6 +144,15 @@ export const pairArgs = (o: Pick<PairOptions, 'text' | 'name' | 'repo' | 'check'
 // Who does what. The two rows are the same jobs whichever vendor has them.
 export const READS = ['reading-check', 'reading-build', 'compare', 'faults']
 export const CHECKS_LABEL = /^checks/
+/** Why nothing goes on from a run of a pair, by its journal: who writes its checks put one into git, or was not looked
+ *  after once it had begun (pairsteps.ts). Null where that is not so. */
+export function endedForGood(lines: Array<{ type: string; [k: string]: unknown }>): string | null {
+  const said = lines.flatMap((l, at) => (l.output !== null && typeof l.output === 'object' && 'never' in l.output ? [{ at, never: l.output.never }] : []))
+  const never = said.find((s) => typeof s.never === 'string')?.never
+  if (never !== undefined) return String(never)
+  const last = lines.findLastIndex((l) => l.type === 'agent_reserved' && CHECKS_LABEL.test(String(l.label)))
+  return last < 0 || said.some((s) => s.at > last) ? null : 'who writes the checks may still have been at work as the run ended, so whether it put one into git, where who builds could find it, is not known. Nothing goes on from here: start a new pair'
+}
 export function pairSeatMap(builds: Vendor): SeatMap {
   const on = (v: Vendor, tier: ModelTier, effort: string): SeatRule => ({ seat: v, model: VENDORS[v].tiers[tier].model, effort })
   const other = challenger(builds)

@@ -100,7 +100,10 @@ const forChecks = answered('checks')
 for (let n = 1; ; n++) {
   const label = n === 1 ? 'checks' : `checks-${n}`
   const got = await agent(more ? `${CHECK}\n\n${more}` : CHECK, { label, schema: CHECKS, ...(made ? { lay: made.draft } : {}) })
-  if (got === null) return failed('checks', label)
+  if (got === null) {
+    const left = await step('look at git', { nth: n })
+    return left.never ? stop('checks', { problem: left.never }) : failed('checks', label)
+  }
   checks = got.checks
   made = await step('seal', { nth: n, checks, demands: demands.map((d) => d.id) })
   if (made.failed || made.never) return stop('checks', { problem: made.failed ?? made.never })

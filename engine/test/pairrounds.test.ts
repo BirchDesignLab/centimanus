@@ -5,7 +5,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
+import { planOf, readPrior } from '../src/continue.ts'
+import { JOURNAL_FILE } from '../src/journal.ts'
+import { whatNow } from '../src/wave.ts'
 import { GOOD, TEST, WORK, builds, checksText, headIn, keptClean, labels, opened, pair, put, writes } from './pair-rig.ts'
+import type { Ran } from './pair-rig.ts'
 import { sh } from './helpers.ts'
 
 test('checks that cannot be used are put right once, then it stops; an answer is one more call to who writes them', async () => {
@@ -40,6 +44,50 @@ test('a check that was put into git ends the pair, since who builds could find i
   assert.match(String(r.result.problem), /added a check to git.*start a new pair/)
   assert.deepEqual([r.result.answer, labels(r).at(-1)], [undefined, 'checks'])
   keptClean(r)
+})
+
+test('a check that was put into git ends the pair also where the call then failed or was stopped, and nothing goes on from there', async () => {
+  const never = /^the seat that wrote the checks (?:added a check to git|made a commit), where who builds could find them, and that cannot be taken back\. Nothing goes on from here: start a new pair/
+  const goesOn = (r: Ran): string => {
+    const p = readPrior(r.w.data, r.runId)
+    assert.ok(!('refused' in p))
+    const plan = planOf('pair', p, { answers: [], head: null })
+    assert.ok('refused' in plan)
+    const said = whatNow(p).join('\n')
+    assert.match(said, /Nothing goes on from here: start a new pair/)
+    assert.doesNotMatch(said, /engine -- continue/)
+    return plan.refused
+  }
+  const failed = await pair({ over: { keep: true }, plays: { checks: (req, n) => {
+    writes()(req, n)
+    sh(req.cwd, 'add', '.')
+    return { fail: 'broke off' }
+  } } })
+  assert.match(String(failed.result.problem), never)
+  assert.equal(failed.result.answer, undefined)
+  assert.ok(goesOn(failed).endsWith(String(failed.result.problem)), goesOn(failed))
+  keptClean(failed)
+
+  const ac = new AbortController()
+  const stopped = await pair({ over: { keep: true, signal: ac.signal }, plays: { checks: (req, n) => {
+    writes()(req, n)
+    sh(req.cwd, 'add', '.')
+    sh(req.cwd, 'commit', '-q', '-m', 'my checks')
+    setTimeout(() => ac.abort(), 50)
+    return { never: true }
+  } } })
+  assert.equal(stopped.end.how, 'interrupted')
+  assert.match(stopped.logs, new RegExp(never.source.slice(1)))
+  assert.match(goesOn(stopped), /made a commit.*once the commit [0-9a-f]{12} is off the branch$/)
+
+  // One that left nothing there is gone on from as before, and one that nobody could look after is not.
+  const plain = await pair({ over: { keep: true }, plays: { checks: () => ({ fail: 'broke off' }) } })
+  assert.equal(plain.result.problem, 'the call "checks" failed')
+  const p = readPrior(plain.w.data, plain.runId)
+  assert.ok(!('refused' in p) && !('refused' in planOf('pair', p, { answers: [], head: null })))
+  const journal = path.join(plain.runDir, JOURNAL_FILE)
+  fs.writeFileSync(journal, fs.readFileSync(journal, 'utf8').replaceAll('"never":null', '"other":null'))
+  assert.match(goesOn(plain), /whether it put one into git.* is not known/)
 })
 
 test('a build that does not hold is put right twice by what the checks said, then it stops, and an answer is one more round', async () => {

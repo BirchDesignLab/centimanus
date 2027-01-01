@@ -214,6 +214,7 @@ export function whatNow(p: Prior): string[] {
   const go = `npm run engine -- continue ${p.runId}`
   const failed = p.failed > 0 ? [`${p.failed} call(s) failed in it; going on makes only those again: ${go}`] : []
   if (p.how !== 'returned') {
+    if (p.never) return [`it ended ${p.how}: ${p.never}`]
     if (p.how === 'capped') return [`it ended at its cap of ${p.cap} paid attempt(s). To go on with more: ${go} --cap <n>`]
     if (p.reason) return [`it ended ${p.how}: ${p.reason}`, `to go on from where it was: ${go}`]
     return [`it ended ${p.how}. To go on from where it was: ${go}`]
@@ -297,6 +298,7 @@ function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: str
   const [args, r] = [obj(p.args), obj(p.result)]
   const account = path.join(p.runDir, ACCOUNT_FILE)
   const why = typeof out.problem === 'string' ? [`  it says: ${out.problem}`] : []
+  if (p.never && p.never !== out.problem) why.push(`  ${p.never}`)
   const folder = typeof args.folder === 'string' && fs.existsSync(args.folder) ? folderLeft(p, args.folder, String(args.made)) : []
   if (out.what === 'complete') {
     return [
@@ -308,7 +310,7 @@ function pairNow(p: Prior, out: Record<string, unknown>, go: string, failed: str
   if (out.what === 'parked') return ['parked', ...why, `what it came to: ${account}`, 'nothing goes on from here: take the branch as it is, or start a new pair', ...folder]
   return [
     `stopped${typeof out.stopPoint === 'string' ? `, at ${out.stopPoint}` : ''}`, ...why, ...strings(r.questions).map((q) => `  it asks: ${q}`),
-    ...(failed.length ? failed : r.answer === true ? [`to go on: ${go} --answer "<your answer>"`] : ['nothing goes on from here: start a new pair', ...folder]),
+    ...(failed.length && !p.never ? failed : r.answer === true ? [`to go on: ${go} --answer "<your answer>"`] : ['nothing goes on from here: start a new pair', ...folder]),
   ]
 }
 

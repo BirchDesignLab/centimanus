@@ -42,6 +42,7 @@ export type Draft = { folder: string | null; files: string[] }
 
 const known = (output: unknown): StepEnd => ({ output, known: true })
 const PLANTED_FILE = 'planted.json' // the fault that is in the second folder now
+const LOOKED = 'look at git' // after a call of who writes the checks that gave nothing back, and at the end of a run
 const LYING = 'what was left' // as the run keeps it of a build that is in no commit (Own, end)
 const sha256 = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex')
 // What a pair was launched with, but for what the person answered since.
@@ -128,6 +129,7 @@ export function pairSteps(o: StepsOptions): Own {
   }
   // The step's folder is taken for us where nobody has changed it, and is given back clean.
   let ours = false
+  let writing = false // who writes the checks was let into it, and what that left is not looked at yet
   let held = false // whether the run holds the second folder, as it holds the step's
   const notOurs = (): string | null => {
     const all = changed(step)
@@ -143,6 +145,14 @@ export function pairSteps(o: StepsOptions): Own {
     const was = readJournal(fs.readFileSync(path.join(o.runDir, JOURNAL_FILE), 'utf8')).find((l) => l.type === 'preflight_ok')?.branch
     const on = asked(step, 'branch', '--show-current')
     if (on !== was) throw new Error(`${step} is on ${on || 'no branch'} and not on ${String(was)}: nothing was moved there`)
+  }
+  // Why nothing goes on from what that one left: an object of git's stays there, and who builds could find it. Nothing is
+  // built yet, so the step's folder is where the pair began.
+  const never = (): string | null => {
+    const head = asked(step, 'rev-parse', 'HEAD')
+    const committed = head !== baseOf()
+    const inGit = committed ? 'made a commit' : changed(step).some((f) => f.state[0] === 'A') ? 'added a check to git' : null
+    return inGit && `the seat that wrote the checks ${inGit}, where who builds could find them, and that cannot be taken back. Nothing goes on from here: start a new pair${committed ? `, once the commit ${head.slice(0, 12)} is off the branch` : ''}`
   }
   const giveBack = (name: string): Draft => {
     const d = putAway(step, name)
@@ -252,23 +262,23 @@ export function pairSteps(o: StepsOptions): Own {
     // What the one who checks left: sealed, or why not. Either way it is out of the step's folder after it.
     seal(input: { checks: Check[]; demands: string[] }) {
       const head = asked(step, 'rev-parse', 'HEAD')
-      // Nothing is built yet, so the two folders are at one commit. An object of git's stays there, and who builds could
-      // find it.
-      const committed = head !== headOf(build)
-      const inGit = committed ? 'made a commit' : changed(step).some((f) => f.state[0] === 'A') ? 'added a check to git' : null
+      const forGood = never()
       const why = checksProblem(input.checks, input.demands)
       const copy = own('sealed')
       let made: Seal | null = null
       try {
-        if (inGit === null) made = seal({ checkout: step, head, claimed: input.checks.map((c) => c.file), to: copy })
+        if (forGood === null) made = seal({ checkout: step, head, claimed: input.checks.map((c) => c.file), to: copy })
       } catch (e) {
         if (!(e instanceof NotSealed)) throw e
         why.push(...e.why)
       }
       const draft = giveBack('draft')
-      const never = inGit && `the seat that wrote the checks ${inGit}, where who builds could find them, and that cannot be taken back. Nothing goes on from here: start a new pair${committed ? `, once the commit ${head.slice(0, 12)} is off the branch` : ''}`
-      return known({ seal: made && !why.length ? { ...made, copy } : null, why, never, draft })
+      writing = false
+      return known({ seal: made && !why.length ? { ...made, copy } : null, why, never: forGood, draft })
     },
+
+    // The same of one whose call failed.
+    [LOOKED]: () => known({ never: never() }),
 
     async 'judge the base'(input: { seal: Sealed; checks: Check[]; cannotRunYet: Array<{ id: string }> }, c) {
       const j = await judged(step, input.seal, input.checks, c)
@@ -490,7 +500,7 @@ export function pairSteps(o: StepsOptions): Own {
     place(name, opts): Place {
       if (opts === undefined) return { cwd: ['land', 'diff', 'original', 'look'].includes(name) || name.startsWith('plant ') ? build : step, writable: true }
       const checks = CHECKS_LABEL.test(name)
-      if (checks) ours = true
+      if (checks) ours = writing = true
       if (checks && opts.lay) layBack(opts.lay as Draft)
       const here = checks || name === 'reading-check' || name === 'compare'
       return { cwd: here ? step : build, writable: !READS.includes(name), ...(here ? {} : { aside: true }), ...(checks || name === 'reading-check' ? { noSession: true } : {}) }
@@ -499,6 +509,11 @@ export function pairSteps(o: StepsOptions): Own {
       const out: string[] = []
       say = (line) => void out.push(line)
       try {
+        if (writing) {
+          const forGood = never()
+          keep(LOOKED, { never: forGood })
+          if (forGood) say(forGood)
+        }
         if (ours) giveBack('left')
         const why = notOurs()
         if (why) say(why)
