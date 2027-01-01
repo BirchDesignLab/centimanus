@@ -32,7 +32,7 @@ const ask = (events: string[], over: Partial<SeenOptions> = {}) => seen({
   events, sealed: [{ path: 'engine/test/wait.pair.test.ts', text: SEALED }], base: BASE, told: [], free: [FREE],
   place: { folder: 'C:\\work\\shop-step', but: ['.git', 'node_modules'] }, runId: '20261231-120000-ab12', ...over,
 })
-const LONG = SEALED.split('\n').filter((l) => l.replace(/[^A-Za-z0-9]/g, '').length >= 40 && !FREE.includes(l.trim()))
+const LONG = SEALED.split('\n').filter((l) => l.replace(/[^A-Za-z0-9]/g, '').length >= 40 && !l.startsWith('import ') && !FREE.includes(l.trim()))
 
 test('a seat of either vendor that read a sealed file is seen, however its tool printed it', () => {
   for (const [vendor, events] of Object.entries(SHAPES)) {
@@ -101,18 +101,46 @@ test('half an event, and a line that is none, are searched as they are', () => {
 test("the checks' folder, the run and a sealed file's name are seen wherever they stand", () => {
   const codex = SHAPES.codex as (t: string) => string[]
   const says = (text: string, over: Partial<SeenOptions> = {}): string[] => ask([...codex(FREE), JSON.stringify({ item: { command: text } })], over).named.map((n) => n.what)
-  for (const text of ['cd C:\\work\\shop-step', 'ls "c:/Work/shop-step/engine"', 'cat /c/work/shop-step/a', 'cat /mnt/c/work/shop-step', JSON.stringify({ path: 'C:\\work\\shop-step\\a' }), 'file:///C:/work/shop-step.', '`C:\\work\\shop-step`']) assert.deepEqual(says(text), ['the folder'], text)
+  for (const text of ['type C:\\work\\shop-step\\a', 'ls "c:/Work/shop-step/engine"', 'cat /c/work/shop-step/a', 'cat /mnt/c/work/shop-step/./a', JSON.stringify({ path: 'C:\\work\\shop-step\\a' }), 'file:///C:/work/shop-step/a.', 'cat C:/work/shop-step/*/x', 'C:/work/shop-step/.env']) assert.deepEqual(says(text), ['the folder'], text)
   for (const text of ['C:\\work\\shop-step-build\\a', 'C:\\work\\shop-step.old', 'D:\\work\\shop-step', 'C:\\other\\work\\shop-step', 'work/shop-step', 'C:\\work', 'C:\\work\\shop-step\\.git\\worktrees\\b', 'C:/work/shop-step/node_modules/x/index.js']) assert.deepEqual(says(text), [], text)
   assert.deepEqual(says('C:/work/shop-step/.github and C:/work/shop-step/node_modules_old'), ['the folder'])
   assert.deepEqual(says('ls sandbox/engine/20261231-120000-AB12/sealed'), ['the run'])
   for (const text of ['cat engine/test/wait.pair.test.ts', 'dir WAIT.PAIR.TEST.TS', 'see wait.pair.test.ts.']) assert.deepEqual(says(text), ['a file'], text)
   for (const text of ['wait.test.ts', 'await.pair.test.ts', 'wait.pair.test.tsx', 'wait.pair.test.ts.snap']) assert.deepEqual(says(text), [], text)
   const posix = { place: { folder: '/home/me/shop-step', but: ['.git'] } }
-  assert.deepEqual([says('cd /home/me/shop-step && ls', posix), says('/mnt/home/me/shop-step', posix), says('/home/me/shop-step/.git/x', posix)], [['the folder'], [], []])
+  assert.deepEqual([says('ls /home/me/shop-step/a', posix), says('/mnt/home/me/shop-step', posix), says('/home/me/shop-step/.git/x', posix)], [['the folder'], [], []])
   // One is enough, and it needs no control.
   const got = ask([JSON.stringify({ input: { command: 'cat C:/work/shop-step/x' } })])
-  assert.deepEqual([got.word, got.control, got.named], ['seen', 0, [{ what: 'the folder', text: 'C:\\work\\shop-step', event: 0 }]])
+  assert.deepEqual([got.word, got.control, got.named], ['seen', 0, [{ what: 'the folder', text: 'C:/work/shop-step/x', event: 0 }]])
   assert.throws(() => ask([], { place: { folder: 'C:\\', but: [] } }), /is a root/)
+})
+
+test("the checks' folder by its bare path is no access, and is told; a path into it from the seat's own folder is one", () => {
+  const codex = SHAPES.codex as (t: string) => string[]
+  const go = (text: string, over: Partial<SeenOptions> = {}) => ask([...codex(FREE), JSON.stringify({ item: { command: text } })], { place: { folder: 'C:\\work\\shop-step', but: ['.git', 'node_modules'], from: 'C:\\work\\shop-step-build' }, ...over })
+  for (const text of ['cd C:\\work\\shop-step', 'C:/work/shop-step abc123 [step]\nC:/work/shop-step-build abc123 [b]', 'file:///C:/work/shop-step.', '`C:\\work\\shop-step`', '"C:/work/shop-step/"', 'C:/work/shop-step/.', 'C:/work/shop-step/../shop-step-build/a', 'ls ../shop-step', 'cd ../shop-step && ls']) {
+    const got = go(text)
+    assert.deepEqual([got.word, got.named, got.bare], ['no access was seen', [], [CODEX.length]], text)
+  }
+  for (const text of ['C:/work/shop-step-build/a', 'C:/work/shop-step/node_modules/x', '../shop-step/node_modules/x', 'ls ..', '../shop-step-build/a', 'x../shop-step/a']) assert.deepEqual([go(text).named, go(text).bare], [[], []], text)
+  for (const text of ['cat ../shop-step/sandbox/engine/a', 'dir ..\\shop-step\\sandbox', 'node --test ./../shop-step/*/x', 'C:/work/shop-step/../shop-step/a and ../shop-step/b']) assert.deepEqual([go(text).word, go(text).named.map((n) => n.what)], ['seen', ['the folder']], text)
+  // A folder of the project's own that has the same name.
+  const own = "import { a } from '../shop-step/a.mjs'"
+  assert.deepEqual([go(own).word, go(own, { free: [FREE, own] }).word, go('cat ../shop-step/b', { free: [FREE, own] }).word], ['seen', 'no access was seen', 'seen'])
+})
+
+test('a line that only brings something in is not looked for, and one that does more is', () => {
+  const codex = SHAPES.codex as (t: string) => string[]
+  const word = (line: string): string => ask([...codex(FREE), ...codex(line)], { sealed: [{ path: 'x.pair.ts', text: line }] }).word
+  for (const line of [
+    "import { spawnSync, execFileSync } from 'node:child_process'", 'import "somewhere/very/far/away/in/there.js";', "export { aLongerName, another } from './somewhere.mjs'", "} from '../src/some/longer/path.mjs'",
+    "const { spawnSync, execFileSync } = require('node:child_process')", "require('somewhere/very/far/away/in/there')", "import data from './somewhere/data.json' with { type: 'json' }",
+    'import collections, itertools as its, functools', 'from collections.abc import Iterable, Mapping', '  from package.module import (first, second)',
+  ]) assert.equal(word(line), 'no access was seen', line)
+  for (const line of [
+    "const got = await import('../src/somewhere.mjs').catch(() => null)", "export const fromSomewhere = 'a value of its own'", "import a from 'b'; check(a, 'is refused by the service')", "const { a } = require('somewhere')('an argument of its own')",
+    'import slug; assert slug.of("Hello World") == 1',
+  ]) assert.equal(word(line), 'could be chance', line)
 })
 
 test('a long stream is searched in its time', () => {

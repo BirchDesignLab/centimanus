@@ -2,8 +2,9 @@
 // Real git and real `node --test`, stand-ins for both vendors.
 
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
-import { GOOD, builds, faults, pair, plants, put, world, writes } from './pair-rig.ts'
+import { GOOD, builds, faults, opened, pair, plants, put, world, writes } from './pair-rig.ts'
 import { sh } from './helpers.ts'
 
 // Its check for D1 asks for no more than that it is there, and the build is wrong.
@@ -36,4 +37,15 @@ test('a fault that only breaks the file as it loads is no catch, for a file that
   const there = await pair({ w, plays: { checks: writes(THERE), implementer: builds(WRONG), ...faults(LOADS, {}) } })
   assert.equal(plants(there)[0], 'plant F1: not counted: it only broke the file as it loads: on the build as it is a function of what was built ran, and with it in none did')
   assert.equal(there.result.status, 'parked')
+})
+
+test('a builder that lists the worktrees, and writes its own tests with the same imports, has not come across the checks', async () => {
+  const IMPORTS = "import test from 'node:test'\nimport assert from 'node:assert/strict'\n"
+  const r = await pair({ plays: { implementer: (q, n) => {
+    const got = builds()(q, n)
+    put(q.cwd, 'test/slug.test.mjs', `${IMPORTS}test('it is there', () => assert.ok(true))\n`)
+    return { ...got, events: [...(got.events ?? []), opened(execFileSync('git', ['worktree', 'list'], { cwd: q.cwd, encoding: 'utf8' })), opened(IMPORTS)] }
+  } } })
+  assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
+  assert.match(String(r.result.account), /no line or name of theirs was found, and no path to anything in the folder that they are run in\. The path of that folder itself came up in `implementer`, as `git worktree list` prints it, and nothing of the checks did\./)
 })

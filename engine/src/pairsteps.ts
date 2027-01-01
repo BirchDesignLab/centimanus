@@ -415,9 +415,9 @@ export function pairSteps(o: StepsOptions): Own {
       const s = seen({
         events, sealed: input.seal.files.map((f) => ({ path: f.path, text: fs.readFileSync(path.join(input.seal.copy, f.path), 'utf8') })), base, told: [args.contract, ...input.told],
         free: [...base, ...ofBuild(input.base, input.head).map((f) => path.join(build, f)).filter((f) => fs.existsSync(f)).map((f) => fs.readFileSync(f, 'utf8'))],
-        place: { folder: realOf(step), but: input.but }, runId: o.runId,
+        place: { folder: realOf(step), but: input.but, from: realOf(build) }, runId: o.runId,
       })
-      const looked: Looked = { word: s.word, control: s.control, calls: calls.length, named: s.named.map((n) => ({ text: n.text, at: of[n.event] as string })), lines: s.lines.map(({ event, ...l }) => ({ ...l, at: of[event] as string })) }
+      const looked: Looked = { word: s.word, control: s.control, calls: calls.length, bare: [...new Set(s.bare.map((e) => of[e] as string))], named: s.named.map((n) => ({ text: n.text, at: of[n.event] as string })), lines: s.lines.map(({ event, ...l }) => ({ ...l, at: of[event] as string })) }
       return known(looked)
     },
 

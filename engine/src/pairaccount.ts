@@ -13,7 +13,8 @@ import { VENDORS } from './seats/vendors.ts'
 export type Round = { label: string; head: string; left: string; asks: string[]; red: string[] }
 export type Planted = Fault & Came & { fell: string[] }
 // `calls`: of the one who builds, after the checks were sealed. `at`: in which of them each thing was come across.
-export type Looked = Pick<Seen, 'word' | 'control'> & { calls: number; named: Array<{ text: string; at: string }>; lines: Array<{ path: string; line: number; text: string; at: string }> }
+// `bare`: those in which the path of the checks' folder came up, and nothing in it.
+export type Looked = Pick<Seen, 'word' | 'control'> & { calls: number; bare: string[]; named: Array<{ text: string; at: string }>; lines: Array<{ path: string; line: number; text: string; at: string }> }
 export type Ended = {
   cover: Covered
   place: { folder: string; branch: string; base: string }
@@ -41,7 +42,7 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
   const of = (word: Came['word']): Planted[] => o.planted.filter((f) => f.word === word)
   const open = demands.filter((d) => !of('caught').some((f) => f.demand === d.id))
   const missed = of('not caught')
-  const seen: Looked = 'failed' in o.seen ? { word: 'not known', control: 0, calls: 0, named: [], lines: [] } : o.seen
+  const seen: Looked = 'failed' in o.seen ? { word: 'not known', control: 0, calls: 0, bare: [], named: [], lines: [] } : o.seen
   const clear = seen.word === 'no access was seen'
   const parked = [
     ...missed.map((f) => `no check caught ${f.id}: ${one(f.breaks)}`),
@@ -103,5 +104,6 @@ function shown(s: Looked, failed: string | null): string {
   if (s.word === 'not known') return `In what its ${calls} opened nothing of them was found, but the same search does not find the files either that it was meant to read: whether it came across the checks is not known.`
   if (s.word === 'seen') return `But it came across them: ${where.join('; ')}. **Take the checks as ordinary tests.**`
   if (s.word === 'could be chance') return `In what its ${calls} opened there is this, which could be chance: ${where.join('; ')}. ${control}`
+  if (s.bare.length) return `In what its ${calls} opened no line or name of theirs was found, and no path to anything in the folder that they are run in. The path of that folder itself came up in ${s.bare.map((l) => `\`${l}\``).join(', ')}, as \`git worktree list\` prints it, and nothing of the checks did. ${control}`
   return `In what its ${calls} opened no line, name or path of theirs was found. ${control}`
 }
