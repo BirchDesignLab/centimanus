@@ -104,7 +104,7 @@
       "title": "The blind pair: the sealed checks and what they came to",
       "why": "The engine runs the project's own code here, with the person's rights and no sandbox, and the person believes its word: a crash, a run that never was or a report that somebody else wrote taken for a pass lets a wrong build through, and a key that the command is given is in the hands of code that nobody read. Checks that were changed after they were sealed, or that the builder came across, and a search that is blind and says that nothing was seen, make the account untrue.",
       "files": ["engine/src/judge.ts", "engine/src/junit.ts", "engine/src/seal.ts", "engine/src/seen.ts", "engine/src/pair.ts", "engine/src/pairsteps.ts", "engine/src/pairaccount.ts", "engine/src/ran.ts"],
-      "proofs": ["engine/test/judge.test.ts", "engine/test/junit.test.ts", "engine/test/seal.test.ts", "engine/test/seen.test.ts", "engine/test/steps.test.ts", "engine/test/pair.test.ts", "engine/test/pairrounds.test.ts", "engine/test/pairfaults.test.ts", "engine/test/paircommand.test.ts", "engine/test/pairgoeson.test.ts", "engine/test/pairkept.test.ts"]
+      "proofs": ["engine/test/judge.test.ts", "engine/test/junit.test.ts", "engine/test/seal.test.ts", "engine/test/seen.test.ts", "engine/test/steps.test.ts", "engine/test/pair.test.ts", "engine/test/pairrounds.test.ts", "engine/test/pairfaults.test.ts", "engine/test/paircommand.test.ts", "engine/test/pairgoeson.test.ts", "engine/test/pairkept.test.ts", "engine/test/pairshown.test.ts"]
     },
     {
       "id": "S14",

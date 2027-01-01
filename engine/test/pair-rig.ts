@@ -160,6 +160,10 @@ const clean = (dir: string): string => sh(dir, 'status', '--porcelain')
 export const keptClean = (r: Ran): void => assert.deepEqual([clean(r.w.dir), fs.existsSync(r.args.folder) ? clean(r.args.folder) : ''], ['', ''])
 export const headIn = (dir: string): string => sh(dir, 'rev-parse', 'HEAD')
 export const labels = (r: Ran): string[] => r.calls.map((c) => c.label)
+type Put = { word: string; why: string }
+// What each fault came to, and the faults that are named in the place of those that go well.
+export const plants = (r: Ran): string[] => r.lines.filter((l) => l.type === 'step_end' && String(l.name).startsWith('plant ')).map((l) => `${String(l.name)}: ${(l.output as Put).word}: ${(l.output as Put).why}`)
+export const faults = (...list: Array<Partial<(typeof FAULTS)['faults'][number]>>) => ({ faults: () => ({ output: { faults: list.map((f, i) => ({ ...FAULTS.faults[i], ...f })) } }) })
 
 // ---------- the same by the commands ----------
 // A person at a terminal: the contract in a file, and stand-ins in the place of what the command finds on this

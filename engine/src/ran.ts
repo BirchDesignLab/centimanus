@@ -40,6 +40,13 @@ export function loadedIn(folder: string, files: string[]): string[] {
   return files.filter((f) => all.has(plain(f)))
 }
 
+/** Whether any function in one of `files` ran. What a file does as it is loaded is none: V8 has the whole script as the
+ *  first of its functions. */
+export function functionRan(folder: string, files: string[]): boolean {
+  const mine = new Set(files.map(plain))
+  return scriptsIn(folder).some((s) => mine.has(s.file) && s.script.functions.slice(1).some((f) => (f.ranges[0]?.count ?? 0) > 0))
+}
+
 // How often the character at `at` ran: by the smallest part that holds it.
 function countAt(s: Script, at: number): number {
   const ranges = s.functions.flatMap((f) => f.ranges).filter((r) => r.startOffset <= at && at < r.endOffset)

@@ -81,6 +81,7 @@ const CHECK = [
     'At least one check for each demand, and at most three. The first for D1 has the id D1.1, the next D1.2. One test each, and its name begins with the id: `D1.1 an empty name is refused`.',
     'The message of every assertion begins with the id and a colon, and says what was asked and what came: `D1.1: an empty name is refused; got "ok"`. The builder is told that message and nothing else of the check.',
     'What is not there yet is loaded inside the test, and that it is not there is caught and becomes the failed assertion of that check: on the folder as it is now each check fails at its own assertion, or passes where the thing is true already.',
+    'Any other error that the demand does not ask for goes through: do not catch it and do not turn it into a value, so that it reads as a check that broke off and not as one that failed.',
     'Check what the contract asks for, by what goes in and what comes out. Not how it is built, and no name or place that the contract does not give.',
     'They come out the same each time: no network, no clock, no order between them.',
     'Do not run `git add`, `git commit` or `git stash`, and do not build the thing itself, not as a draft either.',
@@ -189,7 +190,7 @@ if (args.build !== 'none') {
     ASKED,
     part('What was built', `\`\`\`diff\n${diff.text}\n\`\`\``),
     part('What they must be', quoted([
-      'One for each demand, in `demand` by its id: the slip a person in a hurry makes, so that this demand no longer holds. Not a broken file: everything still builds and loads.',
+      'One for each demand, in `demand` by its id: the slip a person in a hurry makes, so that this demand no longer holds. Not a broken file: everything still builds and loads. What comes out is a wrong result and not an error, unless the demand is that something is refused.',
       '`file`: a file that was built here, from the top of the folder, and no test.',
       '`find`: the lines to change, word for word as they are in the file, and long enough to be there only once. `replace`: what stands there instead.',
       '`breaks`: in one sentence, what goes in and what then comes out wrong.',
@@ -202,7 +203,7 @@ if (args.build !== 'none') {
   const first = demands.map((d) => got.faults.find((f) => f.demand === d.id)).filter(Boolean)
   for (const [i, f] of first.entries()) {
     const fault = { id: `F${i + 1}`, ...f }
-    const came = await step(`plant ${fault.id}`, { fault, seal, checks, head, base: base.told, loaded: before.loaded })
+    const came = await step(`plant ${fault.id}`, { fault, seal, checks, head, base: base.told, loaded: before.loaded, ran: before.ran })
     if (came.failed ?? came.unknown) return stop('faults', { problem: `what came of fault ${fault.id} is not known: ${came.failed ?? came.unknown}` })
     planted.push({ ...fault, ...came })
   }

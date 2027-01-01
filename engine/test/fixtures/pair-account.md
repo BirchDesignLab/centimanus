@@ -23,8 +23,8 @@ Nothing was asked.
 
 Every check passed on the first build (<build>).
 
-- F1, against D1: Hello World gives hello_world (`join('-')` became `join('_')` in src/slug.mjs). D1.1 failed at its own assertion, and the line it changed ran
-- F2, against D2: an empty text gives an empty slug (`if (text === '') throw` became `if (text === ' ') throw` in src/slug.mjs). D2.1 failed at its own assertion, and the line it changed ran
+- F1, against D1: Hello World gives hello_world (`join('-')` became `join('_')` in src/slug.mjs). D1.1 failed at its own assertion, and the line it changed ran. It said: D1.1: "Hello World" gives hello-world; got "hello_world"
+- F2, against D2: an empty text gives an empty slug (`if (text === '') throw` became `if (text === ' ') throw` in src/slug.mjs). D2.1 failed at its own assertion, and the line it changed ran. It said: D2.1: an empty text is refused; got ""
 
 ## 4. What was not caught
 

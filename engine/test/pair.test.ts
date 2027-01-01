@@ -96,6 +96,10 @@ for (const [who, other, linked] of [['claude', 'codex', false], ['codex', 'claud
       assert.ok(!c.outDir.startsWith(r.w.dir), `${c.label} gives back into ${c.outDir}`)
       assert.deepEqual(c.extraDirs, [])
     }
+    // Who writes the checks lets an error through, and who names the faults names wrong results.
+    const asked = (label: string): string => r.calls.find((c) => c.label === label)?.prompt ?? ''
+    assert.match(asked('checks'), /Any other error that the demand does not ask for goes through/)
+    assert.match(asked('faults'), /a wrong result and not an error, unless the demand is that something is refused/)
     // The build is one commit and the checks are one over it, and the branch is at that.
     assert.deepEqual(sh(r.w.dir, 'log', '--format=%s', `${r.w.head}..HEAD`).split('\n'), ['Checks for: Slugs', 'feat: slugs'])
     assert.deepEqual(sh(r.w.dir, 'diff', '--name-only', r.w.head, 'HEAD').split('\n'), ['src/slug.mjs', TEST])

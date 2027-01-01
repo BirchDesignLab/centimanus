@@ -8,15 +8,14 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { Told } from '../src/judge.ts'
 import { cameTo } from '../src/pair.ts'
-import { lineRan, loadedIn } from '../src/ran.ts'
-import { FAULTS, GOOD, builds, checksText, keptClean, labels, opened, pair, writes } from './pair-rig.ts'
-import type { Ran } from './pair-rig.ts'
+import { functionRan, lineRan, loadedIn } from '../src/ran.ts'
+import { GOOD, builds, checksText, faults, keptClean, labels, opened, pair, plants, writes } from './pair-rig.ts'
 import { tmp } from './helpers.ts'
 
 // ---------- what one comes to ----------
-const told = (id: string, word: Told['word'], file = 'a'): Told => ({ id, word, said: null, file })
-const RED = [told('D1.1', 'failed'), told('D1.2', 'failed'), told('D2.1', 'failed', 'b')]
-const came = (o: Partial<Parameters<typeof cameTo>[0]>) => cameTo({ demand: 'D1', built: null, told: [], base: RED, line: 'ran', ...o })
+const told = (id: string, word: Told['word'], file = 'a', said: string | null = null): Told => ({ id, word, said, file })
+const RED = [told('D1.1', 'failed', 'a', 'not there'), told('D1.2', 'failed', 'a', 'not there'), told('D2.1', 'failed', 'b', 'not there')]
+const came = (o: Partial<Parameters<typeof cameTo>[0]>) => cameTo({ demand: 'D1', built: null, told: [], base: RED, line: 'ran', onlyLoads: false, ...o })
 
 test('a fault counts as caught only when it built, a check failed at its own assertion and the line it changed ran', () => {
   const rows: Array<[string, Parameters<typeof came>[0], string, string[]]> = [
@@ -30,8 +29,29 @@ test('a fault counts as caught only when it built, a check failed at its own ass
     ['not told, and nothing else of that file passes', { told: [told('D1.1', 'failed'), told('D1.2', 'failed'), told('D2.1', 'pass', 'b')], line: 'not told' }, 'not counted', []],
     ['not told, and another of that file passes that was red', { told: [told('D1.1', 'failed'), told('D1.2', 'pass')], line: 'not told' }, 'caught', ['D1.1']],
     ['not told, and the other one was green before too', { told: [told('D1.1', 'failed'), told('D1.2', 'pass')], line: 'not told', base: [told('D1.1', 'failed'), told('D1.2', 'pass')] }, 'not counted', []],
+    ['no check passes and each says what it said before the build', { told: RED }, 'not counted', []],
+    ['one of them says something else', { told: [told('D1.1', 'failed', 'a', 'got a_b'), ...RED.slice(1)] }, 'caught', ['D1.1', 'D1.2']],
+    ['one of them passes', { told: [told('D1.1', 'failed', 'a', 'not there'), told('D1.2', 'pass'), told('D2.1', 'pass', 'b')] }, 'caught', ['D1.1']],
+    ['no function of the build ran with it in', { told: [told('D1.1', 'failed', 'a', 'got a_b'), told('D2.1', 'pass')], onlyLoads: true }, 'not counted', []],
+    ['the same, and every check passes', { told: [told('D1.1', 'pass'), told('D2.1', 'pass')], onlyLoads: true }, 'not caught', []],
   ]
   for (const [what, o, word, by] of rows) assert.deepEqual([came(o).word, came(o).by], [word, by], what)
+  // What a check said of it is in the reason, so that an error and a wrong result are told apart.
+  assert.equal(came({ told: [told('D1.1', 'failed', 'a', 'D1.1: a dash; got "a_b"\n+ actual'), told('D2.1', 'pass')] }).why, 'D1.1 failed at its own assertion, and the line it changed ran. It said: D1.1: a dash; got "a_b"')
+})
+
+test('a function that ran is told from a file that was only loaded', () => {
+  const dir = tmp('engine-ran-')
+  const ran = (name: string, text: string): boolean => {
+    const [file, counts] = [path.join(dir, name), path.join(dir, `${name}-counts`)]
+    fs.writeFileSync(file, text)
+    spawnSync(process.execPath, [file], { env: { ...process.env, NODE_V8_COVERAGE: counts } })
+    return functionRan(counts, [file])
+  }
+  assert.deepEqual([
+    ran('a.mjs', 'export const f = (x) => x\n'), ran('b.mjs', 'export const f = (x) => x\nf(1)\n'), ran('c.cjs', 'exports.f = function () {}\n'),
+    ran('d.ts', 'class A { m(x: string): string { return x } }\nnew A().m("")\n'), ran('e.mjs', 'gone()\nexport const f = (x) => x\nf(1)\n'), ran('f.mjs', '((x) => x)(1)\n'),
+  ], [false, true, false, true, false, true])
 })
 
 test('whether a line ran is what Node counted, and nothing else is taken for it', () => {
@@ -50,10 +70,6 @@ test('whether a line ran is what Node counted, and nothing else is taken for it'
 })
 
 // ---------- whole runs ----------
-type Put = { word: string; why: string }
-const plants = (r: Ran): string[] => r.lines.filter((l) => l.type === 'step_end' && String(l.name).startsWith('plant ')).map((l) => `${String(l.name)}: ${(l.output as Put).word}: ${(l.output as Put).why}`)
-const faults = (...list: Array<Partial<(typeof FAULTS)['faults'][number]>>) => ({ faults: () => ({ output: { faults: list.map((f, i) => ({ ...FAULTS.faults[i], ...f })) } }) })
-
 test('a fault that no check catches, and one that does not build, park the pair, and the account says each', async () => {
   const r = await pair({ plays: {
     // D2's check asks for less than the demand.

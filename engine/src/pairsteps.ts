@@ -24,7 +24,7 @@ import { accountOf } from './pairaccount.ts'
 import type { Ended, Looked } from './pairaccount.ts'
 import { git, realOf, runsDir } from './paths.ts'
 import { KEPT_ARGS } from './preflight.ts'
-import { lineRan, loadedIn } from './ran.ts'
+import { functionRan, lineRan, loadedIn } from './ran.ts'
 import { ACCOUNT_FILE } from './reader.ts'
 import type { Own, Place, StepContext, StepEnd } from './runtime.ts'
 import { BUILD_LABEL, MESSAGE_FILE, commitForSeat, headOf } from './seatcommit.ts'
@@ -288,15 +288,17 @@ export function pairSteps(o: StepsOptions): Own {
       atBuilt(input.head)
       const counts = own('counts')
       const r = await inBuild(input.seal, input.checks, c, counts)
-      const loaded = loadedIn(counts, ofBuild(baseOf(), input.head).map((f) => path.join(build, f))).map((f) => path.relative(build, f).split(path.sep).join('/'))
+      const files = ofBuild(baseOf(), input.head).map((f) => path.join(build, f))
+      const ran = functionRan(counts, files)
+      const loaded = loadedIn(counts, files).map((f) => path.relative(build, f).split(path.sep).join('/'))
       fs.rmSync(counts, { recursive: true, force: true })
       const off = r.told.filter((t) => t.word !== 'pass')
       const unknown = r.unknown ?? r.built ?? (off.length ? `${off.map((t) => `${t.id} ${t.word}`).join(', ')}, and it is the build that passed on the step's branch` : null)
       atBuilt(input.head)
-      return end({ told: r.told, loaded }, unknown, r.unended)
+      return end({ told: r.told, loaded, ran }, unknown, r.unended)
     },
 
-    async plant(input: { fault: Fault; seal: Sealed; checks: Check[]; head: string; base: Told[]; loaded: string[] }, c) {
+    async plant(input: { fault: Fault; seal: Sealed; checks: Check[]; head: string; base: Told[]; loaded: string[]; ran: boolean }, c) {
       atBuilt(input.head)
       const { fault } = input
       const not = (why: string): StepEnd => end({ word: 'not counted', by: [], fell: [], why }, null, null)
@@ -324,11 +326,12 @@ export function pairSteps(o: StepsOptions): Own {
       fs.writeFileSync(file, wrong)
       const r = await inBuild(input.seal, input.checks, c, counts, () => fs.writeFileSync(file, bytes))
       const line = lineRan(counts, { file, text: wrong, from: at + from, to: at + replace.length - tail, before: input.loaded.includes(fault.file) })
+      const onlyLoads = input.ran && !functionRan(counts, files.map((f) => path.join(build, f)))
       fs.rmSync(counts, { recursive: true, force: true })
       atBuilt(input.head)
       if (!fs.readFileSync(file).equals(bytes)) throw new Error(`${fault.file} in ${build} is not as it was built any more`)
       if (r.unknown !== null && r.unended === null && !c.signal.aborted) return not(`what the checks came to with it in is not known: ${r.unknown}`)
-      return end({ ...cameTo({ demand: fault.demand, built: r.built, told: r.told, base: input.base, line }), fell: r.told.filter((t) => t.word === 'failed').map((t) => t.id) }, r.unknown, r.unended)
+      return end({ ...cameTo({ demand: fault.demand, built: r.built, told: r.told, base: input.base, line, onlyLoads }), fell: r.told.filter((t) => t.word === 'failed').map((t) => t.id) }, r.unknown, r.unended)
     },
 
     'commit the checks'(input: { seal: Sealed; head: string }) {
