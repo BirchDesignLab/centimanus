@@ -23,6 +23,7 @@ const NOW = Date.parse('2026-12-10T12:00:00Z')
 const HOUR = 3_600_000
 const REV = 'a'.repeat(40)
 const NEXT = 'b'.repeat(40)
+const HEAD3 = 'c'.repeat(40)
 
 const program = (over: Record<string, unknown> = {}): Program => {
   const p = parseProgram(
@@ -674,6 +675,60 @@ test('a branch that is not where its red pull request is is not mended: a mendin
   const beside = as({ tip: NEXT, said: held() })
   assert.match(said(beside), /^lane two says they hold it[^\n]*$/)
   assert.deepEqual(beside?.answer === 'withheld' && beside.commands, [])
+})
+
+test('what a review left is settled first, whatever came after it: no free push, no mending and no second review of that commit, and the run to see to is named', () => {
+  const WAIT = ['npm run engine -- wait en_2']
+  const held = (r: StepView['mend'] | StepView['review'], why: RegExp, name: string): void => {
+    assert.match(said(r), why, name)
+    assert.deepEqual(r?.answer === 'withheld' && r.commands, WAIT, name)
+  }
+  const asked: Partial<Run> = { what: known('stopped'), next: known('answer'), stopPoint: known('fixer'), asks: known(['which?']) }
+  for (const [name, more] of [['findings', LEFT], ['a question', asked], ['the cap', { how: known('capped') }]] as [string, Partial<Run>][]) {
+    // It committed its fixes, so the branch is ahead of the red pull request by what nobody approved.
+    const fixed = review('en_2', { ...more, commits: { head: NEXT, all: [REV, NEXT] }, approval: undefined })
+    const first = A({ ...RED, tip: NEXT, runs: { A: known([fixed, wave('en_1')]) } })
+    assert.match(said(first.review), name === 'findings' ? /^the branch is at b{12}, which review en_2 had: settle what it left first/ : /^the branch is at b{12}, which review en_2 had: go on from that one$/, name)
+    for (const r of [first.review, first.mend]) assert.deepEqual(r?.answer === 'withheld' && r.commands, [], `${name}: the queue names that run already`)
+    // Then a brief that only read came to complete.
+    const after = [over('en_3'), fixed, wave('en_1')]
+    for (const [at, w] of [['ahead', { ...RED, tip: NEXT }], ['where it is', { ...RED, standings: red({ head: NEXT }), tip: NEXT }]] as [string, With][]) {
+      const s = A({ ...w, runs: { A: known(after) } })
+      held(s.mend, name === 'findings' ? /^its newest review is not approved: 2 finding\(s\) left: that is settled first$/ : /^its newest review did not finish .*: that is settled first$/, `${name}, ${at}: mend`)
+      held(s.review, /which review en_2 had/, `${name}, ${at}: review`)
+    }
+    held(A({ tip: NEXT, runs: { A: known(after) } }).review, /which review en_2 had/, `${name}, no pull request`)
+    // A new commit since: reviewed anew, which settles it. It is not mended before that.
+    const since = A({ ...RED, standings: red({ head: HEAD3 }), tip: HEAD3, runs: { A: known(after) } })
+    assert.equal(said(since.review), 'clear', name)
+    assert.match(said(since.mend), /that is settled first$/, name)
+    const pushed = A({ ...RED, tip: HEAD3, runs: { A: known(after) } }).review
+    assert.deepEqual(pushed?.answer === 'withheld' && pushed.commands, APART, `${name}: a new commit is pushed first, as now`)
+  }
+  // And once a later review approved, nothing is left.
+  assert.equal(said(A({ ...RED, runs: { A: known([review('en_4'), over('en_3'), review('en_2', LEFT), wave('en_1')]) } }).mend), 'clear')
+  const both = A({ ...RED, runs: { A: known([over('en_3', { how: known('capped') }), review('en_2', LEFT), wave('en_1')]) } }).mend
+  held(both, /^its newest run, en_3, ended without finishing \(capped\): that is settled first\nits newest review is not approved: 2 finding\(s\) left: that is settled first$/, 'beside another run that stopped')
+  // A session step is reviewed from a terminal only: what that left counts for its mending too.
+  const session = step(look({ ...RED, tip: REV, runs: { A: known([over('en_3'), review('en_2', LEFT)]) } }))
+  held(session.mend, /that is settled first$/, 'a session step')
+})
+
+test('the free push of a commit whose review is not known to have approved it is in neither of the two, also where the pull request is behind', () => {
+  const at = { ...RED, tip: NEXT }
+  const of = (more: Partial<Run>, w: With = {}) => A({ ...at, ...w, runs: { A: known([review('en_2', { commits: { head: NEXT, all: [NEXT] }, ...more }), wave('en_1')]) } })
+  for (const [s, why] of [
+    [of({ approval: { sha: null, base: REV, sliced: false, held: true, began: null } }), /its kept result is gone/],
+    [of({}, { cover: null }), /whether it read all of it is not known/],
+    [of({ commits: { head: null, all: [NEXT] } }), /which commit review en_2 approved is not known/],
+  ] as const) {
+    for (const r of [s.mend, s.review]) {
+      assert.match(said(r), why)
+      assert.doesNotMatch(JSON.stringify(r), / push /)
+    }
+  }
+  const whole = of({})
+  for (const r of [whole.mend, whole.review]) assert.deepEqual(r?.answer === 'withheld' && r.commands, APART)
 })
 
 test("a complete wave's branch may be reviewed: none came of it, or none of the commit it is at", () => {

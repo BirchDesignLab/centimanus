@@ -406,7 +406,7 @@ export function viewOf(i: Input): View {
     const against = reasons.slice(Number(state.kind !== 'ready'))
     const open = state.kind === 'in review' ? unsettled(facts.runs.get(step.id)) : { left: null, unsure: null }
 
-    const of = { step, program, state, runs: got, unsure: open.unsure, against, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
+    const of = { step, program, state, runs: got, left: open.left, unsure: open.unsure, against, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
 
     return {
       step: step.id,
