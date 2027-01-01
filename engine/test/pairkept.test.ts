@@ -6,7 +6,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'node:test'
-import { GOOD, TEST, builds, headIn, keptClean, labels, notLeft, pair, put, world, writes } from './pair-rig.ts'
+import { GOOD, TEST, builds, headIn, keptClean, checksText, labels, notLeft, pair, plants, put, world, writes } from './pair-rig.ts'
 import type { Play, Ran } from './pair-rig.ts'
 import { sh, tmp } from './helpers.ts'
 
@@ -196,4 +196,32 @@ test('a build that waits for its commit is gone on with only as it was left, wha
   const journal = path.join(r.runDir, 'journal.jsonl')
   fs.writeFileSync(journal, read(journal).replace('"name":"what was left"', '"name":"something"'))
   assert.match(notLeft(r), /the run did not write down what that was/)
+})
+
+test('a fault is put in and taken out without a byte going through a link, whatever a command puts in the place of its file', async () => {
+  // The build's file has a second name elsewhere. With the first fault in, the check puts a link in the place of its
+  // folder, and with the second one it gives the file another second name.
+  const [named, linked, hard] = [outside(), outside(), outside()]
+  for (const dir of [named, linked, hard]) put(dir, 'slug.mjs', dir === named ? GOOD : 'precious')
+  const before = fs.statSync(path.join(named, 'slug.mjs')).mtimeMs
+  Object.assign(process.env, { PAIR_TEST_LINKED: linked, PAIR_TEST_HARD: hard })
+  try {
+    const swaps = `import fs from 'node:fs'\n${checksText().replace("  assert.equal(joinedWithADash,", "  if (joinedWithADash === 'hello_world') {\n    fs.renameSync('src', 'was')\n    fs.symlinkSync(process.env.PAIR_TEST_LINKED, 'src', 'junction')\n  }\n  assert.equal(joinedWithADash,").replace("  assert.equal(whatCameOfAnEmptyText,", "  if (whatCameOfAnEmptyText === '') {\n    fs.rmSync('src/slug.mjs')\n    fs.linkSync(`${process.env.PAIR_TEST_HARD}/slug.mjs`, 'src/slug.mjs')\n  }\n  assert.equal(whatCameOfAnEmptyText,")}`
+    const r = await pair({ plays: { checks: writes(swaps), implementer: (q, n) => {
+      const got = builds()(q, n)
+      fs.rmSync(path.join(q.cwd, 'src', 'slug.mjs'))
+      fs.linkSync(path.join(named, 'slug.mjs'), path.join(q.cwd, 'src', 'slug.mjs'))
+      return got
+    } } })
+    for (const [i, p] of plants(r).entries()) assert.match(p, new RegExp(`^plant F${i + 1}: not counted: what the checks came to with it in is not known: the run changed what git tracks`))
+    assert.equal(r.result.status, 'parked', JSON.stringify(r.result))
+    assert.deepEqual([read(named, 'slug.mjs'), fs.statSync(path.join(named, 'slug.mjs')).mtimeMs, read(linked, 'slug.mjs'), read(hard, 'slug.mjs')], [GOOD, before, 'precious', 'precious'])
+    assert.ok(r.logs.includes(`src in ${r.args.folder} was a link to ${linked}. The link was taken off`), r.logs)
+    assert.equal(read(r.args.folder, 'src', 'slug.mjs'), GOOD)
+    assert.ok(!fs.existsSync(path.join(r.runDir, 'planted.json')))
+    keptClean(r)
+  } finally {
+    delete process.env.PAIR_TEST_LINKED
+    delete process.env.PAIR_TEST_HARD
+  }
 })

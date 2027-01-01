@@ -37,6 +37,16 @@ test('checks that a commit hook rewrote so that one fails park the pair, with th
   keptClean(r)
 })
 
+test('checks that a hook rewrote and that --build then rewrites again park the pair: what would run is not what is in the commit', async () => {
+  const w = hooked('echo "// formatted" >> "$f"; git add "$f"')
+  put(w.dir, 'tidy.mjs', `import fs from 'node:fs'\nif (fs.existsSync('${TEST}')) fs.appendFileSync('${TEST}', '// tidied')\n`)
+  sh(w.dir, 'add', '.')
+  sh(w.dir, 'commit', '-q', '-m', 'a tidy build')
+  const r = await pair({ w, build: 'node tidy.mjs' })
+  assert.deepEqual([r.result.status, r.result.parked], ['parked', [`the checks as a commit hook left them do not all pass: --build changes files that git tracks: ${TEST}`]])
+  keptClean(r)
+})
+
 test('a hook that leaves another file in the commit is named, and the pair goes on once that commit is taken back and the hook is off', async () => {
   const w = hooked('echo more > extra.txt; git add extra.txt')
   const r = await pair({ w })

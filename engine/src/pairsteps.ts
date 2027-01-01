@@ -189,14 +189,16 @@ export function pairSteps(o: StepsOptions): Own {
   const unknownOf = (j: Judged): string | null => (j.unknown === null ? null : `${j.unknown}${printed(j.tail.slice(-300))}`)
   const end = (output: Record<string, unknown>, unknown: string | null, unended: number | null): StepEnd => ({ output: { ...output, unknown }, known: unknown === null, ...(unended === null ? {} : { unended: true }) })
 
-  // `unknown`: it could not be run. `built`: it did not pass.
-  type Built = { built: string | null; printed: string; unknown: string | null; unended: number | null }
+  // `unknown`: it could not be run. `built`: it did not pass. `rewrote`: what git tracks is not as it was once it passed.
+  // Then what is checked is not what is committed.
+  type Built = { built: string | null; rewrote: string | null; printed: string; unknown: string | null; unended: number | null }
   const runBuild = async (cwd: string, c: StepContext): Promise<Built> => {
     const b = await runCommand(args.build, limits(cwd, c, args.build))
-    return { built: b.why === null && b.exit !== 0 ? `--build ended with ${b.exit}` : null, printed: printed(b.tail), unknown: b.why === null ? null : `--build: ${b.why}`, unended: b.unended }
+    const tracked = b.why === null && b.exit === 0 ? changed(cwd).filter((f) => f.state !== '??').map((f) => f.name) : []
+    return { rewrote: tracked.length ? `changes files that git tracks: ${listed(tracked)}` : null, built: b.why === null && b.exit !== 0 ? `--build ended with ${b.exit}` : null, printed: printed(b.tail), unknown: b.why === null ? null : `--build: ${b.why}`, unended: b.unended }
   }
   // --build, and then the checks, in the second folder, which is then as it was built. `last`: done first of all
-  // once they are over, whatever came of it.
+  // once they are over, whatever came of it. It is given with a fault in, and what --build rewrites then is no matter.
   type Ran = Built & { told: Told[] }
   const inBuild = async (s: Sealed, checks: Check[], c: StepContext, counts: string, last?: () => void): Promise<Ran> => {
     let unended: number | null = null
@@ -204,6 +206,7 @@ export function pairSteps(o: StepsOptions): Own {
       const b = await runBuild(build, c)
       unended = b.unended
       if (b.unknown !== null || b.built !== null) return { ...b, told: [] }
+      if (b.rewrote !== null && !last) return { ...b, told: [], unknown: `--build ${b.rewrote}` }
       const j = await judged(build, s, checks, c, { ...env, NODE_V8_COVERAGE: counts })
       unended = j.unended
       return { ...b, told: j.checks, unknown: unknownOf(j), unended }
@@ -314,9 +317,10 @@ export function pairSteps(o: StepsOptions): Own {
       }
       if (args.build !== 'none') {
         const b = await runBuild(step, c)
-        if (b.unended === null && (b.unknown ?? b.built) !== null) giveBack('left')
+        if (b.unended === null && (b.unknown ?? b.built ?? b.rewrote) !== null) giveBack('left')
         if (b.unknown !== null) return end({ passed: false, told: [], fell: [], red: [] }, `${b.unknown}${b.printed}`, b.unended)
         if (b.built !== null) return not([], ['--build'], [hideIn(`--build (${args.build})${b.built.slice('--build'.length)}${b.printed}`, step, [])])
+        if (b.rewrote !== null) return end({ passed: false, told: [], fell: ['--build'], red: [`--build (${args.build}) ${b.rewrote}. What you commit has to be what it leaves, since that is what is checked: run it and keep what it makes of them`] }, null, null)
       }
       const j = await judged(step, input.seal, input.checks, c)
       const red = j.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word === 'failed' ? '' : t.word === 'broke' ? 'broke off before its own assertion. ' : 'did not run. '}${t.said && t.word !== 'did not run' ? hideIn(t.said, step, input.seal.files) : ''}`.trim())
@@ -377,9 +381,18 @@ export function pairSteps(o: StepsOptions): Own {
       // For `clear`, where the engine dies with it in.
       const note = path.join(o.runDir, PLANTED_FILE)
       fs.writeFileSync(note, JSON.stringify({ id: fault.id, file: fault.file }))
-      fs.writeFileSync(file, wrong)
+      // Never into the file that is there: its bytes can have a second name somewhere else.
+      const { mode } = fs.statSync(file)
+      const anew = (text: string | Buffer): void => {
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.rmSync(file, { force: true })
+        fs.writeFileSync(file, text, { flag: 'wx', mode })
+      }
+      anew(wrong)
       const r = await inBuild(input.seal, input.checks, c, counts, () => {
-        fs.writeFileSync(file, bytes)
+        // A command may have put a link in its place, or on the way to it.
+        for (let link: string | null; (link = linkOn(build, fault.file)) !== null;) offLink(build, link)
+        anew(bytes)
         fs.rmSync(note)
       })
       const line = lineRan(counts, { file, text: wrong, from: at + from, to: at + replace.length - tail, before: input.loaded.includes(fault.file) })
@@ -417,11 +430,12 @@ export function pairSteps(o: StepsOptions): Own {
       if (!rewritten.length) return known({ head, rewritten, off: [] })
       take()
       const b = args.build === 'none' ? null : await runBuild(step, c)
-      const j = (b?.unknown ?? b?.built ?? null) === null ? await runChecks(step, input.checks, c) : null
+      const fell = b && (b.built !== null ? `${b.built}${b.printed}` : b.rewrote !== null ? `--build ${b.rewrote}` : null)
+      const j = (b?.unknown ?? fell ?? null) === null ? await runChecks(step, input.checks, c) : null
       const unended = j?.unended ?? b?.unended ?? null
       if (unended === null) giveBack('left')
       const unknown = b?.unknown ?? (j && unknownOf(j)) ?? null
-      if (unknown === null) return known({ head, rewritten, off: b?.built ? [`${b.built}${b.printed}`] : j?.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word}: ${(t.said ?? '').split('\n', 1)[0]}`) })
+      if (unknown === null) return known({ head, rewritten, off: fell ? [fell] : j?.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word}: ${(t.said ?? '').split('\n', 1)[0]}`) })
       // Only the sealed checks are in it, so it is taken back, and this step can be done again.
       if (unended === null) {
         onItsBranch()
