@@ -395,15 +395,21 @@ function unendedAdded(run: EngineRun, id: string, at: number, end: { need: Need 
   return { need: { kind: 'failure', since: at, headline, detail: paragraph, agent: null }, said: headline }
 }
 
+// The first line with words in it, as written and cut at max: a filename, an error code or an ending's name keeps its punctuation.
+function literalLine(s: string, max: number): string {
+  const first = s.split(/\r\n|\r|\n/).map((l) => l.trim()).find((l) => l !== '') ?? ''
+  return first.length <= max ? first : `${first.slice(0, max - 1).trimEnd()}…`
+}
+
 // What a run's end asks of the developer, and what it says. Returned is not passed: only a reader
 // that knew the script says complete, and a script with no reader is only said to have returned.
 function ended(run: EngineRun, e: HookEvent, at: number, reasons: string, how: string): { need: Need | null; said: string } {
   const failure = (headline: string, detail: string): { need: Need; said: string } => ({ need: { kind: 'failure', since: at, headline, detail, agent: null }, said: headline })
   // The engine's own words for these two (engine/src/runtime.ts RunEnd) are taken off the headline, not said twice.
-  const why = (opening: string): string => firstLine(text(e.error).startsWith(opening) ? text(e.error).slice(opening.length) : text(e.error), 200) || 'no reason given'
+  const why = (opening: string): string => literalLine(text(e.error).startsWith(opening) ? text(e.error).slice(opening.length) : text(e.error), 200) || 'no reason given'
   if (how === 'broke') return failure(`The engine broke: ${why('the engine broke: ')}`, text(e.error))
   if (how === 'unkept') return failure(`The script returned, but its result could not be kept: ${why("the script's result could not be kept: ")}`, text(e.error))
-  if (!KNOWN_ENDS.has(how)) return failure(how ? `Ended in a way this inbox does not know: ${firstLine(how, 80)}` : 'Ended without saying how', [text(e.error), "The engine may be newer than the inbox. Read the run's journal."].filter(Boolean).join('\n\n'))
+  if (!KNOWN_ENDS.has(how)) return failure(how ? `Ended in a way this inbox does not know: ${literalLine(how, 80)}` : 'Ended without saying how', [text(e.error), "The engine may be newer than the inbox. Read the run's journal."].filter(Boolean).join('\n\n'))
   if (run.how === 'precondition') return failure(`Stopped before it started: ${firstLine(reasons, 200) || 'no reason given'}`, reasons)
   if (run.how === 'threw') return failure(`The script failed: ${firstLine(text(e.error), 200) || 'no reason given'}`, text(e.error))
   if (run.how === 'capped') return failure(`Ended at its cap of ${count(run.cap ?? run.attempts, 'paid attempt', 'paid attempts')}`, 'The run was ended when it reached the cap it was given. Its script did not finish and returned nothing.')

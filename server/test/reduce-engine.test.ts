@@ -325,6 +325,13 @@ test('an end this inbox does not know is a failure that says so, and stays threw
   assert.equal(failureOf(run(start, end('threw', { error: 'boom' }))).headline, 'The script failed: boom')
 })
 
+test('the headlines keep a filename, an error code and an ending name as the engine wrote them', () => {
+  assert.equal(run(start, end('broke', { error: 'the engine broke: could not read build_log.json' })).need?.headline, 'The engine broke: could not read build_log.json')
+  assert.equal(run(start, end('unkept', { error: "the script's result could not be kept: ERR_FS_FILE_TOO_LARGE" })).need?.headline, 'The script returned, but its result could not be kept: ERR_FS_FILE_TOO_LARGE')
+  assert.equal(failureOf(run(start, end('disk_full', { error: 'x' }))).headline, 'Ended in a way this inbox does not know: disk_full')
+  assert.equal(failureOf(run(start, end('__proto__'))).headline, 'Ended in a way this inbox does not know: __proto__')
+})
+
 const CLEAR = (n: string): string => `The engine could not end: ${n}. Its checkout may still be held. See it with: npm run engine -- clear ${RUN}`
 
 test('a call the engine could not end is named by its label, and one of a retry names its own', () => {

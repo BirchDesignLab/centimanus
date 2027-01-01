@@ -209,7 +209,7 @@ const MUTANTS = [
   ["engine-end-detail", "The whole error is the detail of a break", "`The engine broke: ${why('the engine broke: ')}`, text(e.error))", "`The engine broke: ${why('the engine broke: ')}`, '')"],
   ["engine-end-no-reason", "An end with no error says so", "|| 'no reason given'\n  if (how === 'broke')", "|| ''\n  if (how === 'broke')"],
   ["engine-end-not-known", "An end this inbox does not know is said so", "if (!KNOWN_ENDS.has(how)) return failure(", "if (false) return failure("],
-  ["engine-end-not-said", "An end with no how says so", "how ? `Ended in a way this inbox does not know: ${firstLine(how, 80)}` : 'Ended without saying how'", "`Ended in a way this inbox does not know: ${firstLine(how, 80)}`"],
+  ["engine-end-not-said", "An end with no how says so", "how ? `Ended in a way this inbox does not know: ${literalLine(how, 80)}` : 'Ended without saying how'", "`Ended in a way this inbox does not know: ${literalLine(how, 80)}`"],
   ["engine-end-newer", "An end this inbox does not know says the engine may be newer", "[text(e.error), \"The engine may be newer than the inbox. Read the run's journal.\"]", "[text(e.error)]"],
   ["engine-unended-asks", "What the engine could not end always needs the developer", "if (run.unended.length === 0) return end", "return end"],
   ["engine-unended-paragraph", "An end that asks keeps its kind and gets the paragraph", "detail: [end.need.detail, paragraph].filter(Boolean)", "detail: [end.need.detail].filter(Boolean)"],

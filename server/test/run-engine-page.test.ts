@@ -228,6 +228,7 @@ test('every way the engine says a run ended has its own words, with and without 
   assert.equal(said('interrupted', 'it stopped.'), 'The engine ended the run: it stopped.')
   assert.equal(said('interrupted', 'first line\nsecond line'), 'The engine ended the run: first line.')
   assert.equal(said('interrupted', '\nsecond line'), 'The engine ended the run.')
+  assert.equal(said(null), 'The run ended in a way this inbox does not know.')
   assert.equal(said('somethingnew'), 'The run ended in a way this inbox does not know.')
   // A reason belongs to the engine's own end of a run. Beside any other way it changes nothing.
   for (const how of ['returned', 'threw', 'precondition', 'capped', 'broke', 'unkept', 'somethingnew']) assert.equal(said(how, 'some reason'), said(how), how)

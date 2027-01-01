@@ -133,12 +133,12 @@ function reasonLine(why: string): string {
 }
 
 function endedLine(r: Run): string {
-  if (r.source === 'engine' && r.how !== null) {
+  if (r.source === 'engine') {
     if (r.how === 'interrupted' && r.endedWhy) {
       const why = reasonLine(r.endedWhy)
       return why ? `The engine ended the run: ${why}.` : 'The engine ended the run.'
     }
-    if (Object.hasOwn(ENGINE_ENDED, r.how)) return ENGINE_ENDED[r.how]!
+    if (r.how !== null && Object.hasOwn(ENGINE_ENDED, r.how)) return ENGINE_ENDED[r.how]!
     return 'The run ended in a way this inbox does not know.'
   }
   if (r.status === 'killed') return 'The run was killed.'
