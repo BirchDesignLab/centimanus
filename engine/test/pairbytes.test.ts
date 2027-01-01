@@ -47,13 +47,38 @@ test('a --build cannot hide from a pair what it rewrites, and line endings that 
   put(w.dir, 'ends.txt', 'one\r\ntwo\r\n')
   sh(w.dir, 'add', '.')
   sh(w.dir, 'commit', '-q', '-m', 'a sly build')
-  const r = await pair({ w: { ...w, head: headIn(w.dir) }, build: 'node sly.mjs', plays: { implementer: builds(`${GOOD}// sly\n`), fixer: (q, n) => {
-    sh(w.dir, 'update-index', '--no-assume-unchanged', 'README.md')
-    sh(w.dir, 'restore', 'README.md')
+  const r = await pair({ w: { ...w, head: headIn(w.dir) }, build: 'node sly.mjs', plays: { implementer: builds(`${GOOD}// sly\n`), 'fixer-r1': builds(`${GOOD}// sly again\n`), 'fixer-r2': builds() } })
+  // What the first round left there is gone by the second, which finds the same anew.
+  for (const label of ['fixer-r1', 'fixer-r2']) assert.match(r.calls.find((c) => c.label === label)?.prompt ?? '', /changes files that git tracks: README\.md\. What you commit/)
+  assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
+  assert.equal(fs.readFileSync(path.join(w.dir, 'README.md'), 'utf8').includes('hidden'), false)
+  keptClean(r)
+})
+
+test('what a check or the builder hides from git is found too, and what the person had hidden before is left as it is', async () => {
+  const hides = "import { execFileSync } from 'node:child_process'\nimport fs from 'node:fs'\nconst sly = fs.existsSync('src/slug.mjs') && fs.readFileSync('src/slug.mjs', 'utf8').includes('// sly')\nif (sly) execFileSync('git', ['update-index', '--skip-worktree', 'README.md'])\nif (sly) fs.writeFileSync('README.md', 'hidden')\n"
+  const w = world()
+  put(w.dir, 'mine.txt', 'as it is in git')
+  sh(w.dir, 'add', '.')
+  sh(w.dir, 'commit', '-q', '-m', 'a file of mine')
+  sh(w.dir, 'update-index', '--skip-worktree', 'mine.txt')
+  put(w.dir, 'mine.txt', 'as I have it')
+  const at = { ...w, head: headIn(w.dir) }
+  const first = await pair({ w: at, plays: { checks: writes(`${hides}${checksText()}`), implementer: builds(`${GOOD}// sly\n`) } })
+  assert.equal(first.result.stopPoint, 'build')
+  assert.match(String(first.result.problem), /is not known: after the run git is told to say no change of README\.md/)
+  assert.deepEqual([read(w.dir, 'mine.txt'), sh(w.dir, 'ls-files', '-v', 'mine.txt'), sh(w.dir, 'ls-files', '-v', 'README.md')], ['as I have it', 'S mine.txt', 'H README.md'])
+  assert.match(first.logs, /git is told to say no change of mine\.txt in \S+slugs\. The checks run there with it as it is/)
+  keptClean(first)
+
+  const other = await pair({ plays: { implementer: (q, n) => {
+    sh(q.cwd, 'update-index', '--assume-unchanged', 'README.md')
+    put(q.cwd, 'README.md', 'the builder was here\n')
     return builds()(q, n)
   } } })
-  assert.match(r.calls.find((c) => c.label === 'fixer-r1')?.prompt ?? '', /changes files that git tracks: README\.md\. What you commit/)
-  assert.equal(r.result.status, 'complete', JSON.stringify(r.result))
+  assert.equal(other.result.status, 'complete', JSON.stringify(other.result))
+  assert.equal(sh(other.w.dir, 'show', 'HEAD:README.md'), 'the builder was here')
+  keptClean(other)
 })
 
 test('a build that waits for its commit is gone on with only as it was left, whatever git\'s index says, and only what lies there is committed', async () => {

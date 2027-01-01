@@ -77,6 +77,17 @@ export function pairSteps(o: StepsOptions): Own {
 
   // ---------- keeping a folder clean ----------
   let say: (line: string) => void = () => {} // into the run's log
+  // The files that git was told to say no change of (assume-unchanged, skip-worktree), but for those that the person had
+  // so in the step's folder before it was taken, and those that are not there, as in a sparse checkout.
+  let persons = new Set<string>()
+  const marked = (cwd: string): string[] => spawned(cwd, ['ls-files', '-v', '-z']).toString('utf8').split('\0').filter((l) => /^(?:S|[a-z]) /.test(l)).map((l) => l.slice(2))
+  const lies = (cwd: string, f: string): boolean => fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false }) !== undefined
+  const hidden = (cwd: string): string[] => marked(cwd).filter((f) => (cwd !== step || !persons.has(f)) && lies(cwd, f))
+  // So that git says what is changed there. Asked after whatever was at work in a folder.
+  const unhide = (cwd: string): void => {
+    const all = hidden(cwd)
+    if (all.length) for (const flag of ['--no-assume-unchanged', '--no-skip-worktree']) spawned(cwd, ['update-index', flag, '-z', '--stdin'], all.map((f) => `${f}\0`).join(''))
+  }
   // The link alone. What is behind it is not in this folder.
   const offLink = (cwd: string, at: string): void => {
     const to = targetOf(path.join(cwd, at))
@@ -100,6 +111,7 @@ export function pairSteps(o: StepsOptions): Own {
   const putAway = (cwd: string, name: string): Draft => {
     const folder = own(name)
     try {
+      unhide(cwd)
       let all = changed(cwd)
       // Git lists what is behind a junction as files of this folder.
       for (let link: string | null | undefined; (link = all.map((f) => linkOn(cwd, f.name)).find((l) => l !== null)); all = changed(cwd)) offLink(cwd, link)
@@ -138,6 +150,7 @@ export function pairSteps(o: StepsOptions): Own {
   const take = (): void => {
     const why = notOurs()
     if (why) throw new Error(`${why}. Once that folder is as git knows it, this can be gone on from`)
+    persons = new Set(marked(step))
     ours = true
   }
   // Asked right before the step's branch is moved: git moves whichever is checked out.
@@ -184,7 +197,7 @@ export function pairSteps(o: StepsOptions): Own {
     try {
       layOut({ ...s, tree: cwd, again: false })
       laid = true
-      return await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd))
+      return await runChecks(cwd, checks, c, from, () => copyProblem(s.files, s.digest, s.copy) ?? placeProblem(s.files, cwd) ?? (hidden(cwd).length ? `git is told to say no change of ${listed(hidden(cwd))}` : null))
     } finally {
       try {
         if (laid) for (const f of s.files) away(cwd, f.path)
@@ -203,9 +216,10 @@ export function pairSteps(o: StepsOptions): Own {
   // Then what is checked is not what is committed.
   type Built = { built: string | null; rewrote: string | null; printed: string; unknown: string | null; unended: number | null }
   const runBuild = async (cwd: string, c: StepContext): Promise<Built> => {
-    const was = new Map(differsIn(cwd).map((f) => [f.name, f.is]))
     const b = await runCommand(args.build, limits(cwd, c, args.build))
-    const tracked = b.why === null && b.exit === 0 ? differsIn(cwd).filter((f) => f.tracked && f.is !== was.get(f.name)).map((f) => f.name) : []
+    unhide(cwd)
+    // Not by `status`, to which a file with other line endings is changed also where git puts those right as it commits.
+    const tracked = b.why === null && b.exit === 0 ? spawned(cwd, ['diff', '--name-only', '--no-renames', '--no-ext-diff', '-z', 'HEAD']).toString('utf8').split('\0').filter(Boolean) : []
     return { rewrote: tracked.length ? `changes files that git tracks: ${listed(tracked)}` : null, built: b.why === null && b.exit !== 0 ? `--build ended with ${b.exit}` : null, printed: printed(b.tail), unknown: b.why === null ? null : `--build: ${b.why}`, unended: b.unended }
   }
   // --build, and then the checks, in the second folder, which is then as it was built. `last`: done first of all
@@ -230,6 +244,7 @@ export function pairSteps(o: StepsOptions): Own {
   // The second folder is at the commit it was built to, and nothing else is in it.
   const atBuilt = (head: string): void => {
     if (headOf(build) !== head) throw new Error(`${build} is not at ${head.slice(0, 12)}, where the build ended`)
+    unhide(build)
     const [first] = changed(build)
     if (first) throw new Error(`${build} has a change that no step made: ${first.name}`)
   }
@@ -254,6 +269,8 @@ export function pairSteps(o: StepsOptions): Own {
     cover(input) {
       take() // for who writes the checks
       ours = false
+      const own = [...persons].filter((f) => lies(step, f))
+      if (own.length) say(`git is told to say no change of ${listed(own)} in ${step}. The checks run there with ${own.length > 1 ? 'them' : 'it'} as ${own.length > 1 ? 'they are' : 'it is'}, which may not be what the commit has`)
       return known(cover({ ...input, names: { check: VENDORS[challenger(args.builds)].name, build: VENDORS[args.builds].name } }))
     },
 
@@ -296,6 +313,7 @@ export function pairSteps(o: StepsOptions): Own {
       fs.mkdirSync(path.dirname(messageFile), { recursive: true })
       fs.writeFileSync(messageFile, input.message)
       // What is there is committed, whatever somebody put into git's index.
+      unhide(build)
       asked(build, 'reset', '--quiet')
       const made = commitForSeat(build, { before, label: input.label, messageFile, vendor: args.builds })
       if (!made.committed && !made.why.startsWith('nothing was')) throw new Error(`what was built is in ${build} and was not committed: ${made.why}`)
@@ -581,10 +599,11 @@ function textsAt(cwd: string, commit: string): string[] {
   return out
 }
 
-// What lies in a folder and is not as its commit has it, by name, kind and bytes (`is`). Git is asked with an index made
-// of the commit alone: what is staged, or said of a file in the folder's own index, makes no difference. Line endings
-// that git itself puts right as it commits are no difference to it, so they are none here.
-function differsIn(cwd: string): Array<{ name: string; tracked: boolean; is: string }> {
+// What lies in a folder and is not as its commit has it, by name, kind and bytes. Git is asked with an index made of
+// the commit alone: what is staged, or said of a file in the folder's own index, makes no difference. The branch is not in
+// it: a build is only ever gone on with on the pair's own.
+type Lying = { head: string | null; digest: string }
+function lyingIn(cwd: string): Lying {
   const kind = (at: string): unknown => {
     const stat = fs.lstatSync(at, { throwIfNoEntry: false })
     if (!stat) return 'gone'
@@ -597,15 +616,12 @@ function differsIn(cwd: string): Array<{ name: string; tracked: boolean; is: str
   try {
     const env = { ...process.env, GIT_INDEX_FILE: path.join(own, 'index') }
     spawned(cwd, ['read-tree', 'HEAD'], undefined, env)
-    const all = spawned(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], undefined, env).toString('utf8').split('\0').filter(Boolean)
-    return all.map((l) => ({ name: l.slice(3), tracked: !l.startsWith('??'), is: JSON.stringify(kind(path.join(cwd, l.slice(3)))) }))
+    const names = spawned(cwd, ['-c', 'core.fsmonitor=false', 'status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'], undefined, env).toString('utf8').split('\0').filter(Boolean).map((l) => l.slice(3)).sort()
+    return { head: headOf(cwd), digest: sha256(JSON.stringify(names.map((n) => [n, kind(path.join(cwd, n))]))) }
   } finally {
     fs.rmSync(own, { recursive: true, force: true })
   }
 }
-// The same as one digest. The branch is not in it: a build is only ever gone on with on the pair's own.
-type Lying = { head: string | null; digest: string }
-const lyingIn = (cwd: string): Lying => ({ head: headOf(cwd), digest: sha256(JSON.stringify(differsIn(cwd).map((f) => [f.name, f.is]).sort())) })
 
 // This run's journal, and those of the runs it goes on from, the newest first, each with the folder it is in now.
 // `lacks`: what of it is not there, for one that has ended.
