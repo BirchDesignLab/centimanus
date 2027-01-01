@@ -17,6 +17,8 @@
 //                         [--prompt <file>] [--args <file>] [--from-commit <sha>] [--repo <dir>] [--go]
 //                         [--timeout-min <n>] [--at-once <n>] [--permission-mode <mode>] [--hold-max-min <n>] [--wait]
 //   npm run engine -- seats <script.js> --cap <n> [the same options]
+//   npm run engine -- pair <contract.md | -> --repo <dir> --check <command> --build <command | none> --cap <n>
+//                         [--builds claude|codex] [--check-min <n>] [--name <text>]
 //   npm run engine -- room [--json] [--set <claude|codex>.<five-hour|weekly|reserve|weekly-reserve>=<n | default>]
 //   npm run engine -- room --hold <codex|claude>
 //   npm run engine -- clear <run id> [--cwd <dir>] [--release]
@@ -26,7 +28,7 @@
 //   npm run engine -- folder --repo <dir> --branch <b> --base <b> --at <folder>
 //   npm run engine -- outgoing [--add <text> [--except owner/repo]... | --drop <text> | --private owner/repo
 //                         | --not-private owner/repo | --folder-ok owner/repo | --not-folder-ok owner/repo | --repo <dir>]
-//   wave, review, brief and continue also take [--show | --expect <digest>] [--run-id-file <file>]
+//   wave, review, brief, pair and continue also take [--show | --expect <digest>] [--run-id-file <file>]
 //
 // run
 //   --cap: the most paid attempts the run may make. There is no default: every paid run is asked
@@ -169,6 +171,18 @@
 //   It exits 0 when the brief is complete, 3 when the seat stopped to ask, a call failed, or a commit
 //   could not be made.
 //
+// pair
+//   One contract (a file, or - for stdin) that both vendors read, each alone. One then writes checks for it
+//   while nothing is built, the other builds it in a second folder beside the repository, and the engine runs
+//   the checks. Then faults are put into the build, one at a time, to see whether the checks see them
+//   (engine/README.md, "A pair").
+//   --check: the command that runs test files and writes a JUnit report, with {files} where they go. --build:
+//     the command that ends with 0 when the build builds and loads, or none. The engine runs both by itself, on
+//     this machine, with no sandbox: the yes to the launch is the yes to them.
+//   --builds: who builds, claude by default. The other writes the checks. --check-min: how long one run of a
+//     command may take, 5 minutes by default.
+//   It exits 0 when it is complete, and 3 when it stopped to ask or ended parked.
+//
 // room
 //   Each vendor's sign-in, usage windows, paid calls out across every run and whether one more
 //   call may start. It checks the CLIs and reads what the engine and Codex have written, and pays
@@ -258,6 +272,9 @@ import { KEPT_FILE, keepRun } from './keep.ts'
 import { declaredDispatch, kitDispatch, kitName, stampedProfile } from './kit.ts'
 import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, worktreeGitDir } from './launch.ts'
 import type { RunOptions, SeatsFrom } from './launch.ts'
+import { PAIR_SCRIPT, PAIR_USAGE, READS, isPairScript, pairArgs, pairSays, pairSeatMap, parsePair } from './pair.ts'
+import type { PairArgs } from './pair.ts'
+import { pairSteps } from './pairsteps.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
@@ -355,8 +372,9 @@ async function launchOf(o: RunOptions, kept?: Kept, built: Built = {}) {
   const file: SeatMap | null = o.seats ? JSON.parse(fs.readFileSync(path.resolve(o.seats), 'utf8')) : built.seatMap ?? kept?.seatMap ?? null
   const name = kitName(script)
   const got = seatsFor(name, file, o.fallback, o.builds)
-  // A brief's map is the brief's own, whether it was just built or kept by the run this one goes on from.
-  const seats = script === BRIEF_SCRIPT && file && !o.seats ? { ...got, from: 'brief' as SeatsFrom } : got
+  // A brief's map is the brief's own, and a pair's the pair's, whether it was just built or kept by the run this one goes on from.
+  const from: SeatsFrom | null = !file || o.seats ? null : script === BRIEF_SCRIPT ? 'brief' : isPairScript(script) ? 'pair' : null
+  const seats = from ? { ...got, from } : got
   // What the kit says of itself, when it does; else what is written here of the versions known.
   return { script, argsFile, args, cwd, ...seats, dispatched: (await declaredDispatch(name, script, args)) ?? kitDispatch(name, script, args) }
 }
@@ -380,7 +398,21 @@ type Follows = { runId: string; kept: Kept; replay: Map<string, unknown> | null;
 type Launched = { code: number; runId: string; end: RunEnd; planned: Planned | null; run: RunOptions }
 
 async function runCommand(argv: string[]): Promise<number> {
-  return readerCode(await launch(parseRun(argv)))
+  const o = parseRun(argv)
+  if (isPairScript(o.script as string)) throw new Error(`a pair is not started with run, which says nothing of the two commands the engine then runs by itself\n${PAIR_USAGE}`)
+  return readerCode(await launch(o))
+}
+
+// One contract, read by both vendors, built by one and checked by the other (pair.ts).
+async function pairCommand(argv: string[]): Promise<number> {
+  if (!argv.length) throw new Error(PAIR_USAGE)
+  const b = parsePair(argv, seams.io ?? { readFile: (f) => fs.readFileSync(path.resolve(f), 'utf8'), readStdin: () => fs.readFileSync(0, 'utf8') })
+  const o = parseRun([PAIR_SCRIPT, '--cwd', b.repo, '--cap', String(b.cap), ...b.rest])
+  const args = pairArgs(b)
+  const built: Built = { args, seatMap: pairSeatMap(b.builds) }
+  const own: Own = { gate: b.gate, pass: b.name, name: b.name, pair: true, says: pairSays(args, false) }
+  if (b.gate.show) return looking(() => show(o, undefined, built, own))
+  return readerCode(await launch(o, undefined, built, own))
 }
 
 // A run that returned exits 0, unless a reader knew its script and read it as not complete (a kit
@@ -1115,10 +1147,11 @@ async function branchCommand(argv: string[]): Promise<number> {
 // start passes as --name to be the launch that was looked at. `noPing`: goOn says why.
 // `review` and `plan`: a wave's, for the review before its pull request (--then pr). `whole`: the launch goes
 // on after this run. `says` and `reasons`: what is said of it, and what stops it, before anything is checked.
-// `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
+// `pair`: the two commands of a pair were named in this launch or the one it goes on from, so its script gets the
+// steps that run them. `onto`: a review's branch is to be pushed for a pull request into this one, so it is to be read whole.
 // `retries`: how many runs a review by itself may go on with, for its look.
 // `toReview`: the review that is to follow, for a wave that goes on from the one that was launched with it.
-type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
+type Own = { runId?: string; name?: string; asked?: boolean; gate?: Gate; then?: string | null; options?: Record<string, unknown>; pass?: string; review?: Asked; plan?: string | null; pair?: true; whole?: Whole | undefined; says?: string[]; reasons?: string[]; onto?: string; toReview?: string | undefined; retries?: number; noPing?: boolean }
 
 // A launch worked out, with nothing started, said or written: all that a look shows and a start runs.
 async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own = {}) {
@@ -1140,7 +1173,8 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   const extraDirs = [...new Set([...o.addDirs, a.workDir, a.scratchRoot].filter((d): d is string => typeof d === 'string' && d.length > 0).map((d) => path.resolve(d)))]
   // A linked worktree commits into the main checkout's .git, outside the worktree: the seats are
   // given that folder, or every commit is refused for want of index.lock.
-  const gitDir = worktreeGitDir(cwd)
+  // None of it is for a pair: the engine commits there.
+  const gitDir = own.pair ? null : worktreeGitDir(cwd)
   if (gitDir && !extraDirs.includes(gitDir)) extraDirs.push(gitDir)
   const outside = readsOutside(cwd, pathsOf(args, stampedProfile(script), kitName(script)).inputs, extraDirs)
 
@@ -1177,6 +1211,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   const spec: RunSpec & { guard: NonNullable<RunSpec['guard']> } = {
     runId, script, args, argsFile, keep: true, seats: seatsOf, seatMap, cap: o.cap as number, runDir, cwd, extraDirs, seatCommits: Boolean(gitDir), timeoutMs: o.timeoutMin * 60_000, say, ...(rowName ? { name: rowName } : {}), ...(follows?.branch ? { branch: follows.branch } : {}),
     maxAtOnce: o.atOnce,
+    ...(own.pair ? { own: pairSteps({ args: args as PairArgs, cwd, runDir, runId, data: dataDir() }) } : {}),
     ...(o.holdMaxMin === undefined ? {} : { holdMaxMs: o.holdMaxMin * 60_000 }),
     ...(o.wait ? { wait: true } : {}),
     ...(planned?.review ? { plan: planned.review.text } : {}),
@@ -1190,7 +1225,7 @@ async function prepare(o: RunOptions, follows?: Follows, built?: Built, own: Own
   return {
     spec, facts, limits, args, named, readOnly, web, gitDir, outside, isBrief, name: rowName,
     planned, says: [...(follows?.says ?? []), ...(own.says ?? [])],
-    seats: describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits }),
+    seats: describeSeats(seatMap, { cap: o.cap as number, lean: o.lean, permissionMode: o.permissionMode, from, dispatched, readOnly, web, limits, ...(own.pair ? { reads: READS } : {}) }),
   }
 }
 
@@ -1589,7 +1624,7 @@ async function stopCommand(argv: string[]): Promise<number> {
 }
 
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
-export { branchCommand, briefCommand, continueCommand, reviewCommand, runCommand, waveCommand }
+export { branchCommand, briefCommand, continueCommand, pairCommand, reviewCommand, runCommand, waveCommand }
 async function main(): Promise<void> {
   try {
     const [command, ...rest] = process.argv.slice(2)
@@ -1598,6 +1633,7 @@ async function main(): Promise<void> {
     else if (command === 'wave') process.exitCode = await waveCommand(rest)
     else if (command === 'review') process.exitCode = await reviewCommand(rest)
     else if (command === 'brief') process.exitCode = await briefCommand(rest)
+    else if (command === 'pair') process.exitCode = await pairCommand(rest)
     else if (command === 'branch') process.exitCode = await branchCommand(rest)
     else if (command === 'seats') process.exitCode = await seatsCommand(rest)
     else if (command === 'clear') process.exitCode = await clearCommand(rest)
@@ -1607,7 +1643,8 @@ async function main(): Promise<void> {
     else if (command === 'folder') process.exitCode = folderCommand(rest, { print, err })
     else if (command === 'outgoing') process.exitCode = outgoingCommand(rest, dataDir(), print)
     else throw new Error(`${USAGE}
-       ${BRIEF_USAGE.replace('usage: ', '')}`)
+       ${BRIEF_USAGE.replace('usage: ', '')}
+       ${PAIR_USAGE.replace('usage: ', '')}`)
   } catch (e) {
     err(e instanceof Error ? e.message : String(e))
     process.exitCode = 2

@@ -9,13 +9,16 @@ import path from 'node:path'
 import { resultsOf } from '../src/continue.ts'
 import { JOURNAL_FILE, readJournal } from '../src/journal.ts'
 import type { Line } from '../src/journal.ts'
+import { seams } from '../src/main.ts'
 import { PAIR_SCRIPT, pairArgs, pairSeatMap } from '../src/pair.ts'
 import type { Answer, PairArgs } from '../src/pair.ts'
 import { pairSteps } from '../src/pairsteps.ts'
 import { run } from '../src/runtime.ts'
 import type { RunEnd, RunSpec } from '../src/runtime.ts'
+import type { runProcess } from '../src/seats/proc.ts'
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
 import type { Vendor } from '../src/seats/vendors.ts'
+import type { Look } from '../src/show.ts'
 import { guard, limits, sh, tmp } from './helpers.ts'
 
 // Node would take a test run inside this one for a part of it.
@@ -113,7 +116,7 @@ export function players(plays: Record<string, Play> = {}): { seats: Record<strin
     name,
     async run(req) {
       calls.push({ ...req, vendor: name })
-      const all = { ...WELL, ...plays }
+      const all: Record<string, Play | undefined> = { ...WELL, ...plays }
       const play = all[req.label] ?? all[req.label.replace(/-r?\d+$/, '')]
       if (!play) throw new Error(`nobody says what "${req.label}" does`)
       const act = play(req, calls.filter((c) => c.label === req.label).length)
@@ -157,3 +160,28 @@ const clean = (dir: string): string => sh(dir, 'status', '--porcelain')
 export const keptClean = (r: Ran): void => assert.deepEqual([clean(r.w.dir), fs.existsSync(r.args.folder) ? clean(r.args.folder) : ''], ['', ''])
 export const headIn = (dir: string): string => sh(dir, 'rev-parse', 'HEAD')
 export const labels = (r: Ran): string[] => r.calls.map((c) => c.label)
+
+// ---------- the same by the commands ----------
+// A person at a terminal: the contract in a file, and stand-ins in the place of what the command finds on this
+// machine. `plays` may be changed between two commands.
+export function desk(o: { w?: World; plays?: Record<string, Play> } = {}) {
+  const w = o.w ?? world()
+  const contract = path.join(tmp('engine-contract-'), 'contract.md')
+  fs.writeFileSync(contract, CONTRACT)
+  const plays: Record<string, Play> = { ...o.plays }
+  const { seats, calls } = players(plays)
+  const [out, err]: [string[], string[]] = [[], []]
+  process.env.CENTIMANUS_DATA = w.data
+  process.env.CODEX_HOME = tmp('engine-codexhome-')
+  const proc: typeof runProcess = async (_bin, args) => ({ started: true, timedOut: false, ms: 1, code: 0, stdout: args[0] === 'auth' ? '{"loggedIn":true}' : '{"type":"result","is_error":false,"result":"ok"}\n', stderr: args[0] === 'login' ? 'Logged in using ChatGPT\n' : '' })
+  Object.assign(seams, {
+    seats, proc, signIn: { env: {}, proc, platform: 'linux' }, cli: (seat: string) => `/bin/${seat}`, codexLimits: () => limits(Date.now(), 10, 10), codexLive: async () => null,
+    say: (l: string) => out.push(l), err: (l: string) => err.push(l),
+  })
+  const look = async (command: (argv: string[]) => Promise<number>, argv: string[]): Promise<Look> => {
+    out.length = 0
+    assert.equal(await command([...argv, '--show']), 0, err.join('\n'))
+    return JSON.parse(out.join('\n')) as Look
+  }
+  return { w, contract, plays, calls, out, err, look, argv: (...more: string[]): string[] => [contract, '--repo', w.dir, '--check', CHECK, '--build', BUILD, '--cap', '9', ...more] }
+}

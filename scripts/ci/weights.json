@@ -37,6 +37,7 @@
     "engine/test/outgoingpush.test.ts": 110,
     "engine/test/outgoingstop.test.ts": 90,
     "engine/test/pair.test.ts": 30,
+    "engine/test/paircommand.test.ts": 15,
     "engine/test/pairfaults.test.ts": 35,
     "engine/test/pairrounds.test.ts": 30,
     "engine/test/preflight.test.ts": 70,

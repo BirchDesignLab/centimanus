@@ -41,7 +41,7 @@ const MOST_MIN = 30
 const FAULT_RUNS = MOST_DEMANDS + 2
 const CHECK_RUNS = 2 + 3 + FAULT_RUNS
 
-export type PairOptions = { text: string; repo: string; check: string; build: string; cap: number; builds: Vendor; checkMin: number; name: string; gate: Gate; rest: string[] }
+export type PairOptions = { text: string; repo: string; check: string; build: string; cap: number; builds: Vendor; checkMin: number; name: string; file: string | null; gate: Gate; rest: string[] }
 
 const NOT_TAKEN: Record<string, string> = {
   '--then': 'a pair pushes nothing. Once it is done, "review --then pr" has its branch reviewed and opened',
@@ -96,13 +96,13 @@ export function parsePair(argv: string[], io: BriefIO): PairOptions {
   if (o.name !== undefined && !o.name.trim()) throw new Error('--name is empty')
   const text = o.file === '-' ? io.readStdin() : io.readFile(o.file)
   if (!text.trim()) throw new Error(`the contract is empty: ${o.file === '-' ? 'nothing came on stdin' : o.file}`)
-  return { text, repo: path.resolve(o.repo), check: o.check, build: o.build, cap, builds, checkMin, name: o.name?.trim() ?? nameOf(text), gate: wholeGate(gate), rest }
+  return { text, repo: path.resolve(o.repo), check: o.check, build: o.build, cap, builds, checkMin, name: o.name?.trim() ?? nameOf(text), file: o.file === '-' ? null : path.resolve(o.file), gate: wholeGate(gate), rest }
 }
 
 // ---------- what its run is given ----------
-// `folder`, `made`: the second folder and the branch in it. `repo`: the top of the step's checkout.
+// `folder`, `made`: the second folder and the branch in it. `file`: the contract's, for the review after it.
 export type Answer = { at: string; text: string }
-export type PairArgs = { contract: string; name: string; check: string; build: string; checkMin: number; builds: Vendor; folder: string; made: string; answers?: Answer[] }
+export type PairArgs = { contract: string; name: string; check: string; build: string; checkMin: number; builds: Vendor; folder: string; made: string; file?: string; answers?: Answer[] }
 export const challenger = (builds: Vendor): Vendor => VENDOR_NAMES.find((v) => v !== builds) as Vendor
 
 const there = (p: string): boolean => fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined
@@ -126,7 +126,7 @@ export function placeBeside(o: { repo: string; contract: string }): { folder: st
   }
 }
 
-export const pairArgs = (o: Pick<PairOptions, 'text' | 'name' | 'repo' | 'check' | 'build' | 'checkMin' | 'builds'>): PairArgs => ({ contract: o.text, name: o.name, check: o.check, build: o.build, checkMin: o.checkMin, builds: o.builds, ...placeBeside({ repo: o.repo, contract: o.text }) })
+export const pairArgs = (o: Pick<PairOptions, 'text' | 'name' | 'repo' | 'check' | 'build' | 'checkMin' | 'builds'> & { file?: string | null }): PairArgs => ({ contract: o.text, name: o.name, check: o.check, build: o.build, checkMin: o.checkMin, builds: o.builds, ...placeBeside({ repo: o.repo, contract: o.text }), ...(o.file ? { file: o.file } : {}) })
 
 // Who does what. The two rows are the same jobs whichever vendor has them.
 export const READS = ['reading-check', 'reading-build', 'compare', 'faults']
@@ -152,7 +152,7 @@ export function pairSays(a: PairArgs, goesOn: boolean): string[] {
   return [
     `The engine runs ${none ? 'this command' : 'these two commands'} itself, on your machine, with your rights and no sandbox, on code that the two seats wrote: --check: ${a.check}${none ? '' : ` ; --build: ${a.build}`}`,
     goesOn ? `Each run is ended after ${a.checkMin} minutes` : `At most ${none ? CHECK_RUNS - FAULT_RUNS : CHECK_RUNS} runs of the first${none ? '' : ` and ${FAULT_RUNS} of the second`}, each ended after ${a.checkMin} minutes. Each answer of yours at a stop can add one of the first`,
-    `They get your environment without what looks like a key or a token${taken.length ? `: ${taken.join(', ')}` : ', of which there is none now'}`,
+    `They get your environment without what looks like a key or a token and without the two vendors' own names${taken.length ? `: ${taken.join(', ')}` : ', of which there is none now'}`,
     `${VENDORS[a.builds].name} builds, in a second folder ${goesOn ? 'that is there' : 'that is made'} beside the repository: ${a.folder}, on branch ${a.made}. ${VENDORS[challenger(a.builds)].name} writes the checks. The folder and its branch are not removed`,
     ...(goesOn ? [] : [`Usually ${usual} paid calls, at most ${most} without you. Each answer of yours at a stop can add one, inside the cap`]),
     'Nothing on this machine keeps who builds from reading the checks. They are written while nothing is built, none is ever in its folder while it works, and what its calls opened is looked through. The end says whether an access was seen, and no more than that',
