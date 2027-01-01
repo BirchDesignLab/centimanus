@@ -213,6 +213,7 @@ export function whatNow(p: Prior): string[] {
   const failed = p.failed > 0 ? [`${p.failed} call(s) failed in it; going on makes only those again: ${go}`] : []
   if (p.how !== 'returned') {
     if (p.how === 'capped') return [`it ended at its cap of ${p.cap} paid attempt(s). To go on with more: ${go} --cap <n>`]
+    if (p.reason) return [`it ended ${p.how}: ${p.reason}`, `to go on from where it was: ${go}`]
     return [`it ended ${p.how}. To go on from where it was: ${go}`]
   }
   const out = p.outcome

@@ -206,7 +206,7 @@ function holdOf(n: Need, program: Program, facts: Facts, byId: Map<string, Step>
 type Verdict =
   | { is: 'none' }
   | { is: 'running'; runId: string }
-  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; isReview?: true; review?: Review; before?: Before }
+  | { is: 'stopped'; runId: string; how: string; asks: string[]; died: boolean; returned: boolean; next: string | null; stopPoint: string | null; why?: string; isReview?: true; review?: Review; before?: Before }
   | { is: 'finished'; runId: string; toReview?: string }
   // ended: the run's id, when it surely ended and only what it came to is not known.
   | { is: 'unknown'; why: string; ended?: string }
@@ -289,7 +289,7 @@ function verdictOf(runs: Known<Run[]> | undefined): Verdict {
   if (!run.stopPoint.known) return { is: 'unknown', why: `run ${id}: where it stopped is not known: ${run.stopPoint.why}` }
   const next = run.next.value
   const stopPoint = run.stopPoint.value
-  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false, returned: false, next, stopPoint, ...isReview }
+  if (how !== 'returned') return { is: 'stopped', runId: id, how, asks: run.asks.known ? run.asks.value : [], died: false, returned: false, next, stopPoint, ...(run.why === undefined ? {} : { why: run.why }), ...isReview }
   if (notApproved(next)) return { is: 'stopped', runId: id, how: 'stopped', asks: [], died: false, returned: true, next, stopPoint, ...isReview, review: reasonIn(run) }
   if (!run.what.known) return { is: 'unknown', why: `run ${id}: what it came to is not known: ${run.what.why}`, ended: id }
   const what = run.what.value
@@ -346,7 +346,7 @@ function ownState(step: Step, program: Program, facts: Facts): StepState | undef
   }
   if (verdict.is === 'unknown') return NK(step.id, [verdict.why], false, verdict.ended)
   if (verdict.is === 'stopped') {
-    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
+    const reason = verdict.died ? `run ${verdict.runId} died without finishing` : `run ${verdict.runId} ended without finishing (${verdict.how})${verdict.why === undefined ? '' : `: ${verdict.why}`}${verdict.review ? `: not approved, ${verdict.review.why}` : ''}${verdict.asks.length > 0 ? ` and asks ${verdict.asks.length} question${verdict.asks.length === 1 ? '' : 's'}` : ''}`
     return { kind: 'stopped', step: step.id, runId: verdict.runId, how: verdict.how, asks: verdict.asks, died: verdict.died, returned: verdict.returned, next: verdict.next, stopPoint: verdict.stopPoint, ...(verdict.isReview ? { isReview: true } : {}), ...(verdict.review ? { review: verdict.review } : {}), ...(verdict.before ? { before: verdict.before } : {}), reason }
   }
   if (verdict.is === 'finished') {

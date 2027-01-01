@@ -1010,6 +1010,67 @@ test('the changed call of a web brief is shown with the tools it gets: the reade
   assert.doesNotMatch(v.text(), /if it is the reader/)
 })
 
+test('the changed call of a read-only brief that goes to Claude reads only: no Bash in what is shown, and it is told so', async () => {
+  const w = world(() => ({ output: 'looked\nLEFT: nothing' }), () => ({ output: 'looked\nLEFT: nothing' }))
+  const f = await briefRun(w, '--read-only')
+  const argv = [f.id, '--at', '1', '--on', 'claude', '--cap', '2']
+  assert.equal(await branchCommand(argv), 0, why(w))
+  assert.match(w.text(), /^ +now claude sonnet\/high, permission mode auto, tools Read,Glob,Grep, lean context$/m)
+  assert.equal(await branchCommand([...argv, '--go']), 0, why(w))
+  assert.equal(w.claude.calls[0]?.writable, false)
+  assert.match(w.claude.calls[0]?.prompt ?? '', /Engine note: this call is read-only/)
+})
+
+// ---------- a run that may go to its fallbacks ----------
+for (const [on, other] of [['claude', 'codex'], ['codex', 'claude']] as const) test(`a brief --on ${on} --fallback is branched at its first call and at a later one: the look, and --go`, async () => {
+  const w = world(() => ({ output: 'found\nLEFT: nothing' }), () => ({ output: 'found\nLEFT: nothing' }))
+  const look = async (...more: string[]): Promise<string> => {
+    w.quiet()
+    assert.equal(await branchCommand([one, '--cap', '3', ...more]), 0, why(w))
+    return w.text()
+  }
+  assert.equal(await briefCommand(['b.md', '--repo', w.r.dir, '--cap', '3', '--on', on, '--web', '--read-only', '--fallback']), 0, why(w))
+  const one = ran(w).id
+  const mine = w[on]
+  assert.deepEqual(labelsOf(mine), ['reader'])
+  // A web brief that may write has a second call.
+  w.quiet()
+  assert.equal(await briefCommand(['b.md', '--repo', w.r.dir, '--cap', '3', '--on', on, '--web', '--fallback']), 0, why(w))
+  const two = ran(w).id
+  const was = paid(w)
+
+  assert.match(await look('--at', '1', '--effort', 'low'), /^answered from its journal, free: 0 calls$/m)
+  w.quiet()
+  assert.equal(await branchCommand([two, '--at', 'implementer', '--on', other, '--cap', '3']), 0, why(w))
+  assert.match(w.text(), /^answered from its journal, free: 1 call/m)
+  assert.match(w.text(), new RegExp(`the changed call \\w{8}: ${other} .*it never goes to a fallback`))
+  assert.match(w.text(), /^(with the fallback, when|if \w+ has no room later in the run, the other calls go to the fallback)/m, 'the calls after it may still go over')
+  assert.equal(paid(w), was)
+
+  const before = w[other].calls.length
+  await look('--at', '1', '--effort', 'low', '--go')
+  assert.equal(paid(w), was + 1)
+  w.quiet()
+  assert.equal(await branchCommand([two, '--at', 'implementer', '--on', other, '--cap', '3', '--go']), 0, why(w))
+  assert.equal(w[other].calls.length, before + 1, 'the one before it is answered from the journal')
+})
+
+test('a run by a map with a fallback each way, and rules inside them, is branched at its first call and at a later one', async () => {
+  const w = quietWorld()
+  const codex = { seat: 'codex', model: 'gpt-x', effort: 'high' }
+  const claude = { seat: 'claude', model: 'opus', effort: 'high' }
+  for (const seatMap of [{ default: claude, claude: { fallback: { ...codex, rules: { 'b*': { ...codex, effort: 'low' } } } } }, { default: codex, codex: { fallback: { ...claude, rules: { 'b*': { ...claude, model: 'haiku' } } } } }] as SeatMap[]) {
+    const f = await firstOf(w, fixture('labels.js'), { labels: ['a', 'b'] }, { seatMap, launch: { fallbacks: 'all' } })
+    for (const at of ['a', 'b']) for (const go of [[], ['--go']]) {
+      w.quiet()
+      const was = paid(w)
+      assert.equal(await branchCommand([f.id, '--at', at, '--effort', 'medium', '--cap', '5', ...go]), 0, why(w))
+      assert.match(w.text(), /^with the fallback, when |^if \w+ has no room later in the run, the other calls go to the fallback/m)
+      assert.equal(paid(w) - was, go.length ? (at === 'a' ? 3 : 2) : 0)
+    }
+  }
+})
+
 // ---------- refusals of the command, each with nothing made ----------
 // A run of labels.js, and the command that would branch it at its first call, on Codex.
 const atA = async (w: World, o: Partial<RunSpec> = {}) => {

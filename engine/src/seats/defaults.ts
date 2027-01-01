@@ -23,13 +23,14 @@
 // round to its escalated fixer under the same label, so on Claude those rounds keep the kit's choice.
 // With 'codex-only' they are Codex's, and pinned as the first two are.
 //
-// Codex's fallback, Claude Opus high, is in the map only when the paid-run ask named it (--fallback):
-// without it, a run where Codex has no room, or figures too old, stops at precondition (decision 21).
+// A fallback is in the map only when the paid-run ask named it (--fallback), one for each vendor that has a seat
+// there: Codex's seats go to Claude Opus high, and Claude's to Codex's, each by its role (#102). Without it, a
+// run where a vendor has no room, or Codex figures too old, stops at precondition (decision 21).
 
 import { KIT_SCRIPTS } from '../kit.ts'
 import type { SeatMap, SeatRule } from '../runtime.ts'
 import { CLAUDE_FALLBACK, CODEX_MODEL, CODEX_SEAT } from './tiers.ts'
-import { VENDORS } from './vendors.ts'
+import { VENDORS, VENDOR_NAMES } from './vendors.ts'
 
 export { KIT_SCRIPTS, CODEX_MODEL }
 
@@ -62,10 +63,12 @@ export const KIT_FALLBACK: SeatRule = CLAUDE_FALLBACK
 const MAPS: Record<Builds, SeatMap> = { claude: KIT_SEATS, 'claude-only': KIT_SEATS_CLAUDE_ONLY, codex: KIT_SEATS_CODEX_BUILDS, 'codex-only': KIT_SEATS_CODEX_ONLY }
 
 // The default for a kit script, known by kitName (kit.ts) from where it is installed, with the
-// fallback when it was asked for, and Codex's builds when they were. Null for a script the default
+// fallbacks when they were asked for, and Codex's builds when they were. Null for a script the default
 // does not describe.
 export function kitSeats(name: string | null | undefined, o: { fallback?: boolean; builds?: Builds } = {}): SeatMap | null {
   if (!name || !KIT_SCRIPTS.includes(name)) return null
   const base = MAPS[o.builds ?? DEFAULT_BUILDS]
-  return o.fallback ? { ...base, codex: { ...base.codex, fallback: KIT_FALLBACK } } : base
+  if (!o.fallback) return base
+  const seated = [base.default, ...Object.values(base.rules ?? {})].map((r) => r?.seat)
+  return { ...base, ...Object.fromEntries(VENDOR_NAMES.filter((v) => seated.includes(v)).map((v) => [v, { ...base[v], fallback: VENDORS[v].models.fallback.kit }])) }
 }

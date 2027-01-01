@@ -128,6 +128,15 @@ export function worktreeNote(messageFile: string, label = ''): string {
   ].join('\n')
 }
 
+// Said to a read-only seat that can run no command. The key of its call is made from the script's own prompt, so
+// one that a run made before this was said is still answered from its journal.
+export const READ_ONLY_NOTE = [
+  '',
+  '---',
+  'Engine note: this call is read-only. You can read and search files; you cannot run a command, so no `git` and no test, and you cannot change a file.',
+  'Where the brief asks for something that needs one, do the rest, and say in your `LEFT:` line what you could not do and why.',
+].join('\n')
+
 export const headOf = (cwd: string, ask: typeof git = git): string | null => {
   const r = ask(cwd, ['rev-parse', 'HEAD'])
   return r.ok && r.out ? r.out : null

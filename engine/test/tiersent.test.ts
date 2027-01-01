@@ -27,13 +27,21 @@ type Call = { label: string } & Ask
 const ASKS = path.join(tmp('engine-asks-'), 'asks.js')
 fs.writeFileSync(ASKS, "export const meta = {\n  name: 'asks',\n}\nconst out = []\nfor (const [i, a] of args.asks.entries()) out.push(await agent(`<${i}>`, a))\nreturn out\n")
 
-// Each call as its program was started: "codex gpt-6-luna/low", "claude haiku" with no effort.
-async function started(seatMap: SeatMap, asks: Call[]): Promise<string[]> {
+// Each vendor's refusal for usage, as its program says it.
+const REFUSES = {
+  claude: [{ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }, { type: 'result', is_error: true, result: 'refused' }],
+  codex: [{ type: 'turn.failed', error: { message: "You've hit your usage limit." } }],
+}
+
+// Each call as its program was last started: "codex gpt-6-luna/low", "claude haiku" with no effort. `refuses`: a
+// vendor that refuses every call for usage.
+async function started(seatMap: SeatMap, asks: Call[], refuses?: 'claude' | 'codex'): Promise<string[]> {
   const got: string[] = []
   const proc: typeof runProcess = async (bin, args, p) => {
     const after = (flag: string): string | undefined => (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined)
     const effort = bin === 'claude' ? after('--effort') : /model_reasoning_effort="(\w+)"/.exec(args.join(' '))?.[1]
     got[Number(/<(\d+)>/.exec(p.input)?.[1])] = `${bin} ${after(bin === 'claude' ? '--model' : '-m') ?? '(none)'}${effort ? `/${effort}` : ''}`
+    if (bin === refuses) return { code: 1, stdout: REFUSES[refuses].map((e) => `${JSON.stringify(e)}\n`).join(''), stderr: '', timedOut: false, started: true, ms: 1 }
     if (bin === 'codex') fs.writeFileSync(after('-o') as string, 'ok')
     return { code: 0, stdout: bin === 'codex' ? '' : `${JSON.stringify({ type: 'result', result: 'ok' })}\n`, stderr: '', timedOut: false, started: true, ms: 1 }
   }
@@ -135,6 +143,21 @@ for (const [what, script, args, table] of LAUNCHES) test(`every role is sent, an
         assert.ok(text.startsWith(`${sent[n]} (the kit's`) || text.startsWith(`${sent[n]}, `), `${builds}, ${c.role} ${c.label}: sent ${sent[n]}, shown ${line}`)
       }
     }
+  }
+})
+
+// With --fallback, by the table too. Where Claude refuses, all it had is sent what --builds codex-only sends, and
+// Codex's own stays; where Codex refuses, what it had is sent to Claude Opus high, and Claude's own stays.
+for (const [what, script, args, table] of LAUNCHES) test(`every role is sent what the table says once a vendor has refused, either way round, with every --builds: ${what}`, async () => {
+  const parts = kitDispatch(script, `${KIT}/${script}.js`, args) as Dispatched
+  const calls = parts.flatMap((p, part) => p.roles.flatMap(({ role, labels, ...ask }) => labels.map((label) => ({ part, role, label, ask }))))
+  for (const refuses of ['claude', 'codex'] as const) for (const [i, builds] of BUILDS.entries()) {
+    const { map } = seatsFor(script, null, true, builds)
+    if (!map[refuses]?.fallback) continue
+    const sent = await started(map, calls.map(({ label, ask }) => ({ label, ...ask })), refuses)
+    const over = (by: string[]): string | undefined => (!by[i]?.startsWith(refuses) ? by[i] : refuses === 'claude' ? by[3] : 'claude opus/high')
+    const want = table.flatMap((rows, part) => rows.flatMap(([role, labels, ...by]) => labels.split(' ').map((label) => `${part} ${role} ${label}: ${over(by)}`)))
+    assert.deepEqual(calls.map((c, n) => `${c.part} ${c.role} ${c.label}: ${sent[n]}`).sort(), want.sort(), `${builds}, ${refuses} refuses`)
   }
 })
 

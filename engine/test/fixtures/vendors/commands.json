@@ -20,7 +20,7 @@
    "nothing was changed"
   ],
   "programs": [
-   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
    "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
   ]
  },
@@ -49,7 +49,7 @@
    "nothing was changed"
   ],
   "programs": [
-   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
    "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep,WebFetch,WebSearch --permission-mode auto --session-id <session>",
    "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
   ]
@@ -120,8 +120,8 @@
    "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
    "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
    "  every label: codex gpt-6.3-astra/high, sandbox read-only, no web search, lean context",
-   "with the fallback, when Codex has no room or its figures are too old: same-vendor checks",
-   "  every label: claude opus/high, permission mode auto, tools Bash,Read,Glob,Grep, lean context",
+   "with the fallback, when Codex has no room or its figures are too old at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks",
+   "  every label: claude opus/high, permission mode auto, tools Read,Glob,Grep, lean context",
    "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (the call named no windows): the old figures stand",
    "Codex has no room (Codex's five-hour window is at 95 percent, over 90 (limit 90, from the default; to change it: npm run engine -- room --set codex.five-hour=96)): its seats go to the fallback for the whole run, so the checks are same-vendor",
    "> reviewer  [claude opus/high]",
@@ -133,8 +133,8 @@
    "read-only: nothing was changed"
   ],
   "programs": [
-   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>",
-   "/bin/claude -p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Glob,Grep --permission-mode auto --session-id <session>"
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>"
   ]
  },
  "codex, no room, looked at": {
@@ -210,5 +210,64 @@
    }
   ],
   "programs": []
+ },
+ "claude, writable, refused and a fallback": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "  every label: claude sonnet/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context",
+   "with the fallback, when Claude has no room at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks",
+   "  every label: codex gpt-6.3-astra/high, sandbox workspace-write, no web search, lean context",
+   "Claude's figures: nothing was known of them; a Haiku ping to bring them up to date failed (refused): the old figures stand",
+   "> implementer  [claude sonnet/high]",
+   "  Claude refused \"implementer\" for usage: its seats go to the fallback (codex gpt-6.3-astra/high) for the rest of the run, so its checks may be same-vendor from here",
+   "  implementer: no commit made for the seat: nothing was changed",
+   "< implementer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 2)",
+   "Claude used: 1 call; fresh in 0, cache read 0, out 0 (1 call(s) reported none); window points not known (0 readings of its windows)",
+   "Codex used: 1 call; fresh in 3, cache read 2, out 1; window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "nothing was changed"
+  ],
+  "programs": [
+   "/bin/claude -p --model haiku --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Read,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/claude -p --model sonnet --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>",
+   "/bin/codex exec -m gpt-6.3-astra -c model_reasoning_effort=\"high\" -c approval_policy=\"never\" -c web_search=\"disabled\" --ignore-user-config --disable plugins --disable apps --disable multi_agent --disable computer_use --disable browser_use -c windows.sandbox=\"elevated\" --sandbox workspace-write -C <repo> --color never --skip-git-repo-check --json -o <repo>/sandbox/engine/<run id>/agents/01-implementer/last.json -"
+  ]
+ },
+ "codex, writable, refused and a fallback": {
+  "exit": 0,
+  "said": [
+   "run <run id>",
+   "run folder: <repo>/sandbox/engine/<run id>",
+   "repo: <repo>",
+   "brief: the brief",
+   "seats: the brief's own seat map; cap: 3 paid attempts",
+   "limits in force: Claude five-hour 90 (default), weekly 90 (default); Codex five-hour 90 (default), weekly 90 (default); change one: npm run engine -- room --set <claude|codex>.<five-hour|weekly>=<n>",
+   "with Codex, when it has room (five-hour window at or below 90 percent, weekly at or below 90 percent, figures at most 6 hours old):",
+   "  every label: codex gpt-6.3-astra/high, sandbox workspace-write, no web search, lean context",
+   "with the fallback, when Codex has no room or its figures are too old at the start, or later has none until past the longest wait or refuses a call for usage: same-vendor checks",
+   "  every label: claude opus/high, permission mode auto, tools Bash,Read,Edit,Write,Glob,Grep, lean context",
+   "> implementer  [codex gpt-6.3-astra/high]",
+   "  Codex refused \"implementer\" for usage: its seats go to the fallback (claude opus/high) for the rest of the run, so its checks may be same-vendor from here",
+   "  implementer: no commit made for the seat: nothing was changed",
+   "< implementer  ok  <n>s  in 3 / cache write 0 / out 1 (cache read 0)",
+   "Claude used: 1 call; fresh in 3, cache read 0, out 1; window points not known (0 readings of its windows)",
+   "Codex used: 1 call; fresh in 0, cache read 0, out 0 (1 call(s) reported none); window points not known (0 readings of its windows)",
+   "",
+   "the script returned: \"done\"",
+   "full result: <repo>/sandbox/engine/<run id>/result.json",
+   "nothing was changed"
+  ],
+  "programs": [
+   "/bin/codex exec -m gpt-6.3-astra -c model_reasoning_effort=\"high\" -c approval_policy=\"never\" -c web_search=\"disabled\" --ignore-user-config --disable plugins --disable apps --disable multi_agent --disable computer_use --disable browser_use -c windows.sandbox=\"elevated\" --sandbox workspace-write -C <repo> --color never --skip-git-repo-check --json -o <repo>/sandbox/engine/<run id>/agents/01-implementer/last.json -",
+   "/bin/claude -p --model opus --effort high --output-format stream-json --verbose --setting-sources project --strict-mcp-config --disable-slash-commands --exclude-dynamic-system-prompt-sections --tools Bash,Read,Edit,Write,Glob,Grep --permission-mode auto --session-id <session>"
+  ]
  }
 }

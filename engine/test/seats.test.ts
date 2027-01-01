@@ -119,7 +119,11 @@ test('the Claude seat: lean by default, the prompt never in the arguments, no ef
   const haiku = claudeArgs(req({ model: 'haiku', effort: 'high' }), { lean: false, permissionMode: 'plan' }, 's')
   assert.ok(!haiku.includes('--effort') && !haiku.includes('--strict-mcp-config'))
   assert.equal(haiku[haiku.indexOf('--permission-mode') + 1], 'plan')
-  assert.equal(claudeArgs(req({ writable: false }), {}, 's').at(claudeArgs(req({ writable: false }), {}, 's').indexOf('--tools') + 1), 'Bash,Read,Glob,Grep')
+  assert.equal(claudeArgs(req({ writable: false }), {}, 's').at(claudeArgs(req({ writable: false }), {}, 's').indexOf('--tools') + 1), 'Read,Glob,Grep')
+  // --tools says nothing of a tool server's, so a read-only seat is given none of the person's, whatever the context.
+  for (const lean of [true, false]) assert.equal(claudeArgs(req({ writable: false }), { lean }, 's').filter((x) => x === '--strict-mcp-config').length, 1, String(lean))
+  assert.ok(!claudeArgs(req({ writable: false }), { lean: false }, 's').includes('--setting-sources'), 'and the rest of its context stays')
+  assert.ok(!claudeArgs(req({ writable: false, web: true }), { lean: false }, 's').includes('--strict-mcp-config'), 'the reader with the web has what it had')
 })
 
 test("the Claude seat's result: the answer, usage across models, and refused commands counted", () => {
