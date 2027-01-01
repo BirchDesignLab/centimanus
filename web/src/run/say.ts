@@ -126,7 +126,7 @@ const ENGINE_ENDED: Record<string, string> = {
 
 // The first line of the reason the engine gave, cut at 200 characters, with one full stop at its end.
 function reasonLine(why: string): string {
-  const first = why.split('\n').map((l) => l.trim()).find((l) => l) ?? ''
+  const first = (why.split(/\r\n|\r|\n/)[0] ?? '').trim()
   let cut = first.slice(0, 200)
   while (cut.endsWith('.') || cut.endsWith(' ')) cut = cut.slice(0, -1)
   return cut
@@ -136,9 +136,9 @@ function endedLine(r: Run): string {
   if (r.source === 'engine' && r.how !== null) {
     if (r.how === 'interrupted' && r.endedWhy) {
       const why = reasonLine(r.endedWhy)
-      if (why) return `The engine ended the run: ${why}.`
+      return why ? `The engine ended the run: ${why}.` : 'The engine ended the run.'
     }
-    if (ENGINE_ENDED[r.how]) return ENGINE_ENDED[r.how]!
+    if (Object.hasOwn(ENGINE_ENDED, r.how)) return ENGINE_ENDED[r.how]!
     return 'The run ended in a way this inbox does not know.'
   }
   if (r.status === 'killed') return 'The run was killed.'

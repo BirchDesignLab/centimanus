@@ -227,7 +227,7 @@ test('every way the engine says a run ended has its own words, with and without 
   assert.equal(said('interrupted', 'the machine went to sleep'), 'The engine ended the run: the machine went to sleep.')
   assert.equal(said('interrupted', 'it stopped.'), 'The engine ended the run: it stopped.')
   assert.equal(said('interrupted', 'first line\nsecond line'), 'The engine ended the run: first line.')
-  assert.equal(said('interrupted', '\nfirst after a blank\nsecond'), 'The engine ended the run: first after a blank.')
+  assert.equal(said('interrupted', '\nsecond line'), 'The engine ended the run.')
   assert.equal(said('somethingnew'), 'The run ended in a way this inbox does not know.')
 })
 
@@ -282,4 +282,38 @@ test('the readout of an agent that left a process says so, after what it was ref
   assert.equal(parts[parts.indexOf('refused two tool uses') + 1], 'its process may still be running', parts.join(' | '))
   const other = m.agents.find((a) => !a.unended && a.state === 'returned')
   if (other) assert.ok(!readout(m, other)!.parts.includes('its process may still be running'))
+})
+
+test('a name that an object inherits is not a way the engine said a run ended', () => {
+  const said = (how: string) => sayNow(momentOf(endedAs(how, null)))[0]
+  for (const how of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) assert.equal(said(how), 'The run ended in a way this inbox does not know.', how)
+})
+
+test('a reason is its first physical line, across CR, LF and CRLF; one that is only dots stays the engine\'s', () => {
+  const said = (why: string) => sayNow(momentOf(endedAs('interrupted', why)))[0]
+  assert.equal(said('first\rsecond'), 'The engine ended the run: first.')
+  assert.equal(said('first\r\nsecond'), 'The engine ended the run: first.')
+  assert.equal(said('...'), 'The engine ended the run.')
+  assert.equal(said('   '), 'The engine ended the run.')
+  assert.equal(said('\nsecond line'), 'The engine ended the run.')
+})
+
+test('the readout of each agent that left a process says so, with or without refusals, and not for the rest', () => {
+  for (const n of [1, 2]) {
+    const m = momentOf(withUnended(n))
+    const marked = m.agents.filter((a) => a.unended)
+    assert.equal(marked.length, n)
+    for (const a of marked) {
+      const parts = readout(m, a)!.parts
+      assert.ok(parts.includes('its process may still be running'), parts.join(' | '))
+      assert.equal(parts.at(-1), 'its process may still be running', parts.join(' | '))
+    }
+    for (const a of m.agents.filter((x) => !x.unended)) assert.ok(!(readout(m, a)?.parts ?? []).includes('its process may still be running'))
+  }
+  // One that was refused nothing still says it.
+  const m = momentOf(withUnended(2))
+  const bare = m.agents.find((a) => a.unended && !readout(m, a)!.parts.some((p) => p.startsWith('refused')))
+  if (bare) assert.ok(readout(m, bare)!.parts.includes('its process may still be running'))
+  assert.deepEqual(toLookAt(momentOf(withUnended(2))).items.filter((i) => i.includes('process')), ['Two agents left processes that may still be running.'])
+  assert.deepEqual(toLookAt(momentOf(withUnended(1))).items.filter((i) => i.includes('process')), ['One agent left a process that may still be running.'])
 })
