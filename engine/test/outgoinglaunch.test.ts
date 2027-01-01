@@ -6,6 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, test } from 'node:test'
 import { briefCommand, continueCommand, reviewCommand, seams, waveCommand } from '../src/main.ts'
+import { noBase } from '../src/outgoing.ts'
 import { sh, tmp } from './helpers.ts'
 import { NAME, briefOf, builds, calls, idOf, listed, look, without, world } from './outgoing-rig.ts'
 import { setup, text } from './review-rig.ts'
@@ -160,6 +161,48 @@ for (const brief of [true, false]) {
     assert.doesNotMatch(text(s), /refs\/heads\/main/)
   })
 }
+
+test('only the very branch that the pull request goes into is held back, by its whole name: origin\'s default one, or the one that is named', async () => {
+  const s = world()
+  listed(s)
+  sh(s.dir, 'branch', '-q', '-f', 'main')
+  for (const like of ['main-2', 'x/main', 'origin/main', 'mai']) {
+    sh(s.dir, 'checkout', '-q', '-B', like, 'main')
+    assert.deepEqual((await look(s, briefCommand, [...briefOf(s), '--then', 'pr'])).problems, [], like)
+  }
+  sh(s.dir, 'push', '-q', 'origin', 'lane')
+  sh(s.dir, 'fetch', '-q', 'origin')
+  const own = (branch: string, onto?: string) => noBase(s.dir, branch, onto)?.own === true
+  assert.deepEqual([own('main'), own('lane'), own(''), own('lane', 'lane'), own('main', 'lane')], [true, false, false, true, false])
+})
+
+test('a start of the page\'s keeps no listed name of that branch: neither in the refusal at the launch nor in what stops its push', async () => {
+  const s = world()
+  const named = `${NAME.replace(' ', '-')}`
+  listed(s)
+  sh(s.dir, 'push', '-q', 'origin', `main:${named}`)
+  sh(s.dir, 'fetch', '-q', 'origin')
+  sh(s.dir, 'remote', 'set-head', 'origin', named)
+  sh(s.dir, 'branch', '-q', '-f', named)
+  const argv = () => [...briefOf(s), '--then', 'pr', '--run-id-file', path.join(tmp('engine-id-'), 'id')]
+  s.reply = () => {
+    sh(s.dir, 'checkout', '-q', named)
+    return { ...builds(s, 'x'), output: 'done' }
+  }
+  assert.equal(await briefCommand(argv()), 3, text(s))
+  const from = text(s).indexOf('nothing was pushed: ')
+  const kept = text(s).slice(from)
+  assert.match(kept, new RegExp(`^nothing was pushed: ${OWN}`))
+  assert.match(kept, /^ {2}gh pr create --base <the base> --head <the branch>/m)
+  assert.ok(from >= 0 && !kept.toLowerCase().includes(named), kept)
+  // And as it is launched on it.
+  s.said.length = 0
+  assert.equal(await briefCommand(argv()), 1, text(s))
+  const why = text(s).split('\n').filter((l) => l.includes('--then pr would push nothing')).join('\n')
+  assert.match(why, new RegExp(OWN))
+  assert.ok(!why.toLowerCase().includes(named), why)
+  assert.deepEqual([calls(s), s.outward], [1, []])
+})
 
 test('where no branch is known to open a pull request into, the text is looked through all the same, and both are said', async () => {
   const s = world()
