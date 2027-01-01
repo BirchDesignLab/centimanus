@@ -65,7 +65,7 @@ test('the look says who does what, the two commands and how they are run, and wh
     assert.deepEqual([look.problems, look.cap, look.title, look.branch, look.head], [[], 9, 'Slugs', 'step', d.w.head])
     const text = [...look.seats, ...look.notes].join('\n')
     assert.ok(text.includes(`with your rights and no sandbox, on code that the two seats wrote: --check: ${CHECK} ; --build: ${BUILD}`), text)
-    assert.match(text, /At most 19 runs of the first and 14 of the second, each ended after 5 minutes/)
+    assert.match(text, /At most 19 runs of the first and 17 of the second without you, each ended after 5 minutes\. Going on from a stop/)
     assert.match(text, /without what looks like a key or a token and without the two vendors' own names: [^\n]*\bMADE_UP_API_KEY\b/)
     assert.ok(!text.includes('never shown') && !/blind/i.test(text))
     assert.match(text, /Claude builds, in a second folder that is made beside the repository: \S+slugs-build-[0-9a-f]{8}, on branch centimanus\/build-/)

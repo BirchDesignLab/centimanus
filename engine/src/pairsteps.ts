@@ -18,7 +18,7 @@ import type { Line } from './journal.ts'
 import { judge, runCommand } from './judge.ts'
 import type { Check, Judged, Told } from './judge.ts'
 import { runFolderNow } from './keep.ts'
-import { CHECKS_LABEL, READS, cameTo, challenger, checksProblem, cover, isPairScript } from './pair.ts'
+import { CHECKS_LABEL, READS, cameTo, challenger, checksProblem, cover, isPairScript, namesPackages, packagesOnlyIn } from './pair.ts'
 import type { Fault, PairArgs } from './pair.ts'
 import { accountOf } from './pairaccount.ts'
 import type { Ended, Looked } from './pairaccount.ts'
@@ -148,7 +148,7 @@ export function pairSteps(o: StepsOptions): Own {
 
   // The checks are laid into the folder, run there and taken out again, whatever comes of it.
   const judged = async (cwd: string, s: Sealed, checks: Check[], c: StepContext, from = env): Promise<Judged> => {
-    if (cwd === step) take()
+    if (cwd === step && !ours) take()
     let [got, laid]: [Judged | null, boolean] = [null, false]
     try {
       layOut({ ...s, tree: cwd, again: false })
@@ -167,22 +167,28 @@ export function pairSteps(o: StepsOptions): Own {
       }
     }
   }
-  const unknownOf = (j: Judged): string | null => (j.unknown === null ? null : `${j.unknown}${j.tail ? `. The end of what it printed: ${j.tail.slice(-300)}` : ''}`)
+  const printed = (tail: string): string => (tail ? `. The end of what it printed: ${tail}` : '')
+  const unknownOf = (j: Judged): string | null => (j.unknown === null ? null : `${j.unknown}${printed(j.tail.slice(-300))}`)
   const end = (output: Record<string, unknown>, unknown: string | null, unended: number | null): StepEnd => ({ output: { ...output, unknown }, known: unknown === null, ...(unended === null ? {} : { unended: true }) })
 
+  // `unknown`: it could not be run. `built`: it did not pass.
+  type Built = { built: string | null; printed: string; unknown: string | null; unended: number | null }
+  const runBuild = async (cwd: string, c: StepContext): Promise<Built> => {
+    const b = await runCommand(args.build, limits(cwd, c, args.build))
+    return { built: b.why === null && b.exit !== 0 ? `--build ended with ${b.exit}` : null, printed: printed(b.tail), unknown: b.why === null ? null : `--build: ${b.why}`, unended: b.unended }
+  }
   // --build, and then the checks, in the second folder, which is then as it was built. `last`: done first of all
   // once they are over, whatever came of it.
-  type Ran = { told: Told[]; built: string | null; unknown: string | null; unended: number | null }
+  type Ran = Built & { told: Told[] }
   const inBuild = async (s: Sealed, checks: Check[], c: StepContext, counts: string, last?: () => void): Promise<Ran> => {
     let unended: number | null = null
     try {
-      const b = await runCommand(args.build, limits(build, c, args.build))
+      const b = await runBuild(build, c)
       unended = b.unended
-      if (b.why !== null) return { told: [], built: null, unknown: `--build: ${b.why}`, unended }
-      if (b.exit !== 0) return { told: [], built: `--build ended with ${b.exit}`, unknown: null, unended }
+      if (b.unknown !== null || b.built !== null) return { ...b, told: [] }
       const j = await judged(build, s, checks, c, { ...env, NODE_V8_COVERAGE: counts })
       unended = j.unended
-      return { told: j.checks, built: null, unknown: unknownOf(j), unended }
+      return { ...b, told: j.checks, unknown: unknownOf(j), unended }
     } finally {
       try {
         last?.()
@@ -269,12 +275,29 @@ export function pairSteps(o: StepsOptions): Own {
 
     async 'judge the build'(input: { seal: Sealed; checks: Check[]; head: string }, c) {
       if (headOf(step) !== input.head) throw new Error(`the step's branch is not at ${input.head.slice(0, 12)} any more`)
+      take()
       // A file of the build's in the place of a check is not written over. Its name is no secret then.
       const clash = input.seal.files.filter((f) => fs.lstatSync(path.join(step, f.path), { throwIfNoEntry: false })).map((f) => f.path)
-      if (clash.length) return end({ passed: false, told: [], red: clash.map((f) => `${f}: no file with \`pair\` in its name may be made. Give it another name`) }, null, null)
+      if (clash.length) giveBack('left')
+      if (clash.length) return end({ passed: false, told: [], fell: ['a file in the place of a check'], red: clash.map((f) => `${f}: no file with \`pair\` in its name may be made. Give it another name`) }, null, null)
+      // Once for a commit: after that what fails is the build's.
+      const asks = (): string[] => (chain(o).some(({ lines }) => lines.some((l) => l.type === 'step_end' && l.name === 'judge the build' && (l.output as { install?: string } | null)?.install === input.head)) ? [] : ofBuild(baseOf(), input.head).filter(namesPackages))
+      const not = (told: Told[], fell: string[], red: string[]): StepEnd => {
+        const files = asks()
+        if (!files.length) return end({ passed: false, told, fell, red }, null, null)
+        return end({ passed: false, told, fell, red, install: input.head }, `${listed(files)} ${files.length > 1 ? 'were' : 'was'} changed by the build, and ${step} may not have what ${files.length > 1 ? 'they name' : 'it names'}. Install it there and go on: the same commit is judged again, and what fails then is the build's. What does not hold now: ${red.join('; ')}`, null)
+      }
+      if (args.build !== 'none') {
+        const b = await runBuild(step, c)
+        if (b.unended === null && (b.unknown ?? b.built) !== null) giveBack('left')
+        if (b.unknown !== null) return end({ passed: false, told: [], fell: [], red: [] }, `${b.unknown}${b.printed}`, b.unended)
+        if (b.built !== null) return not([], ['--build'], [hideIn(`--build (${args.build})${b.built.slice('--build'.length)}${b.printed}`, step, [])])
+      }
       const j = await judged(step, input.seal, input.checks, c)
       const red = j.checks.filter((t) => t.word !== 'pass').map((t) => `${t.id} ${t.word === 'failed' ? '' : t.word === 'broke' ? 'broke off before its own assertion. ' : 'did not run. '}${t.said && t.word !== 'did not run' ? hideIn(t.said, step, input.seal.files) : ''}`.trim())
-      return end({ passed: j.unknown === null && !red.length, told: j.checks, red }, unknownOf(j), j.unended)
+      const fell = j.checks.filter((t) => t.word !== 'pass').map((t) => t.id)
+      if (j.unknown === null && red.length) return not(j.checks, fell, red)
+      return end({ passed: j.unknown === null, told: j.checks, fell, red }, unknownOf(j), j.unended)
     },
 
     diff(input: { head: string }) {
@@ -284,7 +307,7 @@ export function pairSteps(o: StepsOptions): Own {
     },
 
     // The build as it is, with the checks beside it: each has to pass, before the first fault and after the last.
-    async original(input: { seal: Sealed; checks: Check[]; head: string }, c) {
+    async original(input: { seal: Sealed; checks: Check[]; head: string; when: string }, c) {
       atBuilt(input.head)
       const counts = own('counts')
       const r = await inBuild(input.seal, input.checks, c, counts)
@@ -293,7 +316,10 @@ export function pairSteps(o: StepsOptions): Own {
       const loaded = loadedIn(counts, files).map((f) => path.relative(build, f).split(path.sep).join('/'))
       fs.rmSync(counts, { recursive: true, force: true })
       const off = r.told.filter((t) => t.word !== 'pass')
-      const unknown = r.unknown ?? r.built ?? (off.length ? `${off.map((t) => `${t.id} ${t.word}`).join(', ')}, and it is the build that passed on the step's branch` : null)
+      const failed = r.built !== null ? `${r.built}${r.printed}` : off.length ? off.map((t) => `${t.id} ${t.word}`).join(', ') : null
+      const lacks = packagesOnlyIn(step, build)
+      const differ = input.when !== 'before' ? '' : `. The same passed in ${step}, so the two folders differ${lacks.length ? `: ${lacks.join(' and ')} ${lacks.length > 1 ? 'are' : 'is'} there and not in ${build}. Put ${lacks.length > 1 ? 'them' : 'it'} there and go on` : ''}`
+      const unknown = r.unknown ?? (failed === null ? null : `${failed}${differ}`)
       atBuilt(input.head)
       return end({ told: r.told, loaded, ran }, unknown, r.unended)
     },

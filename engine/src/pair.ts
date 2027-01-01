@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { nameOf } from './brief.ts'
 import type { BriefIO } from './brief.ts'
+import { namedLinks } from './bring.ts'
 import { commandEnv, commandProblem } from './judge.ts'
 import type { Told } from './judge.ts'
 import { git, realOf } from './paths.ts'
@@ -35,10 +36,12 @@ export const callsOf = (build: string): { usual: number; most: number } => (buil
 export const FEWEST = 6
 export const MOST_DEMANDS = 12
 const MOST_MIN = 30
-// The checks are run twice at most on what is there first, three times on the build, and then once for each fault
-// and once before and after them.
-const FAULT_RUNS = MOST_DEMANDS + 2
-const CHECK_RUNS = 2 + 3 + FAULT_RUNS
+// How often each command runs at most in a pair of so many demands that nobody has to answer: the checks twice on what
+// is there first, both on the build and its two rounds of fixing, before the faults, with each, and after them.
+export function runsOf(demands: number, build: string): { check: number; build: number } {
+  const both = 3 + (build === 'none' ? 0 : demands + 2)
+  return { check: 2 + both, build: build === 'none' ? 0 : both }
+}
 
 export type PairOptions = { text: string; repo: string; check: string; build: string; cap: number; builds: Vendor; checkMin: number; name: string; file: string | null; gate: Gate; rest: string[] }
 
@@ -107,6 +110,15 @@ export const challenger = (builds: Vendor): Vendor => VENDOR_NAMES.find((v) => v
 
 const there = (p: string): boolean => fs.lstatSync(p, { throwIfNoEntry: false }) !== undefined
 
+const mainOf = (repo: string): string => realOf(/^worktree (.*)$/m.exec(git(repo, ['worktree', 'list', '--porcelain']).out)?.[1] ?? repo)
+
+// Where a project keeps its packages. Git ignores them, so a new worktree has none.
+const PACKAGES = ['node_modules', '.venv']
+/** Those that one folder has and the other has not. */
+export const packagesOnlyIn = (a: string, b: string): string[] => PACKAGES.filter((d) => there(path.join(a, d)) && !there(path.join(b, d)))
+/** The files that say which packages there are. */
+export const namesPackages = (file: string): boolean => /(?:^|\/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|requirements[^/]*\.txt|pyproject\.toml|poetry\.lock|uv\.lock|Pipfile(?:\.lock)?)$/i.test(file)
+
 // The second folder's place, beside the repository: the same for a look and for its start, since it is made from
 // what the two are of. One whose folder or branch is there is passed over.
 export function placeBeside(o: { repo: string; contract: string }): { folder: string; made: string } {
@@ -116,7 +128,7 @@ export function placeBeside(o: { repo: string; contract: string }): { folder: st
   const head = git(o.repo, ['rev-parse', 'HEAD'])
   if (!head.ok) throw new Error(`${o.repo} has no commit`)
   if (!git(o.repo, ['branch', '--show-current']).out) throw new Error(`no branch is checked out in ${o.repo}, and a pair commits on one`)
-  const main = realOf(/^worktree (.*)$/m.exec(git(o.repo, ['worktree', 'list', '--porcelain']).out)?.[1] ?? o.repo)
+  const main = mainOf(o.repo)
   const beside = path.dirname(main)
   if (git(beside, ['rev-parse', '--git-dir']).ok) throw new Error(`a pair makes a second folder beside the repository, and ${beside} is itself inside one`)
   for (let n = 0; ; n++) {
@@ -144,16 +156,21 @@ export function pairSeatMap(builds: Vendor): SeatMap {
 }
 
 // What a look and a start say of it, beside the seats. The names taken out are of this moment: they are not in the
-// digest, since a start may have others.
-export function pairSays(a: PairArgs, goesOn: boolean): string[] {
+// digest, since a start may have others. `repo`: the step's folder.
+export function pairSays(a: PairArgs, goesOn: boolean, repo: string): string[] {
   const { usual, most } = callsOf(a.build)
   const none = a.build === 'none'
   const taken = commandEnv().taken
+  const runs = runsOf(MOST_DEMANDS, a.build)
+  const main = mainOf(repo)
+  const linked = (d: string): boolean => there(path.join(main, d)) && namedLinks(main, []).some((n) => path.posix.join(n.replaceAll('\\', '/'), '.').replace(/\/$/, '') === d)
+  const lacks = packagesOnlyIn(repo, a.folder).filter((d) => goesOn || (!linked(d) && !git(repo, ['ls-files', '--', d]).out))
   return [
     `The engine runs ${none ? 'this command' : 'these two commands'} itself, on your machine, with your rights and no sandbox, on code that the two seats wrote: --check: ${a.check}${none ? '' : ` ; --build: ${a.build}`}`,
-    goesOn ? `Each run is ended after ${a.checkMin} minutes` : `At most ${none ? CHECK_RUNS - FAULT_RUNS : CHECK_RUNS} runs of the first${none ? '' : ` and ${FAULT_RUNS} of the second`}, each ended after ${a.checkMin} minutes. Each answer of yours at a stop can add one of the first`,
+    goesOn ? `Each run is ended after ${a.checkMin} minutes` : `At most ${runs.check} runs of the first${none ? '' : ` and ${runs.build} of the second`} without you, each ended after ${a.checkMin} minutes. Going on from a stop does again what was not known there, and an answer is one more round: both add to that`,
     `They get your environment without what looks like a key or a token and without the two vendors' own names${taken.length ? `: ${taken.join(', ')}` : ', of which there is none now'}`,
     `${VENDORS[a.builds].name} builds, in a second folder ${goesOn ? 'that is there' : 'that is made'} beside the repository: ${a.folder}, on branch ${a.made}. ${VENDORS[challenger(a.builds)].name} writes the checks. The folder and its branch are not removed`,
+    ...(lacks.length ? [`${lacks.join(' and ')} ${lacks.length > 1 ? 'are' : 'is'} in ${repo} and ${goesOn ? 'not' : 'will not be'} in the second folder, so what needs ${lacks.length > 1 ? 'them' : 'it'} fails there. ${goesOn ? 'Link or install that there first' : 'Name that in worktree.symlinkDirectories in .claude/settings.json of the main checkout and it is linked, or install it there by hand when the pair stops for it'}`] : []),
     ...(goesOn ? [] : [`Usually ${usual} paid calls, at most ${most} without you. Each answer of yours at a stop can add one, inside the cap`]),
     'Nothing on this machine keeps who builds from reading the checks. They are written while nothing is built, none is ever in its folder while it works, and what its calls opened is looked through. The end says whether an access was seen, and no more than that',
     ...(none ? ['With --build none nothing shows that a fault builds, so none is asked for and the pair ends parked'] : []),

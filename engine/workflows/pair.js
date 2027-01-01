@@ -157,15 +157,15 @@ for (let r = 0; ; r++) {
   head = landed.head
   const j = await step('judge the build', { seal, checks, head })
   const unknown = j.failed ?? j.unknown
-  rounds.push({ label, head, left: got.left, asks: got.asks, red: (j.told ?? []).filter((c) => c.word !== 'pass').map((c) => c.id) })
-  if (unknown) return stop('build', { problem: `the checks could not be run on the build: ${unknown}` })
+  rounds.push({ label, head, left: got.left, asks: got.asks, red: j.fell ?? [] })
+  if (unknown) return stop('build', { problem: `whether the build holds is not known: ${unknown}` })
   if (j.passed) break
   const red = part('What does not hold', quoted(j.red))
   let answer
   if (byItself > 0 && !got.asks.length && landed.files.length) byItself -= 1
   else {
     answer = forBuild.shift()
-    if (answer === undefined) return stop('build', { questions: got.asks, problem: `the build is on the branch and does not pass (${landed.files.length ? '' : 'the last round changed nothing; '}${j.red.length} of ${checks.length} checks): ${j.red.join('; ')}`, answer: true })
+    if (answer === undefined) return stop('build', { questions: got.asks, problem: `the build is on the branch and does not pass (${landed.files.length ? '' : 'the last round changed nothing; '}${j.told.length ? `${j.red.length} of ${checks.length} checks` : j.fell.join(', ')}): ${j.red.join('; ')}`, answer: true })
   }
   task = [
     'A piece of work in this folder is built and committed, and was checked by somebody else. Some of it does not hold. Put that right, and keep what holds.',

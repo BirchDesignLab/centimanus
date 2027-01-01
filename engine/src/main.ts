@@ -410,7 +410,7 @@ async function pairCommand(argv: string[]): Promise<number> {
   const o = parseRun([PAIR_SCRIPT, '--cwd', b.repo, '--cap', String(b.cap), ...b.rest])
   const args = pairArgs(b)
   const built: Built = { args, seatMap: pairSeatMap(b.builds) }
-  const own: Own = { gate: b.gate, pass: b.name, name: b.name, pair: true, says: pairSays(args, false) }
+  const own: Own = { gate: b.gate, pass: b.name, name: b.name, pair: true, says: pairSays(args, false, b.repo) }
   if (b.gate.show) return looking(() => show(o, undefined, built, own))
   return readerCode(await launch(o, undefined, built, own))
 }
@@ -822,7 +822,7 @@ function pairGoesOn(before: Prior | { refused: string }, rest: string[], decisio
   if (decisions.length) throw new Error('--decide is not taken by a pair: what it asks is answered with --answer')
   const args = before.args as PairArgs
   const lines = readJournal(fs.readFileSync(path.join(before.runDir, JOURNAL_FILE), 'utf8'))
-  return { pair: true, name: args.name, says: pairSays(args, true), asLeft: () => notAsLeft({ args, cwd: before.cwd, runId: before.runId, lines }) }
+  return { pair: true, name: args.name, says: pairSays(args, true, before.cwd), asLeft: () => notAsLeft({ args, cwd: before.cwd, runId: before.runId, lines }) }
 }
 
 type Ahead = { then: Then | null; asked: Asked; plan: string | null }

@@ -91,7 +91,7 @@ test('a fault that no check catches, and one that does not build, park the pair,
 test('a fault that cannot be put in is not counted, and no command is run for it', async () => {
   const r = await pair({ plays: faults({ find: 'not in there' }, { file: 'README.md' }) })
   assert.deepEqual(plants(r), ['plant F1: not counted: it could not be put in: what it changes is in src/slug.mjs 0 times', 'plant F2: not counted: it could not be put in: README.md is no file that the build changed'])
-  assert.equal(r.of('step_process').length, 2 + 2 * 2)
+  assert.equal(r.of('step_process').length, 3 + 2 * 2)
   assert.equal(r.result.status, 'parked')
 })
 

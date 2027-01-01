@@ -99,7 +99,7 @@ function own(main: string, rel: string, notes: string[]): string | null {
   return fs.readFileSync(path.join(main, rel), 'utf8').replace(/^\uFEFF/, '')
 }
 
-function namedLinks(main: string, notes: string[]): string[] {
+export function namedLinks(main: string, notes: string[]): string[] {
   const all: string[] = []
   for (const file of SETTINGS) {
     try {
