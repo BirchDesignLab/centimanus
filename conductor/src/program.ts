@@ -49,7 +49,7 @@ export type EngineOption = { key: keyof Step; flag: string; kinds: readonly ('wa
 // The engine's own options a step may name, one row each: the step's field, the flag it is printed
 // as, the kinds of step that take it, and the shape of its value. The command builders (main.ts)
 // print them in this order, after the command's own parts; parseStep holds each to its shape.
-// Shape only: which options go together (--then with --read-only, --fallback with a vendor) is the
+// Shape only: which options go together (--then with --read-only, for one) is the
 // engine's to rule at launch, so that rule lives in one place and cannot drift from this copy.
 // Every name says what it does, never which vendor: `on` alone names the vendor, and a step on
 // Claude and the same step on Codex take the same options (the engine maps each to its seat).

@@ -249,15 +249,18 @@ for (const builds of ['claude', 'claude-only', 'codex', 'codex-only'] as const) 
 // ---------- what hangs on whose seat it is ----------
 // A script of one call under one label, whose seat is refused and goes to the other vendor in the middle. The seat
 // that gets it writes a file and, when nobody told it not to, commits.
-async function built(from: 'claude' | 'codex', linked: boolean, label: string, args: Record<string, unknown> = {}): Promise<Ran & { cwd: string; was: string }> {
+// `cannot`: a committer that says it made no commit.
+async function built(from: 'claude' | 'codex', linked: boolean, label: string, args: Record<string, unknown> = {}, cannot = false): Promise<Ran & { cwd: string; was: string }> {
   const r = lane(linked)
   const script = path.join(tmp('engine-script-'), 'one.js')
   fs.writeFileSync(script, `export const meta = {\n  name: 'one',\n}\nreturn await agent('do it', { label: ${JSON.stringify(label)}, model: 'sonnet', effort: 'medium' })\n`)
   const does: Reply = (q) => {
     fs.writeFileSync(path.join(r.dir, 'made.txt'), 'made\n')
     if (/Engine note/.test(q.prompt)) return { output: label.startsWith('committer') ? { committed: true, sha: '', subject: 's', committedFiles: [], ignored: [], failed: [], problem: '' } : { status: 'DONE', head: head(r), commits: [] } }
+    if (cannot) return { output: { committed: false, sha: '', subject: '', committedFiles: [], ignored: [], failed: ['made.txt'], problem: 'a hook said no' } }
     sh(r.dir, 'add', '-A')
     sh(r.dir, 'commit', '-q', '-m', 'by the seat')
+    if (label.startsWith('committer')) return { output: { committed: true, sha: head(r), subject: 'by the seat', committedFiles: ['made.txt'], ignored: [], failed: [], problem: '' } }
     return { output: { status: 'DONE', head: head(r), commits: [{ sha: head(r), subject: 'by the seat' }] } }
   }
   const to = from === 'claude' ? 'codex' : 'claude'
@@ -283,6 +286,21 @@ test("a Claude seat's build work that goes to Codex in a linked worktree is comm
   const plain = await built('claude', false, 'implementer')
   assert.doesNotMatch(plain.codex.calls[0]?.prompt ?? '', /Engine note/)
   assert.deepEqual([plain.of('seat_commit'), sh(plain.cwd, 'log', '-1', '--format=%s')], [[], 'by the seat'])
+})
+
+for (const from of ['claude', 'codex'] as const) test(`a fixer and a committer of ${VENDORS[from].name}'s that go over in a plain checkout: one commit, by the seat that got the work, and none is told where none was made`, async () => {
+  const to = from === 'claude' ? 'codex' : 'claude'
+  for (const [label, args] of [['fixer-r1', {}], ['committer', { commit: 'controller' }]] as const) {
+    const got = await built(from, false, label, args)
+    const result = (got.end as { result: Record<string, unknown> }).result
+    assert.deepEqual(tries(got, label), [from, to], label)
+    for (const seat of [got.claude, got.codex]) assert.doesNotMatch(seat.calls[0]?.prompt ?? '', /Engine note/, label)
+    assert.deepEqual(sh(got.cwd, 'log', '--format=%s', `${got.was}..HEAD`).split('\n'), ['by the seat'], label)
+    assert.deepEqual([result.sha ?? result.head, got.of('seat_commit'), sh(got.cwd, 'status', '--porcelain')], [headOf(got.cwd), [], ''], label)
+  }
+  const none = await built(from, false, 'committer', { commit: 'controller' }, true)
+  assert.deepEqual([(none.end as { result: { committed: boolean; sha: string } }).result.committed, headOf(none.cwd), none.of('seat_commit')], [false, none.was, []])
+  assert.match(sh(none.cwd, 'status', '--porcelain'), /made\.txt/, 'and what was made is still there')
 })
 
 test("a Codex seat's build work that goes to Claude in a linked worktree is Claude's own to commit", async () => {

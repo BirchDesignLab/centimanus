@@ -335,6 +335,21 @@ test('a vendor that did all of a task, and was refused before it could say so, h
   }
 })
 
+for (const [from, to] of [['codex', 'claude'], ['claude', 'codex']] as const) test(`a reviewer that was named, and whose only attempt to build was refused, is not said to have built: ${from}`, async () => {
+  const [a, b] = [VENDORS[from].name, VENDORS[to].name]
+  const s = knownWave(undefined, from)
+  assert.equal(await waveCommand([...s.argv, '--review', from]), 0, text(s).slice(-3000))
+  assert.match(text(s), new RegExp(`the whole branch is reviewed: ${a} reviews, as --review says, and ${b} built all of it in its place$`, 'm'))
+  assert.doesNotMatch(text(s), /^.*(built this branch and reviewed it|built in it too).*$/m)
+  assert.equal(labels(s[from]).at(-1), 'reviewer')
+  // Where it built, that is said as before.
+  const own = knownWave(undefined, from)
+  own.reply = (req) => (/^Review /.test(req.prompt) || req.label === 'implementer' ? undefined : { output: 'fine' })
+  assert.equal(await waveCommand([...own.argv, '--review', from]), 0, text(own).slice(-3000))
+  assert.match(text(own), new RegExp(`the whole branch is reviewed: ${a} reviews, as --review says, and builds here too, so the review is not independent$`, 'm'))
+  assert.match(text(own), new RegExp(`^${a} reviewed this branch and built in it too`, 'm'))
+})
+
 test('a call that waited for room at the other vendor asks the cap once more: what was paid for meanwhile counts', async () => {
   // Claude refuses all three, and Codex has room for one of them at a time: two wait, and the cap is for one.
   const got = await start({

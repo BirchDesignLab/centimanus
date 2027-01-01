@@ -590,7 +590,9 @@ async function afterRun(got: Launched, o: After): Promise<number> {
   const told = builderTold(made)
   if (planned.instead && 'builder' in told && told.builder === planned.by) review = { ...planned, ...planned.instead }
   line = review.line
-  const why = made.by.has(review.by) && review.by !== review.builder ? `${VENDORS[review.by].name} reviews, and it built here too (run ${made.by.get(review.by)?.join(', ')}), so the review is not independent` : review.why
+  const why = made.by.has(review.by) && review.by !== review.builder ? `${VENDORS[review.by].name} reviews, and it built here too (run ${made.by.get(review.by)?.join(', ')}), so the review is not independent`
+    // One that was named though it was to build, and whose seats all went to the other before they built anything.
+    : review.by === review.builder && 'builder' in told && told.builder !== review.by ? `${VENDORS[review.by].name} reviews, as --review says, and ${VENDORS[told.builder].name} built all of it in its place` : review.why
   const a = p.args as Record<string, unknown>
   const branch = String(a.branch ?? place.branch)
   // Asked here too, since a commit that is rewritten is reviewed anew: the first review would be paid for nothing.
@@ -617,7 +619,8 @@ const reviewRun = (o: RunOptions, script: string, cap: number): RunOptions => {
 // one, is asked here once more, whichever command came this way.
 async function afterReview(got: Launched, o: { then: Then | null; place: Place; repo: string; head: string; who: Pick<Who, 'by' | 'builder'> | null; whole: Whole | undefined; line: string; quiet: boolean }): Promise<number> {
   const p = readPrior(dataDir(), got.runId)
-  const own = o.who && (ownWork(buildersOf(dataDir(), o.repo, o.place.base, o.head), o.who.by) ?? (o.who.by === o.who.builder ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
+  const made = buildersOf(dataDir(), o.repo, o.place.base, o.head)
+  const own = o.who && (ownWork(made, o.who.by) ?? (o.who.by === o.who.builder && !('builder' in builderTold(made)) ? `${VENDORS[o.who.by].name} built this branch and reviewed it: the review is not independent` : null))
   if (own) say(own)
   const ok = approvedBy(p)
   const paid = `to review the branch again, which is paid for: ${o.line}`

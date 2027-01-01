@@ -628,10 +628,16 @@ test('a Claude call that named no model is branched with none', async () => {
 // ---------- the whole command, over the real seats ----------
 // Everything between the command line and the program of each vendor, a stand-in here: what is said on the
 // way, and every program that is started, the small call for Claude's figures and the seats' own.
-const COMMANDS: Record<string, { flags: string[]; full?: boolean }> = {
+// `refuses`: every call to that vendor is refused for usage, as its program says it.
+const REFUSES = {
+  claude: [{ type: 'rate_limit_event', rate_limit_info: { status: 'rejected' } }, { type: 'result', is_error: true, result: 'refused' }],
+  codex: [{ type: 'turn.failed', error: { message: "You've hit your usage limit." } }],
+}
+const COMMANDS: Record<string, { flags: string[]; full?: boolean; refuses?: Who }> = {
   'claude, writable': { flags: ['--on', 'claude'] }, 'claude, the web': { flags: ['--on', 'claude', '--web'] },
   'codex, writable': { flags: ['--on', 'codex'] }, 'codex, the web': { flags: ['--on', 'codex', '--web'] },
   'codex, read-only, no room and a fallback': { flags: ['--on', 'codex', '--read-only', '--fallback'], full: true },
+  'claude, writable, refused and a fallback': { flags: ['--on', 'claude', '--fallback'], refuses: 'claude' }, 'codex, writable, refused and a fallback': { flags: ['--on', 'codex', '--fallback'], refuses: 'codex' },
   'codex, no room, looked at': { flags: ['--on', 'codex', '--show'], full: true }, 'claude, looked at': { flags: ['--on', 'claude', '--show'] },
 }
 for (const [name, c] of Object.entries(COMMANDS)) test(`a whole brief, from its command to each program: ${name}`, async () => {
@@ -641,6 +647,7 @@ for (const [name, c] of Object.entries(COMMANDS)) test(`a whole brief, from its 
   const proc: typeof runProcess = async (bin, args, p) => {
     programs.push(`${bin} ${args.join(' ')}`)
     p.onStart?.(1)
+    if (c.refuses && bin === `/bin/${c.refuses}`) return { code: 1, stdout: REFUSES[c.refuses].map((e) => `${JSON.stringify(e)}\n`).join(''), stderr: '', timedOut: false, started: true, ms: 1 }
     const last = args.indexOf('-o')
     if (last > 0) fs.writeFileSync(args[last + 1] as string, 'done')
     const events = last > 0 ? [{ type: 'thread.started', thread_id: 't' }, { type: 'turn.completed', usage: { input_tokens: 5, cached_input_tokens: 2, output_tokens: 1 } }] : [{ type: 'result', result: 'done', total_cost_usd: 0.5, usage: { input_tokens: 3, output_tokens: 1 }, permission_denials: [] }]
