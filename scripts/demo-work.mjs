@@ -128,7 +128,7 @@ const FAILED = ['unit tests', 'lint'].map((name, i) => ({ name, url: `https://gi
 const LOG = "FAIL test/tides.test.ts\n  the evening tide is an hour late after the clocks change\n  expected 18:40, got 19:40\n\n1 failed, 86 passed"
 
 const sha = (n) => n.toString(16).padStart(2, '0').repeat(20)
-const pr = (project, number, branch, state, mergedAt = null) => ({ number, state, headRefName: branch, baseRefName: 'main', mergedAt, url: `https://example.test/${project}/pull/${number}`, headRefOid: sha(number) })
+const pr = (project, number, branch, state, mergedAt = null) => ({ number, state, headRefName: branch, baseRefName: 'main', mergedAt, isCrossRepository: false, url: `https://example.test/${project}/pull/${number}`, headRefOid: sha(number) })
 
 // An engine run as the conductor reads one.
 const run = (runId, over) => ({ runId, ended: known(true), how: known('returned'), what: known('complete'), asks: known([]), ownerAlive: known(false), next: known('nothing'), stopPoint: known(null), ...over })

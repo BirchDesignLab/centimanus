@@ -28,7 +28,7 @@ export const NEXT = '2'.repeat(40)
 export const LATER = AT + 3 * 60 * 60 * 1000
 const project = asked.project
 
-export const pr = (number: number, headRefName: string, headRefOid: string, over: Partial<PullRequest> = {}): PullRequest => ({ number, state: 'OPEN', headRefName, baseRefName: 'main', mergedAt: null, url: `https://example.test/example/lab/pull/${number}`, headRefOid, ...over })
+export const pr = (number: number, headRefName: string, headRefOid: string, over: Partial<PullRequest> = {}): PullRequest => ({ number, state: 'OPEN', headRefName, baseRefName: 'main', mergedAt: null, isCrossRepository: false, url: `https://example.test/example/lab/pull/${number}`, headRefOid, ...over })
 export const merged = { state: 'MERGED', mergedAt: '2026-12-09T10:00:00Z' } as const
 export const hold = pr(1, 'hold', '3'.repeat(40), merged)
 export const engineRun = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true), next: known(null), stopPoint: known(null), ...over })

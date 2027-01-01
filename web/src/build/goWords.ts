@@ -2,7 +2,7 @@
 // clock. What a launch would be is said in the engine's words; what came of one is said as far as it is
 // known, and that nothing was paid for is never said here.
 
-import type { GoLook, GoStartAnswer, GoDecision, GoWhat, RowEngine, RunLeft, WorkLaunch, WorkStep } from '../../../server/src/types.ts'
+import type { GoDest, GoLook, GoStartAnswer, GoDecision, GoStep, GoWhat, RowEngine, RunLeft, WorkLaunch, WorkStep } from '../../../server/src/types.ts'
 import { list } from './words.ts'
 
 export const LONGEST_ANSWER = 8000
@@ -134,14 +134,13 @@ export function stepAsked(step: { project: string; program: string; id: string }
   return { what: { step, ...(fill.on && t.on !== '' ? { on: t.on } : {}), ...(fill.cap && typeof cap === 'number' ? { cap } : {}), ...(fill.push && t.push ? { push: true } : {}), ...(after === null ? {} : { after }) } }
 }
 
-/** Going on with a pull request after it, where that is ticked. */
-export const thenAsked = (asked: Asked, push: boolean): Asked => ('what' in asked && push && 'run' in asked.what ? { what: { ...asked.what, push: true } } : asked)
+/** Going on with a pull request after it, where that is ticked. `of`: the run's step, where the page has it: the look then says which one. */
+export const thenAsked = (asked: Asked, push: boolean, of: GoStep | null = null): Asked => ('what' in asked && push && 'run' in asked.what ? { what: { ...asked.what, push: true, ...(of ? { of } : {}) } } : asked)
 
-type StepName = { project: string; program: string; id: string }
 /** `asks`: who mends it is not known, so the page has asked. */
-export const mendAsked = (step: StepName, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, mend: true } } : t.on === '' ? { not: 'Say who mends it first.' } : { what: { step, mend: true, on: t.on } })
+export const mendAsked = (step: GoStep, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, mend: true } } : t.on === '' ? { not: 'Say who mends it first.' } : { what: { step, mend: true, on: t.on } })
 /** `asks`: the engine could not tell who built, so the page has asked who reviews. */
-export const reviewAsked = (step: StepName, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, review: true } } : t.on === '' ? { not: 'Say who reviews it first.' } : { what: { step, review: true, on: t.on } })
+export const reviewAsked = (step: GoStep, asks: boolean, t: Typed): Asked => (!asks ? { what: { step, review: true } } : t.on === '' ? { not: 'Say who reviews it first.' } : { what: { step, review: true, on: t.on } })
 export const ASKS_WHO = 'The engine cannot tell who built this branch, so it is yours to say who reviews it. Then look again.'
 
 export function answerAsked(run: string, t: Typed): Asked {
@@ -177,29 +176,27 @@ export function decisionsAsked(run: string, items: string[], t: Typed): Asked {
 
 // ---------- the confirm ----------
 
-/** Where a pull request goes that the engine opens, by the build. `pull`: the step's own, where one is open. */
-export type Dest = { base: string; into: string | null; pull: number | null }
 /**
  * That it goes into another branch than the one the step waits for: the engine opens it into origin's default branch.
  * Null where it does not, where nothing is opened, and where origin's default is not known: what the engine says of it
- * in the look is then all there is.
+ * in the look is then all there is. All of it is as the look found it, never as the page was drawn.
  */
-export function elsewhere(then: string | null, dest: Dest | null): string | null {
+export function elsewhere({ then, dest }: GoLook): string | null {
   if (then !== 'pr' || !dest || dest.into === null || dest.into === dest.base) return null
   const { base, into, pull } = dest
-  return pull === null
+  return !pull
     ? `The pull request goes into ${into}, which is origin's default branch, and not into ${base}. This step waits for one that is merged into ${base}, so it still waits after that one.`
-    : `The push updates pull request #${pull} into ${base}, and a second one is opened into ${into}, which is origin's default branch. This step waits for the one into ${base}.`
+    : `The push updates pull request #${pull.number} into ${base}, and a second one is opened into ${into}, which is origin's default branch. This step waits for the one into ${base}.`
 }
 
 /** The button that starts it: the act and the most it may pay for. */
 export const goWords = (look: GoLook, act: string): string => `${act}, at most ${paidCalls(look.cap)}`
 
 // Where the branch goes: to the pull request that is open, or to a new one. Undefined: whether one is open is not known.
-export const pushed = (then: string, pull: number | null | undefined): string => (pull ? `pushed to pull request #${pull}` : then !== 'pr' ? 'pushed' : `pushed and a pull request is opened${pull === undefined ? ' if it has none' : ''}`)
+export const pushed = (then: string, pull: GoDest['pull']): string => (pull ? `pushed to pull request #${pull.number}` : then !== 'pr' ? 'pushed' : `pushed and a pull request is opened${pull === undefined ? ' if it has none' : ''}`)
 
-/** What would be started, a name and its lines. `pull`: the step's pull request that is open, or null; left out where it is not known. */
-export function lookRows(look: GoLook, pull?: number | null): [string, string[]][] {
+/** What would be started, a name and its lines. */
+export function lookRows(look: GoLook): [string, string[]][] {
   const rows: [string, string[]][] = [
     ['Folder', [look.repo, ...(look.folder ? [look.folder.made ? `Made now${look.folder.from ? `, from ${look.folder.from}` : ''}. It stays if you do not start.` : 'It was there already.'] : [])]],
     ['Branch', [`${look.branch ?? 'none'} at ${look.head?.slice(0, 12) ?? 'no commit'}`]],
@@ -207,7 +204,7 @@ export function lookRows(look: GoLook, pull?: number | null): [string, string[]]
     ['At most', [paidCalls(look.cap)]],
   ]
   if (look.follows) rows.push(['Goes on from', [`${look.follows.run}. Of its calls at most ${look.follows.answered} ${look.follows.answered === 1 ? 'is' : 'are'} answered from it and not made again`]])
-  rows.push(['Then', [look.then === null ? 'Nothing is pushed' : look.then === 'pr' || look.then === 'push' ? `When it is complete, its branch is ${pushed(look.then, pull)}` : look.then]])
+  rows.push(['Then', [look.then === null ? 'Nothing is pushed' : look.then === 'pr' || look.then === 'push' ? `When it is complete, its branch is ${pushed(look.then, look.dest?.pull)}` : look.then]])
   if (look.wait) rows.push(['Waits', ['It starts also when a window has no room, and waits for it']])
   if (look.notes.length > 0) rows.push(['Notes', look.notes])
   if (look.notChecked.length > 0) rows.push(['Not checked yet', look.notChecked])

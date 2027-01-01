@@ -120,7 +120,8 @@
         "state": "MERGED",
         "base": "main",
         "head": "3333333333333333333333333333333333333333",
-        "mergedAt": "2026-12-09T10:00:00Z"
+        "mergedAt": "2026-12-09T10:00:00Z",
+        "fork": false
        }
       ]
      },
@@ -257,7 +258,8 @@
         "state": "OPEN",
         "base": "main",
         "head": "1111111111111111111111111111111111111111",
-        "mergedAt": null
+        "mergedAt": null,
+        "fork": false
        }
       ]
      },

@@ -391,10 +391,11 @@ const WAVE = { id: 'a', kind: 'wave', tasks: '1', branch: 'b-a', cap: 9, builds:
 const over = (more: Partial<Run> = {}): Run => run(RUN, { ended: known(true), how: known('returned'), what: known('complete'), next: known('nothing'), ownerAlive: known(false), ...more })
 const UNREVIEWED: With = { steps: [WAVE], plan: 'C:/plans/p.md', runs: { a: [over({ isWave: true })] }, tips: { 'b-a': HEAD } }
 const RED = failing(['unit'], { head: HEAD })
+const TO_7 = { base: 'main', into: 'main', pull: { number: 7, head: HEAD } }
 const box = (act: string): string => JSON.stringify([act, 'example', 'site', 'a'])
 
 test('a red pull request is mended from its step and from what waits: who does it, a look, and the brief closed and as text', async (t) => {
-  const look = { ...LOOK, cap: 1, then: 'push', brief: 'Mend it.\n<script>alert(1)</script>\nFrom the log.' }
+  const look = { ...LOOK, cap: 1, then: 'push', dest: TO_7, brief: 'Mend it.\n<script>alert(1)</script>\nFrom the log.' }
   const b = await browser(t, { answer: () => ({ ok: true, look, ticket: 'the-ticket' }) })
   const red = stood(RED)
   for (const pick of ['step:a', `item:${itemKey(red.waiting.items[0] ?? assert.fail())}`]) {
@@ -440,13 +441,48 @@ test('a mending whose push failed is shown with the free push, once, and "Mend i
 })
 
 test('where a pull request is open, what is pushed goes to that one, by its number, and none is said to be opened', async (t) => {
-  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr' }, ticket: 'the-ticket' }) })
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr', dest: TO_7 }, ticket: 'the-ticket' }) })
   const red: With = { ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: RED } }
   await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
   const d = await b.detail(red)
   assert.match(d, /Once it approves, the branch is pushed to pull request #7\..*<dt>Then<\/dt><dd><p class="build__text">When it is complete, its branch is pushed to pull request #7</s)
   assert.doesNotMatch(d, /pull request is opened/)
+  b.store.type(box('review'), {})
   assert.match(await b.detail(UNREVIEWED), /Once it approves, the branch is pushed and a pull request is opened\./)
+})
+
+test('the words of a look are of the pull request that it found open, and not of the one that the page was drawn with', async (t) => {
+  let dest: GoLook['dest'] = { base: 'main', into: 'main', pull: null }
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr', ...(dest ? { dest } : {}) }, ticket: 'the-ticket' }) })
+  const look = (): Promise<void> => b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
+  const red: With = { ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: RED } }
+  assert.match(await b.detail(red), /Once it approves, the branch is pushed to pull request #7\./)
+  // #7 was closed since.
+  await look()
+  const closed = await b.detail(red)
+  assert.match(closed, /Once it approves, the branch is pushed and a pull request is opened\..*<dt>Then<\/dt><dd><p class="build__text">When it is complete, its branch is pushed and a pull request is opened</s)
+  assert.doesNotMatch(closed, /branch is pushed to pull request/)
+  // Another one was opened since, and the page knows of none.
+  dest = { base: 'main', into: 'main', pull: { number: 8, head: HEAD } }
+  await look()
+  const other = await b.detail(UNREVIEWED)
+  assert.match(other, /Once it approves, the branch is pushed to pull request #8\..*its branch is pushed to pull request #8</s)
+  assert.doesNotMatch(other, /pull request is opened/)
+  // Whose it is was not known.
+  dest = { base: 'main', into: 'main' }
+  await look()
+  assert.match(await b.detail(red), /its branch is pushed and a pull request is opened if it has none</)
+})
+
+test('going on from a run names its step where the page has it, only for a push, and says what the look found', async (t) => {
+  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr', dest: TO_7 }, ticket: 'the-ticket' }) })
+  const words = await b.module('/src/build/goWords.ts')
+  const what = { run: RUN, cap: 3 }
+  assert.deepEqual(words.thenAsked({ what }, true, WHAT.what.step), { what: { ...what, push: true, of: WHAT.what.step } })
+  assert.deepEqual([words.thenAsked({ what }, true), words.thenAsked({ what }, false, WHAT.what.step)], [{ what: { ...what, push: true } }, { what }])
+  await b.store.lookAt(JSON.stringify(['run', RUN]), { what })
+  const going: With = { steps: [WAVE], runs: { a: [over({ isWave: true, how: known('capped'), what: known(null), next: known(null) })] } }
+  assert.match(await b.detail(going, 'step:a', null, new Map([[RUN, { ...ASKS, script: 'sdd-wave.js', how: 'capped' as const, then: 'pr' as const }]])), /its branch is pushed to pull request #7</)
 })
 
 test('who reviews is asked on the page once the engine cannot tell who built, with who built it by the program; it is never chosen for the person', async (t) => {
@@ -464,26 +500,34 @@ test('who reviews is asked on the page once the engine cannot tell who built, wi
 })
 
 test("a pull request that goes into another branch than the program's base is said above each button that opens one, and nowhere else", async (t) => {
-  const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then: 'pr' }, ticket: 'the-ticket' }) })
   const OTHER = { base: 'develop', into: 'main' }
   const says = /The pull request goes into main, which is origin&#x27;s default branch, and not into develop\. This step waits for one that is merged into develop, so it still waits after that one\..*<button type="button" class="btn btn--plate"/s
-  await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
-  await b.store.lookAt(box('step'), WHAT)
-  await b.store.lookAt(JSON.stringify(['run', RUN]), { what: { run: RUN, cap: 3, push: true } })
+  const looked = async (dest: GoLook['dest'], then: string | null = 'pr') => {
+    const b = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then, ...(dest ? { dest } : {}) }, ticket: 'the-ticket' }) })
+    await b.store.lookAt(box('review'), { what: { step: WHAT.what.step, review: true } })
+    await b.store.lookAt(box('step'), WHAT)
+    await b.store.lookAt(JSON.stringify(['run', RUN]), { what: { run: RUN, cap: 3, push: true } })
+    return b
+  }
   const going: With = { steps: [WAVE], runs: { a: [over({ isWave: true, how: known('capped'), what: known(null), next: known(null) })] } }
   const rows = new Map([[RUN, { ...ASKS, script: 'sdd-wave.js', how: 'capped' as const, then: 'pr' as const }]])
-  for (const [name, of] of [['a review', (w: Partial<With>) => b.detail({ ...UNREVIEWED, ...w })], ['a start', (w: Partial<With>) => b.detail({ ...CLEAR, ...w })], ['a going on', (w: Partial<With>) => b.detail({ ...going, ...w }, 'step:a', null, rows)]] as const) {
-    assert.match(await of(OTHER), says, name)
-    for (const w of [{}, { base: 'develop' }, { into: 'main' }]) assert.doesNotMatch(await of(w), /origin&#x27;s default branch/, name)
+  const each = [['a review', UNREVIEWED], ['a start', CLEAR], ['a going on', going]] as const
+  for (const pull of [{ pull: null }, {}]) {
+    const b = await looked({ ...OTHER, ...pull })
+    for (const [name, w] of each) assert.match(await b.detail(w, 'step:a', null, rows), says, name)
+  }
+  // By the look alone, whatever the page was drawn with.
+  for (const dest of [{ base: 'main', into: 'main', pull: null }, { base: 'develop', into: null, pull: null }, undefined]) {
+    const b = await looked(dest)
+    for (const [name, w] of each) assert.doesNotMatch(await b.detail({ ...w, ...OTHER }, 'step:a', null, rows), /origin&#x27;s default branch/, name)
   }
   // Over one that is open, a second one is opened.
-  const red: With = { ...UNREVIEWED, prs: [{ ...open(7, 'b-a'), baseRefName: 'develop' }], standings: { 7: RED } }
-  assert.match(await b.detail({ ...red, ...OTHER }), /The push updates pull request #7 into develop, and a second one is opened into main, which is origin&#x27;s default branch\. This step waits for the one into develop\./)
+  const over7 = await looked({ ...OTHER, pull: { number: 7, head: HEAD } })
+  assert.match(await over7.detail(UNREVIEWED), /The push updates pull request #7 into develop, and a second one is opened into main, which is origin&#x27;s default branch\. This step waits for the one into develop\./)
   // With nothing pushed, or no pull request, there is nothing to say.
   for (const then of [null, 'push']) {
-    const c = await browser(t, { answer: () => ({ ok: true, look: { ...LOOK, then }, ticket: 'the-ticket' }) })
-    await c.store.lookAt(box('step'), WHAT)
-    assert.doesNotMatch(await c.detail({ ...CLEAR, ...OTHER }), /origin&#x27;s default branch/)
+    const c = await looked({ ...OTHER, pull: null }, then)
+    assert.doesNotMatch(await c.detail(CLEAR), /origin&#x27;s default branch/)
   }
 })
 

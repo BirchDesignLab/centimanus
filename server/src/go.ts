@@ -19,6 +19,10 @@
 // one of them is out at a time. Who reviews is the step's to say, else the engine's, which goes by who built; where it
 // cannot tell, the answer says that the person is to (`asks`), and nobody is chosen for them.
 //
+// WHERE IT GOES is in the look: the step's own pull request that is open, or that none is, by the reading the look itself
+// made (`dest`), and it is held to that at the go. A run that is gone on from with a push has it too, where the page names
+// its step and the atlas has the run there.
+//
 // A GO takes the ticket and nothing else. The arguments and the engine's digest that belong to it stay
 // here, in memory: it is good once, for ten minutes, and gone when the server is. The step or the run is
 // asked about once more, and the engine is started with that digest (`--expect`), so that it starts what was
@@ -50,7 +54,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Engine, Ran, Started } from './child.ts'
 import { ENGINE_RUN_ID } from './engine.ts'
-import type { EngineRun, Go, GoActAnswer, GoDecision, GoLook, GoLookAnswer, GoRefused, GoRun, GoStartAnswer, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer, WorkReason } from './types.ts'
+import type { EngineRun, Go, GoActAnswer, GoDecision, GoDest, GoLook, GoLookAnswer, GoRefused, GoRun, GoStartAnswer, GoStep, GoWhat, KeyCheck, SessionState, WorkLaunch, WorkProgramAnswer, WorkReason, WorkStep, WorkView } from './types.ts'
 import { followedBy } from './view.ts'
 import { clean, parsed, plain, tabbed, wordsOf } from './said.ts'
 import type { Json } from './said.ts'
@@ -101,6 +105,11 @@ const isRun = (v: unknown): v is string => typeof v === 'string' && ENGINE_RUN_I
 export const NAMES = 'names are 1 to 200 characters, with no control characters, and do not start with "-"'
 const TEXT = `the words are 1 to ${LONGEST_TEXT.toLocaleString('en-US')} characters`
 
+const isStep = (v: unknown): v is GoStep => {
+  const s = fields(v, ['project', 'program', 'id'])
+  return s !== null && [s.project, s.program, s.id].every((n) => workName(n) !== null)
+}
+
 // One length for all of them together: they go on one command line.
 function isDecisions(v: unknown): v is GoDecision[] {
   if (!Array.isArray(v) || v.length < 1 || v.length > MOST_DECISIONS) return false
@@ -115,18 +124,18 @@ export function lookInput(body: unknown): Input<{ key: string; what: GoWhat }> {
   if (!b || !word(b.key)) return { error: 'the body is { "key", "what" }' }
   const own = { key: b.key }
   const s = fields(b.what, ['step'], ['on', 'cap', 'push', 'after', 'mend', 'review'])
-  const r = fields(b.what, ['run'], ['cap', 'answer', 'decisions', 'push'])
-  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? }, { "step", "mend", "on"? }, { "step", "review", "on"? } or { "run", "cap"?, "push"? } with "answer", "decisions" or neither' }
+  const r = fields(b.what, ['run'], ['cap', 'answer', 'decisions', 'push', 'of'])
+  if ((!s && !r) || (r && 'answer' in r && 'decisions' in r)) return { error: '"what" is { "step", "on"?, "cap"?, "push"?, "after"? }, { "step", "mend", "on"? }, { "step", "review", "on"? } or { "run", "cap"?, "push"?, "of"? } with "answer", "decisions" or neither' }
   if (!isCap((s ?? r)?.cap)) return { error: '"cap" is a whole number of 1 or more' }
   if (r) {
     if (!isRun(r.run)) return { error: '"run" is the id of an engine run' }
     if ('answer' in r && !words(r.answer)) return { error: `"answer": ${TEXT}` }
     if ('decisions' in r && !isDecisions(r.decisions)) return { error: `"decisions" is 1 to ${MOST_DECISIONS} of { "item", "decision", "reason" }, each item once and each decision fix, stands or verified, of at most ${LONGEST_TEXT.toLocaleString('en-US')} characters together` }
     if ('push' in r && r.push !== true) return { error: '"push" is true, or is left out' }
+    if ('of' in r && !isStep(r.of)) return { error: `"of" is { "project", "program", "id" }: ${NAMES}` }
     return { input: { ...own, what: r as GoWhat } }
   }
-  const step = fields(s?.step, ['project', 'program', 'id'])
-  if (!step || [step.project, step.program, step.id].some((n) => workName(n) === null)) return { error: `"step" is { "project", "program", "id" }: ${NAMES}` }
+  if (!isStep(s?.step)) return { error: `"step" is { "project", "program", "id" }: ${NAMES}` }
   if (s?.on !== undefined && s.on !== 'claude' && s.on !== 'codex') return { error: '"on" is claude or codex' }
   if (s?.push !== undefined && typeof s.push !== 'boolean') return { error: '"push" is true or false' }
   if (s?.after !== undefined && !isRun(s.after)) return { error: '"after" is the id of an engine run' }
@@ -199,9 +208,21 @@ export function runWaits(states: Iterable<SessionState>, what: GoRun): string | 
   return null
 }
 
+// Where what is pushed for this step goes, by this reading. The engine updates a pull request that is open from this very
+// repository and looks past a fork's (`openOf`, engine/src/review.ts). Where one is open into the other branch already, which
+// of them the words are of is left open.
+function destOf({ base, into }: WorkView, s: WorkStep): GoDest {
+  const { pulls } = s.evidence
+  const all = pulls.known ? pulls.value.filter((p) => p.branch === s.branch && p.state === 'OPEN' && p.fork !== true) : null
+  if (into !== null && into !== base && all?.some((p) => p.base === into)) return { base, into }
+  const open = all?.filter((p) => p.base === base)
+  const own = open?.find((p) => p.fork === false)
+  return { base, into, ...(own ? { pull: { number: own.number, head: own.head } } : open?.length === 0 ? { pull: null } : {}) }
+}
+
 // ---------- the engine's words ----------
 
-function readLook(stdout: string): { look: Omit<GoLook, 'folder'>; digest: string; name: string | null } | null {
+function readLook(stdout: string): { look: Omit<GoLook, 'folder' | 'dest'>; digest: string; name: string | null } | null {
   const j = parsed(stdout)
   if (!j) return null
   const text = (v: unknown): v is string => typeof v === 'string'
@@ -270,11 +291,11 @@ export interface GoOptions {
   waitMs?: number
 }
 
-// What a ticket stands for. `own`: the step's launch as the atlas gave it, or what is to be mended or reviewed, to be
-// the same at the go; `brief` too.
-type Ticket = { at: number; target: string; what: GoWhat; own: string | null; args: string[]; digest: string; brief: Brief | null }
+// What a ticket stands for. `own`: the step's launch as the atlas gave it, or what is to be mended or reviewed, and where
+// it goes, to be the same at the go; `brief` too. `dest`: where a run that is gone on from goes, as far as that was known.
+type Ticket = { at: number; target: string; what: GoWhat; own: string | null; args: string[]; digest: string; brief: Brief | null; dest: GoDest | null }
 // What the atlas says may be done for a step. `head`: the commit it says that of, null where it names none.
-type Now = { launch: WorkLaunch; own: string; head: string | null; mend: Clear | null }
+type Now = { launch: WorkLaunch; own: string; head: string | null; mend: Clear | null; dest: GoDest }
 
 const runTarget = (run: string): string => JSON.stringify(['run', run])
 const targetOf = (w: GoWhat): string => ('run' in w ? runTarget(w.run) : JSON.stringify(['step', w.step.project, w.step.program, w.step.id]))
@@ -394,24 +415,35 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     if (!s) return { error: `the program has no step ${step.id}` }
     const { dispatch: d } = s
     const said = (all: WorkReason[]): string => all.map((r) => `${r.source}: ${r.text}`).join('; ')
+    const dest = destOf(a.view, s)
+    const clear = (launch: WorkLaunch, own: unknown, more: Partial<Now> = {}): Now => ({ launch, own: JSON.stringify([own, dest]), head: null, mend: null, dest, ...more })
     // One that is gone on from here may have no run yet that the atlas sees.
     if (s.evidence.runs.known && s.evidence.runs.value.some((r) => isOut(runTarget(r.run)) || onItsWay(runTarget(r.run)))) return { error: ON_ITS_WAY }
     if (mend) {
       const m = s.mend
       if (m?.answer !== 'clear') return { error: `this step is not one to mend now: ${m ? said(m.reasons) : s.eligibility.reason}` }
-      return { launch: { args: [], missing: m.on === null ? [{ what: '--on', hole: '' }] : [], then: 'push', place: m.place }, own: JSON.stringify([m.on, m.run, m.place, redOf(m.pull, m.standing)]), head: m.standing.head, mend: m }
+      return clear({ args: [], missing: m.on === null ? [{ what: '--on', hole: '' }] : [], then: 'push', place: m.place }, [m.on, m.run, m.place, redOf(m.pull, m.standing)], { head: m.standing.head, mend: m })
     }
     if (review) {
       const r = s.review
       if (r?.answer !== 'clear') return { error: `this step's branch is not one to review now: ${r ? said(r.reasons) : s.eligibility.reason}` }
       // Who reviews is the engine's to work out, and the person's only where the step leaves it open.
       const missing = on !== undefined && r.on === null ? [...r.launch.missing, { what: '--on', hole: '' }] : r.launch.missing
-      return { launch: { ...r.launch, missing }, own: JSON.stringify(r), head: r.head, mend: null }
+      return clear({ ...r.launch, missing }, r, { head: r.head })
     }
     const why = said(d.reasons)
-    const start = (launch: WorkLaunch): Now => ({ launch, own: JSON.stringify(launch), head: null, mend: null })
+    const start = (launch: WorkLaunch): Now => clear(launch, launch)
     if (after !== undefined) return d.answer === 'withheld' && d.again?.run === after ? start(d.again.launch) : { error: `this step is not one to start again after run ${after}: ${why || 'it is clear to start as it is'}` }
     return d.answer === 'clear' ? start(d.launch) : { error: `this step is not clear to start: ${why}` }
+  }
+
+  // Where a run that is gone on from with a push goes, read now; null where its step was not named or is not known to have it.
+  async function destNow(what: GoRun): Promise<GoDest | null> {
+    if (!what.push || !what.of) return null
+    const { project, program, id } = what.of
+    const a = await o.work.anew(project, program)
+    const s = a.known && !a.failed ? a.view.steps.find((x) => x.step === id) : undefined
+    return a.known && s?.evidence.runs.known && s.evidence.runs.value.some((r) => r.run === what.run) ? destOf(a.view, s) : null
   }
 
   // The step's own arguments with what the page fills in, or why they do not make a start.
@@ -440,6 +472,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     let own: string | null = null
     let brought: string[] = []
     let brief: Brief | null = null
+    let dest: GoDest | null = null
     let of: { head: string; branch: string } | null = null
     if ('run' in what) {
       const why = o.runs.waits(what)
@@ -447,6 +480,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
       const l = await o.runs.left(what)
       if ('why' in l) return refused(l.why)
       own = l.left
+      dest = await destNow(what)
       const said = 'answer' in what ? ['--answer', what.answer] : 'decisions' in what ? what.decisions.flatMap((d) => ['--decide', `${d.item}=${d.decision}:${d.reason}`]) : []
       args = ['continue', what.run, ...said, ...(what.cap === undefined ? [] : ['--cap', String(what.cap)]), ...(what.push ? ['--then', 'pr'] : [])]
     } else {
@@ -456,6 +490,7 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
       if ('error' in got) return refused(got.error)
       args = noWait ? got.args.filter((a) => a !== '--wait') : got.args
       own = clear.own
+      dest = clear.dest
       const { repo, branch, base, at } = clear.launch.place
       const made = await o.engine.ask(['folder', '--repo', repo, '--branch', branch, '--base', base, '--at', at], FOLDER_MS)
       if (made.code !== 0) return refused(wordsOf(made, 'making the folder'))
@@ -476,13 +511,13 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     if (shown.code !== 0) return { ...refused(wordsOf(shown, 'the look')), ...('review' in what && WHO_BUILT.test(shown.stderr) ? { asks: 'on' } : {}) }
     const got = readLook(shown.stdout)
     if (!got) return refused("the engine's look could not be read")
-    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder, ...(brief ? { brief: tabbed(brief.text) } : {}) }
+    const look: GoLook = { ...got.look, notes: [...brought, ...got.look.notes], folder, ...(brief ? { brief: tabbed(brief.text) } : {}), ...(dest ? { dest } : {}) }
     if (look.problems.length > 0) return { ok: true, look, ticket: null }
     if (of && (look.head !== of.head || look.branch !== of.branch)) return refused(`the folder is at ${look.head?.slice(0, 12) ?? 'no commit'} on ${look.branch ?? 'no branch'}, and this is of ${of.head.slice(0, 12)} on ${of.branch}: look once more`)
     // A wave has the time in the name it is given when the step names none: under another it is another launch.
     if (args[0] === 'wave' && got.name !== null) args = [...args, '--name', got.name]
     const ticket = crypto.randomBytes(24).toString('base64url')
-    tickets.set(hashOf(ticket), { at: now(), target, what, own, args, digest: got.digest, brief })
+    tickets.set(hashOf(ticket), { at: now(), target, what, own, args, digest: got.digest, brief, dest })
     for (const k of tickets.keys()) {
       if (tickets.size <= MAX_TICKETS) break
       tickets.delete(k)
@@ -524,6 +559,8 @@ export function createGo(o: GoOptions): Go & { way: GoWay } {
     if (!t || now() - t.at >= TICKET_MS) return not('this look is no longer good: it was used, it is over ten minutes old, or the inbox was started again. Look once more')
     if (isOut(t.target) || onItsWay(t.target)) return not(ON_ITS_WAY)
     if ('run' in t.what) {
+      // The slow one first. Where it was not known, the look said no more than what the engine does either way.
+      if (t.dest?.pull !== undefined && JSON.stringify(await destNow(t.what)) !== JSON.stringify(t.dest)) return not('where its branch goes is not as it was looked at, or is not known now. Look once more')
       const l = await o.runs.left(t.what)
       if ('why' in l) return not(l.why)
       if (l.left !== t.own) return not('what the run left was changed since it was looked at. Look once more')

@@ -42,6 +42,8 @@ export type Of = {
   against: Reason[]
   // The rulings it needs that are not made or not known to be, and what makes them.
   rulings: { reasons: Reason[]; commands: string[] }
+  // Whether its pull request is from another repository, null where gh did not say.
+  fork: boolean | null
   place: Launch['place']
   // The commit the step's branch is at.
   tip: Known<string>
@@ -96,6 +98,14 @@ function saidOf(o: Of, seen: Run | undefined, head: string): Held | { answer: 'a
   return held(`the branch is at ${head.slice(0, 12)}, which review ${seen.runId} had: ${got.is === 'not approved' ? 'settle what it left first. With a new commit the branch is reviewed anew' : 'go on from that one'}`, see)
 }
 
+// A fork can have a branch of the step's name. What is pushed from here never goes to its pull request, and the engine
+// looks past it (`openOf`, engine/src/review.ts).
+function notOurs({ state, fork }: Of): Reason | null {
+  if (state.kind !== 'in review' || fork === false) return null
+  const pull = `pull request #${state.pr.number}`
+  return says(fork ? `${pull} is from another repository, from a branch of the same name: it is not this step's, and nothing from here goes to it` : `gh did not say whether ${pull} is from this repository, so whether it is this step's is not known`, 'pull requests')
+}
+
 const noHead = (pull: number): Reason => says(`gh did not say which commit pull request #${pull} stands at`, 'pull requests')
 
 /**
@@ -108,6 +118,8 @@ export function mendOf(o: Of): Mend | null {
   const red = redOf(state)
   if (!red?.standing) return null
   const { standing, after, pr } = red
+  const foreign = notOurs(o)
+  if (foreign) return { answer: 'withheld', reasons: [foreign, ...against], commands: [] }
   const reasons = [...against, ...rulings.reasons]
   const all = runs.known ? runs.value.filter(began) : []
   const seen = all.find(isReviewRun)
@@ -137,8 +149,8 @@ export function mendOf(o: Of): Mend | null {
  * it read the whole branch. Where one of the two is not known, that is said and neither is offered; a review that read a
  * part only is none of the branch.
  *
- * The questions, in this order, and the first that stands against it is the answer. Who holds the step, and whether the rulings it needs are made. Whether its wave is
- * complete, and whether a later run is settled. Which commit the branch is at. What the newest review says of that very
+ * The questions, in this order, and the first that stands against it is the answer. Who holds the step, and whether the
+ * rulings it needs are made. Whose the pull request is that is open. Whether its wave is complete, and whether a later run is settled. Which commit the branch is at. What the newest review says of that very
  * commit: what it left, or whether its approval holds. Only then where the pull request is, since what settles that is a
  * push, and nothing is pushed that a review left open. Last, that the commit is approved already.
  */
@@ -146,12 +158,14 @@ export function reviewOf(o: Of): ReviewBranch | null {
   const { step, program, state, runs, against, rulings, place, tip } = o
   if (step.kind !== 'wave' || !runs.known) return null
   const noPull = state.kind === 'waits' && state.blockers.some((b) => b.on === 'pull-request')
-  if (!noPull && redOf(state) === null && !(state.kind === 'stopped' && state.isReview) && !(state.kind === 'not known' && state.ended !== undefined)) return null
+  if (!noPull && redOf(state) === null && !(state.kind === 'stopped' && state.isReview) && !(state.kind === 'not known' && state.ended !== undefined) && !(state.kind === 'in review' && o.fork === true)) return null
   const all = runs.value.filter(began)
   const [newest, wave, last, seen] = [all[0], waveOf(all), all.find((r) => !isReviewRun(r)), all.find(isReviewRun)]
   if (!newest || !wave || !last) return null
   const no = (reasons: Reason[], commands: string[] = []): ReviewBranch => ({ answer: 'withheld', reasons, commands })
   if (against.length + rulings.reasons.length > 0) return no([...against, ...rulings.reasons], rulings.commands)
+  const foreign = notOurs(o)
+  if (foreign) return no([foreign])
   const [half, open] = [unfinished(wave), unfinished(last)]
   if (half !== null) return no([says(`${NOT_WHOLE}: ${half}. That is gone on from first`)], wait(o, wave.runId))
   if (open !== null) return no([says(`${open}: that is settled first`)], wait(o, last.runId))

@@ -338,6 +338,78 @@ test('a ruling that the step is given as a need after the look, and that is not 
   }
 })
 
+// ---------- where it goes ----------
+
+const none = (w: With): With => ({ ...w, prs: [], standings: {} })
+const redWave: With = { ...UNREVIEWED, prs: [open(7, 'b-a')], standings: { 7: failing(['unit'], { head: HEAD }) } }
+const destOf = async (b: ReturnType<typeof bench>, what: GoWhat): Promise<unknown> => {
+  const l = await b.look(what)
+  return l.ok ? l.look.dest : assert.fail(l.error)
+}
+
+test('each look carries the pull request that is open as it was made, by its number and its commit, or that none is, with the branches it goes between', async (t) => {
+  const b = bench(t, RED)
+  assert.deepEqual(await destOf(b, MEND), { base: 'main', into: null, pull: { number: 7, head: HEAD } })
+  b.plan(REVIEWED)
+  b.world.build = { ...redWave, into: 'main' }
+  assert.deepEqual(await destOf(b, REVIEW), { base: 'main', into: 'main', pull: { number: 7, head: HEAD } })
+  // The page drew it with #7, which was closed before the look.
+  b.world.build = none(redWave)
+  assert.deepEqual(await destOf(b, REVIEW), { base: 'main', into: null, pull: null })
+  b.world.build = { steps: [step('a', [], { on: 'codex', cap: 3, brief: 'a.md' })] }
+  assert.deepEqual(await destOf(b, { step: STEP }), { base: 'main', into: null, pull: null })
+})
+
+test('a run that is gone on from with a push says it too where its step is named and the run is of it: else it is not known', async (t) => {
+  const going: With = { steps: [WAVE], runs: { a: [ended(RUN, { isWave: true, how: known('capped') })] }, into: 'main' }
+  const b = bench(t, { ...going, prs: [open(7, 'b-a')] })
+  const what = { run: RUN, cap: 3, push: true, of: STEP } as GoWhat
+  assert.deepEqual(await destOf(b, what), { base: 'main', into: 'main', pull: { number: 7, head: HEAD } })
+  b.world.build = going
+  assert.deepEqual(await destOf(b, what), { base: 'main', into: 'main', pull: null })
+  // A fork's is not the one that the push goes to, and one of which that is not known is not named.
+  const { isCrossRepository: _, ...older } = open(7, 'b-a')
+  b.world.build = { ...going, prs: [{ ...open(7, 'b-a'), isCrossRepository: true }] }
+  assert.deepEqual(await destOf(b, what), { base: 'main', into: 'main', pull: null })
+  b.world.build = { ...going, prs: [older] }
+  assert.deepEqual(await destOf(b, what), { base: 'main', into: 'main' })
+  // One is open into origin's default already, which is not the program's base: no second one is opened then.
+  b.world.build = { ...going, base: 'develop', prs: [open(9, 'b-a')] }
+  assert.deepEqual(await destOf(b, what), { base: 'develop', into: 'main' })
+  const reads = b.seen.reads
+  assert.equal(await destOf(b, { run: RUN, cap: 3, push: true }), undefined, 'its step is not named')
+  assert.equal(await destOf(b, { run: RUN, cap: 3, of: STEP } as GoWhat), undefined, 'nothing is pushed')
+  assert.equal(b.seen.reads, reads, 'and nothing is asked for it')
+  for (const other of [{ ...going, runs: {} }, { ...going, prs: 'gh is away' }, { ...going, steps: [step('z')], runs: {} }] as With[]) {
+    b.world.build = other
+    const d = (await destOf(b, what)) as { pull?: unknown } | undefined
+    assert.equal(d?.pull, undefined)
+  }
+  for (const bad of [{ project: 'example', program: 'site' }, 'a', { ...STEP, more: 1 }, { ...STEP, id: '-x' }]) assert.ok('error' in lookInput({ key: KEY, what: { run: RUN, of: bad } }), JSON.stringify(bad))
+})
+
+test('at the go the same pull request is open at the same commit, or none still; else nothing starts', async (t) => {
+  const going: With = { steps: [WAVE], runs: { a: [ended(RUN, { isWave: true, how: known('capped') })] } }
+  const what = { run: RUN, cap: 3, push: true, of: STEP } as GoWhat
+  const at = (n: number, head = HEAD): With => ({ ...going, prs: [{ ...open(n, 'b-a'), headRefOid: head }] })
+  const b = bench(t, going)
+  for (const [was, now] of [[at(7), going], [going, at(7)], [at(7), at(8)], [at(7), at(7, NEXT)], [at(7), { ...going, prs: 'gh is away' }]] as [With, With][]) {
+    b.world.build = was
+    const ticket = await b.ticket(what)
+    b.world.build = now
+    no(await b.start(ticket), /where its branch goes is not as it was looked at, or is not known now\. Look once more/)
+  }
+  b.plan(REVIEWED)
+  b.world.build = redWave
+  const ticket = await b.ticket(REVIEW)
+  b.world.build = none(redWave)
+  no(await b.start(ticket), /changed since it was looked at/)
+  assert.deepEqual(b.starts(), [])
+  b.plan(PLAN)
+  b.world.build = at(7)
+  assert.ok((await b.start(await b.ticket(what))).ok)
+})
+
 // ---------- one at a time, and who may ----------
 
 test('two tabs, a double click, a server started anew: one of a mend, a review, a start and a going on is out for a step', async (t) => {

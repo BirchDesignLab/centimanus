@@ -16,7 +16,7 @@ import type { HookEvent, RunLeft, SessionState, WorkView } from '../src/types.ts
 export const NOW = Date.UTC(2026, 11, 30, 12, 0)
 export const MIN = 60_000
 
-export const merged = (number: number, branch: string): PullRequest => ({ number, state: 'MERGED', headRefName: branch, baseRefName: 'main', mergedAt: '2026-12-29T10:00:00Z', url: `https://example.test/pull/${number}`, headRefOid: 'a'.repeat(40) })
+export const merged = (number: number, branch: string): PullRequest => ({ number, state: 'MERGED', headRefName: branch, baseRefName: 'main', mergedAt: '2026-12-29T10:00:00Z', isCrossRepository: false, url: `https://example.test/pull/${number}`, headRefOid: 'a'.repeat(40) })
 export const open = (number: number, branch: string): PullRequest => ({ ...merged(number, branch), state: 'OPEN', mergedAt: null })
 export const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true), next: known(null), stopPoint: known(null), ...over })
 export const asking = (runId: string, ...asks: string[]): Run => run(runId, { ended: known(true), how: known('returned'), what: known('stopped'), asks: known(asks), next: known('answer'), stopPoint: known('implementer'), ownerAlive: known(false) })

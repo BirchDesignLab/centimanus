@@ -80,6 +80,9 @@ export type PullRequest = {
   // The commit its branch stood at: what is reviewed, never what a merge made. Left out when gh did not
   // say it. No state is judged by it.
   headRefOid?: string
+  // Whether its branch is another repository's: a fork can have one of the same name. Left out when gh did not say. No
+  // state is judged by it.
+  isCrossRepository?: boolean
 }
 
 export type PullRequests = {
@@ -101,7 +104,7 @@ export type PullRequests = {
 export type Runner = (args: string[], cwd: string, ms?: number) => { ok: true; out: string } | { ok: false; why: string }
 
 export const PR_LIMIT = 300
-export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid'
+export const PR_FIELDS = 'number,state,headRefName,baseRefName,mergedAt,url,headRefOid,isCrossRepository'
 
 const GH_ONE_MS = 60_000
 // All that one look at a program asks gh, together. The server ends the whole look at 90 s
@@ -139,7 +142,7 @@ function pullRequestOf(v: unknown): PullRequest | null {
   if (!Number.isInteger(o.number) || typeof o.state !== 'string' || !STATES.includes(o.state)) return null
   if (typeof o.headRefName !== 'string' || o.headRefName === '' || typeof o.baseRefName !== 'string' || typeof o.url !== 'string') return null
   if (o.mergedAt !== null && typeof o.mergedAt !== 'string') return null
-  return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url, ...(typeof o.headRefOid === 'string' && o.headRefOid !== '' ? { headRefOid: o.headRefOid } : {}) }
+  return { number: o.number as number, state: o.state as PullRequest['state'], headRefName: o.headRefName, baseRefName: o.baseRefName, mergedAt: o.mergedAt, url: o.url, ...(typeof o.headRefOid === 'string' && o.headRefOid !== '' ? { headRefOid: o.headRefOid } : {}), ...(typeof o.isCrossRepository === 'boolean' ? { isCrossRepository: o.isCrossRepository } : {}) }
 }
 
 // What one `gh pr list` call printed, as a list of whatever is in it.

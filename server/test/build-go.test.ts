@@ -104,7 +104,7 @@ test('the button names the act and the most it may pay for', () => {
 })
 
 test('the confirm shows the folder, branch and commit, every seat line, the cap, what follows and what was not checked', () => {
-  const rows = Object.fromEntries(lookRows({ ...LOOK, then: 'pr', wait: true, notes: ['n'], notChecked: ['a ping'], follows: { run: 'en_x', answered: 1 }, folder: { made: true, from: 'origin/main' } }))
+  const rows = Object.fromEntries(lookRows({ ...LOOK, then: 'pr', dest: { base: 'main', into: 'main', pull: null }, wait: true, notes: ['n'], notChecked: ['a ping'], follows: { run: 'en_x', answered: 1 }, folder: { made: true, from: 'origin/main' } }))
   assert.deepEqual(Object.keys(rows), ['Folder', 'Branch', 'Seats', 'At most', 'Goes on from', 'Then', 'Waits', 'Notes', 'Not checked yet'])
   assert.deepEqual([rows.Folder, rows.Branch, rows.Seats], [['C:/work/x', 'Made now, from origin/main. It stays if you do not start.'], ['b at cccccccccccc'], ['one', 'two']])
   assert.match(rows.Then?.[0] ?? '', /pushed and a pull request is opened/)

@@ -36,8 +36,9 @@ export type Reason = { source: Source; text: string; records?: number[] }
 
 // The newest head known of the step's branch, and the pull request that says it. Never a merge's commit.
 export type Revision = { id: string; pull: number; state: PullRequest['state']; url: string }
-// `branch` is the step's own, or one a statement names. `head` is null when it was read without one.
-export type PullEvidence = { branch: string; number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null }
+// `branch` is the step's own, or one a statement names. `head` is null when it was read without one. `fork`: whether that
+// branch is another repository's, null where gh did not say.
+export type PullEvidence = { branch: string; number: number; url: string; state: PullRequest['state']; base: string; head: string | null; mergedAt: string | null; fork: boolean | null }
 // `cameTo` is what the run's own reader reported. It is not a check that somebody ran. `review` is there
 // for a finished review of the engine's that did not approve: what it says is next, and why.
 export type RunEvidence = { run: string; folder: string; is: 'live' | 'ended' | 'died' | 'never began' | 'not known'; how: string | null; cameTo: string | null; why?: string; review?: { next: 'adjudicate' | 'fresh-review'; why: string | null } }
@@ -162,7 +163,7 @@ export const stateText = (s: StepState): string => (s.reason.startsWith(`${s.kin
 
 // ---------- the parts of one step ----------
 
-const prOf = (p: PullRequest): PullEvidence => ({ branch: p.headRefName, number: p.number, url: p.url, state: p.state, base: p.baseRefName, head: p.headRefOid !== undefined && isRevision(p.headRefOid) ? p.headRefOid : null, mergedAt: p.mergedAt })
+const prOf = (p: PullRequest): PullEvidence => ({ branch: p.headRefName, number: p.number, url: p.url, state: p.state, base: p.baseRefName, head: p.headRefOid !== undefined && isRevision(p.headRefOid) ? p.headRefOid : null, mergedAt: p.mergedAt, fork: p.isCrossRepository ?? null })
 
 // Everything known of a branch's pull requests. A list that is cut knows it only of a branch that was
 // asked for by name, or that it shows to be merged into the base.
@@ -408,7 +409,7 @@ export function viewOf(i: Input): View {
     const asked = unruled(step, program, facts)
     const rulings = { reasons: asked.map(({ text }): Reason => ({ source: 'conductor', text })), commands: asked.filter((r) => r.known).flatMap(({ ruling, text }) => waitingLines({ kind: 'ruling', ruling, steps: [step.id], text }, program, flagsOf(project, i.db ?? null))) }
 
-    const of = { step, program, state, runs: got, left: open.left, unsure: open.unsure, against, rulings, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
+    const of = { step, program, state, runs: got, left: open.left, unsure: open.unsure, against, rulings, fork: (state.kind === 'in review' && mine.known && mine.value.find((p) => p.number === state.pr.number)?.fork) ?? null, place: launchOf(step, program).place, tip: step.branch === undefined ? notKnown('the step has no branch') : i.tipOf(step.branch), coverOf: (a: Approval) => i.coverOf(step.branch ?? '', a) }
 
     return {
       step: step.id,

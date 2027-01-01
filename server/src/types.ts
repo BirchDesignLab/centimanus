@@ -757,6 +757,8 @@ export interface WorkPull {
   base: string
   head: string | null
   mergedAt: string | null
+  // Whether its branch is another repository's, null where gh did not say.
+  fork: boolean | null
 }
 export interface WorkEngineRun {
   run: string
@@ -907,13 +909,25 @@ export interface GoDecision {
 }
 // How a run is gone on from: as it is, with an answer to its question, or with a decision on each finding
 // it left. Which of them is the run's own is `runWaits` in go.ts.
-// `push`: when it is complete, push its branch and open a pull request: of a wave, once a review approves it.
-export type GoRun = { run: string; cap?: number; push?: true } | { run: string; answer: string; cap?: number; push?: true } | { run: string; decisions: GoDecision[]; cap?: number; push?: true }
+// `push`: when it is complete, push its branch and open a pull request: of a wave, once a review approves it. `of`: the
+// step it is a run of, where the page has it, so that the look can say which pull request that goes to.
+export type GoStep = { project: string; program: string; id: string }
+export type GoRun = { run: string; cap?: number; push?: true; of?: GoStep } | { run: string; answer: string; cap?: number; push?: true; of?: GoStep } | { run: string; decisions: GoDecision[]; cap?: number; push?: true; of?: GoStep }
 // What is to be looked at: a step to start, or a run to go on from. `on` and `cap` only where the step names
 // none; `push`: when it is complete, push it and open a pull request; `after`: the step's newest run, which
 // died, when the step is to be started again. `mend`, with `on` at most: the step's red pull request is mended.
 // `review`, with `on` at most: its branch is reviewed.
-export type GoWhat = { step: { project: string; program: string; id: string }; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string; mend?: true; review?: true } | GoRun
+export type GoWhat = { step: GoStep; on?: 'claude' | 'codex'; cap?: number; push?: boolean; after?: string; mend?: true; review?: true } | GoRun
+
+// Where what is pushed for a step goes, as it was when the look was made. `base`: the branch that the step's pull request is
+// to be merged into. `into`: the one that the engine opens it into, origin's default, null where that is not known.
+// `pull`: the step's own pull request that is open into `base`, by its number and the commit it stands at, or null where
+// none is. Left out: not known.
+export interface GoDest {
+  base: string
+  into: string | null
+  pull?: { number: number; head: string | null } | null
+}
 
 // The launch as the engine would make it, in the engine's words. `folder`: whether the step's folder was
 // made for it, and from what; null for a run, which goes on where it was.
@@ -935,6 +949,8 @@ export interface GoLook {
   folder: { made: boolean; from: string | null } | null
   // The whole brief, where it was made for this look: with the logs that are in it, which are somebody else's words.
   brief?: string
+  // Left out for a run whose step was not named or is not known to have it.
+  dest?: GoDest
 }
 
 // `key`: it was the pairing key that was refused.

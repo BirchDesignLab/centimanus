@@ -43,7 +43,7 @@ const program = (over: Record<string, unknown> = {}): Program => {
   )
   return p.ok ? p.program : assert.fail(JSON.stringify(p.problems))
 }
-const pr = (number: number, head: string, over: Partial<PullRequest> = {}): PullRequest => ({ number, state: 'OPEN', headRefName: head, baseRefName: 'main', mergedAt: null, url: `https://example.test/pull/${number}`, headRefOid: REV, ...over })
+const pr = (number: number, head: string, over: Partial<PullRequest> = {}): PullRequest => ({ number, state: 'OPEN', headRefName: head, baseRefName: 'main', mergedAt: null, isCrossRepository: false, url: `https://example.test/pull/${number}`, headRefOid: REV, ...over })
 const merged = (number: number, head: string, over: Partial<PullRequest> = {}): PullRequest => pr(number, head, { state: 'MERGED', mergedAt: '2026-12-09T10:00:00Z', ...over })
 const run = (runId: string, over: Partial<Run> = {}): Run => ({ runId, ended: known(false), how: known(null), what: known(null), asks: known([]), ownerAlive: known(true), next: known(null), stopPoint: known(null), ...over })
 
@@ -694,6 +694,28 @@ test('a ruling that the step needs and has not, or of which that is not known, h
   for (const r of both({ ...needs('ruled:paint'), rulings: known(['paint']) })) assert.equal(said(r), 'clear')
   for (const r of both({ rulings: notKnown('the records are locked') })) assert.equal(said(r), 'clear', 'a step that needs none')
   for (const r of both(needs('merged:B', 'done:B', 'done:C'))) assert.equal(said(r), 'clear', 'it began, and its own merge is still to come')
+})
+
+test("a pull request from another repository, from a branch of the same name, is not the step's own: neither is offered over it, nor where gh does not say whose it is", () => {
+  const of = (isCrossRepository: boolean | undefined, w: With = {}): StepView => {
+    const { isCrossRepository: _, ...older } = pr(7, 'site-a')
+    return A({ ...RED, prs: [isCrossRepository === undefined ? older : { ...older, isCrossRepository }], runs: { A: known([wave('en_1')]) }, ...w })
+  }
+  assert.deepEqual([said(of(false).mend), said(of(false).review)], ['clear', 'clear'])
+  const pulls = of(true).evidence.pulls
+  assert.deepEqual([of(true), of(false), of(undefined)].map((s) => s.evidence.pulls.known && s.evidence.pulls.value.map((p) => p.fork)), [[true], [false], [null]], JSON.stringify(pulls))
+  for (const w of [{}, { tip: NEXT }, { standings: red({ head: null }) }]) {
+    for (const r of [of(true, w).mend, of(true, w).review]) {
+      assert.match(said(r), /^pull request #7 is from another repository, from a branch of the same name: it is not this step's, and nothing from here goes to it/)
+      assert.deepEqual(r?.answer === 'withheld' && [r.reasons[0]?.source, r.commands], ['pull requests', []])
+    }
+    for (const r of [of(undefined, w).mend, of(undefined, w).review]) assert.match(said(r), /^gh did not say whether pull request #7 is from this repository/)
+  }
+  // One that is not red hides that the branch was not reviewed, so that is said.
+  assert.match(said(of(true, { standings: red({ checks: { is: 'passed' } }) }).review), /is from another repository/)
+  assert.equal(said(of(false, { standings: red({ checks: { is: 'passed' } }) }).review), 'none')
+  // What the conductor makes of it stays as it is.
+  assert.equal(of(true).eligibility.kind, 'in review')
 })
 
 test('what a review left is settled first, whatever came after it: no free push, no mending and no second review of that commit, and the run to see to is named', () => {

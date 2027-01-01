@@ -359,7 +359,7 @@ Further on, each line assuming the ones before it
 
 | key | holds |
 | --- | --- |
-| `pullRequests` | what `gh pr list --state all --json number,state,headRefName,baseRefName,mergedAt,url` gives (`headRefOid` may be there). For a list that was cut: `{ "list": [...], "truncated": true, "complete": [<branches asked for by name>] }`. A plain list of 300 or more is taken as cut. A shorter one is taken as whole, and `gh` gives 30 unless it is told a limit |
+| `pullRequests` | what `gh pr list --state all --json number,state,headRefName,baseRefName,mergedAt,url` gives (`headRefOid` and `isCrossRepository` may be there). For a list that was cut: `{ "list": [...], "truncated": true, "complete": [<branches asked for by name>] }`. A plain list of 300 or more is taken as cut. A shorter one is taken as whole, and `gh` gives 30 unless it is told a limit |
 | `rulings` | names of the rulings made |
 | `done` | ids of the `you` steps said done |
 | `runs` | per step id a list of runs, newest first: `runId`, `ended`, `how`, `what`, `asks`, `ownerAlive`, `next`, `stopPoint`, each but the id a value or `{ "notKnown": "<why>" }`. `{ "runId": "r1", "ended": false, "ownerAlive": true }` is a run at work. With `next` `fresh-review` or `adjudicate` (a review that is not approved) the run is stopped whatever `what` says, and `why`, a string that may be left out, is its reason. Only those two say that a run is a review. A step left out is not known; `[]` in place of the object says that no step has a run |

@@ -123,9 +123,10 @@ async function controls(port: number): Promise<void> {
   assert.equal(row?.engine?.then, 'pr')
   const who = (await post('/api/go/look', { what: { step: { ...tide, id: 'sync' }, review: true } })) as { ok: boolean; asks?: string }
   assert.deepEqual([who.ok, who.asks], [false, 'on'], 'who built it cannot be told here, so the page asks who reviews it')
-  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true, on: 'codex' }, 8, 'pr'], [{ run: 'en_demothen00000001', cap: 4, push: true }, 4, 'pr']] as const) {
+  for (const [what, cap, then] of [[{ step: { ...tide, id: 'charts' }, mend: true }, 1, 'push'], [{ step: { ...tide, id: 'sync' }, review: true, on: 'codex' }, 8, 'pr'], [{ run: 'en_demothen00000001', cap: 4, push: true, of: { ...tide, id: 'export' } }, 4, 'pr']] as const) {
     const look = await post('/api/go/look', { what })
     assert.ok(look.ticket, JSON.stringify(look))
+    assert.deepEqual(look.look?.dest?.pull, 'mend' in what ? { number: 21, head: 'a1b2c3d4e5'.repeat(4) } : null)
     assert.deepEqual([look.look?.cap, look.look?.then, 'mend' in what === (look.look?.brief ?? '').includes('the evening tide')], [cap, then, true])
     assert.match((await post('/api/go/start', { key: 'x', ticket: look.ticket })).error ?? '', /not the key/)
   }
