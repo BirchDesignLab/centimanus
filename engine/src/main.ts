@@ -264,6 +264,7 @@ import { argsReason, arrives, askLines, branchName, branchesDir, callsOf, change
 import type { AskCall, Call } from './branch.ts'
 import { callsOut, readClaudeLimits } from './budget.ts'
 import { clearReport, journalSays, liveness, releaseIfGone } from './checkout.ts'
+import type { Released } from './checkout.ts'
 import { decisionIn, planOf, readPrior } from './continue.ts'
 import type { Decision, Prior } from './continue.ts'
 import { JOURNAL_FILE, hashOf, readJournal } from './journal.ts'
@@ -274,7 +275,7 @@ import { USAGE, describeSeats, launchArgs, parseRun, readsOutside, seatsFor, wor
 import type { RunOptions, SeatsFrom } from './launch.ts'
 import { NOT_TAKEN, PAIR_SCRIPT, PAIR_USAGE, READS, isPairScript, pairArgs, pairSays, pairSeatMap, parsePair } from './pair.ts'
 import type { PairArgs } from './pair.ts'
-import { leftOfPair, notAsLeft, pairSteps } from './pairsteps.ts'
+import { foldersOfPair, leftOfPair, notAsLeft, pairSteps } from './pairsteps.ts'
 import { dataDir, dataFolder, git, pushFile, realOf, stopFile, within } from './paths.ts'
 import { atLaunch, heldBack, hushed, lookThrough, noBase, noteOf, outgoingCommand, readList, seenLine, whatThen } from './outgoing.ts'
 import type { Git } from './outgoing.ts'
@@ -1562,6 +1563,15 @@ async function clearCommand(argv: string[]): Promise<number> {
   say(`run folder: ${r.runDir ?? 'not known'}`)
   say(liveness(r))
   if (r.reason) say(`it left the checkout held on purpose: ${r.reason}`)
+  // A pair holds two.
+  const both = r.runDir === null || r.journal !== null ? [] : foldersOfPair(r.runDir)
+  const second: string[] = []
+  for (const folder of both.filter((f) => realOf(f) !== realOf(r.repo) && fs.existsSync(f))) {
+    const m = await clearReport(data, r.runId, folder, true)
+    if (m === null) continue
+    second.push(folder)
+    say('failed' in m ? `whether it holds ${folder} too could not be told: ${m.failed}` : `it holds ${folder} too${m.reason ? `, on purpose: ${m.reason}` : ''}`)
+  }
   for (const f of r.damaged) say(`a record that cannot be read: ${f}. --release removes it, once no process holds the checkout`)
   if (r.ended) say('its journal has an end')
   const js = journalSays(r)
@@ -1574,7 +1584,7 @@ async function clearCommand(argv: string[]): Promise<number> {
   for (const s of r.steps) {
     say(`- the engine's own step "${s.name}", in ${s.cwd}: begun, ${s.unended ? 'and the engine could not end what it started' : 'with no end'}.${s.pid === null ? '' : ` It started process ${s.pid}, which may still be running: ${s.command}.`} What it was at is left there as it stood`)
   }
-  for (const line of r.runDir === null ? [] : leftOfPair(r.runDir, r.repo)) say(line)
+  for (const line of r.runDir === null ? [] : leftOfPair(r.runDir, both[0] ?? r.repo)) say(line)
   say('Nothing was ended. Look for those processes yourself before going again.')
   // A run that died never reached its own end, where its folder is kept in the data folder
   // (keep.ts): it is kept here, once no process holds its checkout and its journal is its own.
@@ -1596,15 +1606,17 @@ async function clearCommand(argv: string[]): Promise<number> {
   }
   // Whether its owner lives, and what its records say, is looked at again inside the release
   // itself: the look above can be out of date by now. What is said is what the release did.
-  const done = await releaseIfGone(data, runId, cwd)
-  if (done.how === 'released') {
-    say('Released. Going again is a new run from the checkout as it stands.')
-    return 0
+  let code = 0
+  const said = (of: string, done: Released, released: string): void => {
+    if (done.how !== 'released') code = 1
+    if (done.how === 'released') say(released)
+    else if (done.how === 'alive') say(`Not released${of}: the checkout is owned by ${done.says}. A live run is not released; it ends when its process ends or is killed.`)
+    else if (done.how === 'not held') say(`Not released${of}: ${done.why}. It was released already, or changed by hand.`)
+    else say(`Not released${of}: ${done.error}. The lock is left as it was; try again.`)
   }
-  if (done.how === 'alive') say(`Not released: the checkout is owned by ${done.says}. A live run is not released; it ends when its process ends or is killed.`)
-  else if (done.how === 'not held') say(`Not released: ${done.why}. It was released already, or changed by hand.`)
-  else say(`Not released: ${done.error}. The lock is left as it was; try again.`)
-  return 1
+  for (const folder of second) said(` (${folder})`, await releaseIfGone(data, r.runId, folder, true), `Released ${folder}.`)
+  said('', await releaseIfGone(data, runId, cwd), 'Released. Going again is a new run from the checkout as it stands.')
+  return code
 }
 
 // Asks the pipe the run's owner holds whether it is that run. A lock and pipe that cannot be read are
@@ -1638,7 +1650,7 @@ async function stopCommand(argv: string[]): Promise<number> {
 }
 
 // Importing this file (a test does) starts nothing: the commands are run only when it is the program.
-export { branchCommand, briefCommand, continueCommand, pairCommand, reviewCommand, runCommand, waveCommand }
+export { branchCommand, briefCommand, clearCommand, continueCommand, pairCommand, reviewCommand, runCommand, waveCommand }
 async function main(): Promise<void> {
   try {
     const [command, ...rest] = process.argv.slice(2)

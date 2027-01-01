@@ -80,7 +80,7 @@ test("a commit of somebody else's on the step's branch is not built over, and no
   const { seal } = r.of('step_end', 'seal')[0]?.output as { seal: unknown }
   const own = pairSteps({ args: r.args, cwd: w.dir, runDir: r.runDir, runId: r.runId, data: w.data })
   const started: string[] = []
-  const judging = own.step('judge the build', { seal, checks: CHECKS.checks, head: headIn(r.args.folder) }, { signal: new AbortController().signal, started: (_, command) => void started.push(command), log: () => {} })
+  const judging = own.step('judge the build', { seal, checks: CHECKS.checks, head: headIn(r.args.folder) }, { signal: new AbortController().signal, started: (_, command) => void started.push(command), log: () => {}, claim: async () => {} })
   await assert.rejects(judging, /the step's branch is not at [0-9a-f]{12} any more/)
   assert.deepEqual(started, [])
 })

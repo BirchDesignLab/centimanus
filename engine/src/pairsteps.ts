@@ -122,6 +122,7 @@ export function pairSteps(o: StepsOptions): Own {
   }
   // The step's folder is taken for us where nobody has changed it, and is given back clean.
   let ours = false
+  let held = false // whether the run holds the second folder, as it holds the step's
   const notOurs = (): string | null => {
     const all = changed(step)
     return all.length ? `${step} has changes that nothing of this pair made, and they are left as they are: ${listed(all.map((f) => f.name))}` : null
@@ -213,10 +214,12 @@ export function pairSteps(o: StepsOptions): Own {
 
   // ---------- the steps ----------
   const steps: Record<string, (input: any, c: StepContext) => StepEnd | Promise<StepEnd>> = {
-    place() {
+    async place(_input, c) {
       const base = asked(step, 'rev-parse', 'HEAD')
       asked(step, 'worktree', 'add', '--quiet', '-b', args.made, build, base)
       if (headOf(build) !== base) throw new Error(`${build} was made and is not at ${base.slice(0, 12)}`)
+      await c.claim(build)
+      held = true
       const all = [...asked(step, 'worktree', 'list', '--porcelain').matchAll(/^worktree (.*)$/gm)].map((m) => m[1] as string)
       const got = bring({ main: all[0] as string, at: build, worktrees: all, env })
       for (const [what, names] of [['copied', got.copied], ['linked', got.linked], ['there already', [...got.left, ...got.leftLinks]]] as const) if (names.length) say(`into the second folder ${build}: ${what} ${names.join(', ')}`)
@@ -441,6 +444,7 @@ export function pairSteps(o: StepsOptions): Own {
   const baseOf = (): string => (base ??= beganAt(o))
 
   return {
+    beside: () => ((held = fs.existsSync(build)) ? [build] : []),
     step: async (name, input, c) => {
       const act = steps[name.startsWith('plant ') ? 'plant' : name]
       if (!act) throw new Error(`a pair has no step "${name}"`)
@@ -466,6 +470,7 @@ export function pairSteps(o: StepsOptions): Own {
         say(message(e))
       }
       if (!fs.existsSync(build)) return out
+      if (!held) return [...out, `${build} is there and is not held by this run, so it is left as it is`]
       if (landingIn(readJournal(fs.readFileSync(path.join(o.runDir, JOURNAL_FILE), 'utf8')))) return [...out, `what was built is in ${build}, in no commit of the step's branch, and is left there for the run that goes on`]
       try {
         putAway(build, 'left')
@@ -596,6 +601,18 @@ export function notAsLeft(o: { args: PairArgs; cwd: string; runId: string; lines
   const wrong = seal && copyProblem(seal.files, seal.digest, seal.copy)
   if (wrong) why.push(`the sealed checks: ${wrong}`)
   return why.length ? [`it is not as run ${o.runId} left it, so nothing of that is used again: ${why.join('; ')}. Put it back as it was, or start a new pair`] : []
+}
+
+/** The two folders that a pair's run holds, the step's first. None for any other run. */
+export function foldersOfPair(runDir: string): string[] {
+  try {
+    const lines = readJournal(fs.readFileSync(path.join(runDir, JOURNAL_FILE), 'utf8'))
+    const start = lines.find((l) => l.type === 'run_start')
+    if (!isPairScript(String(start?.script))) return []
+    return [String(lines.find((l) => l.type === 'preflight_ok')?.repo ?? start?.cwd), (JSON.parse(fs.readFileSync(path.join(runDir, KEPT_ARGS), 'utf8')) as PairArgs).folder]
+  } catch {
+    return [] // What cannot be read is said by what reads the journal.
+  }
 }
 
 /** What a pair's run that died left in its two folders, for `clear`. Nothing for any other run. */

@@ -77,12 +77,15 @@ export type Own = {
   // Asked once however the run ends, when nothing it started can still be at work, and before the checkout is
   // given back. What it says is noted.
   end: () => string[]
+  // The folders it works in beside the run's checkout, those that are there now: held from the run's start as that is.
+  beside?: () => string[]
 }
 // `known`: false when what it came to cannot be told. It is then done again by a run that goes on from this one,
 // and is counted with the calls that failed. `anew`: known, and done again there all the same. `unended`: it left
 // a process that the engine could not end.
 export type StepEnd = { output: unknown; known: boolean; anew?: boolean; unended?: boolean }
-export type StepContext = { signal: AbortSignal; started: (pid: number, command: string, cwd: string) => void; log: (line: string) => void }
+// `claim`: takes a folder that the step made for this run, as its checkout was taken. It throws where it cannot be had.
+export type StepContext = { signal: AbortSignal; started: (pid: number, command: string, cwd: string) => void; log: (line: string) => void; claim: (folder: string) => Promise<void> }
 // `aside`: what the seat is given to write its answer to, and its raw output, lie outside the run's folder while it
 // works, so that no path into that is told to it. They are in the run's folder once it is back.
 // `noSession`: as a seat is asked it (seats/types.ts).
@@ -322,6 +325,7 @@ type State = {
   meter: Meter // each vendor's readings of its windows and its calls, for each call's points and the run's totals (#91)
   signals: Writer | null // the run's feedback signals (signals.ts): a checked run's only
   treeUnread: boolean // a call's tree could not be read, and that has been said
+  claim: StepContext['claim']
 }
 
 // A call or a child workflow is over as far as the run's count goes.
@@ -365,7 +369,7 @@ function removeRequest(file: string): void {
 // What the checks before the first paid call are asked.
 const checksOf = (o: RunSpec): Launch => ({
   script: o.script, args: o.args, seatMap: o.seatMap, cap: o.cap, cwd: o.cwd, runDir: o.runDir, extraDirs: o.extraDirs, seatNames: Object.keys(o.seats), continues: Boolean(o.follows) && !o.branch && !o.fresh,
-  ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.pingSaid === undefined ? {} : { pingSaid: o.pingSaid }), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
+  ...(o.own?.beside ? { beside: o.own.beside() } : {}), ...(o.branch ? { at: o.branch.commit } : {}), ...(o.confirm ? { confirm: o.confirm } : {}), ...(o.pingSaid === undefined ? {} : { pingSaid: o.pingSaid }), ...(o.wait ? { waitMs: o.holdMaxMs ?? HOLD_MAX_MS } : {}),
 })
 
 // The checks of a run and nothing of the run: no ping, no post, no run folder, no lock and no record.
@@ -464,6 +468,9 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const meter = new Meter(now)
   let checked: Checked | null = null
   let holding: Holding | null = null
+  // What the run holds besides, by the same lock.
+  const beside: Holding[] = []
+  let hold: StepContext['claim'] = async () => {}
   if (g) {
     const seen: Guard = { ...g, codexLimits: () => {
       const l = g.codexLimits()
@@ -481,11 +488,21 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
     // Another run can have taken the checkout since it was looked at. Listening on its pipe settles it.
     const got = await take(g.data, lock)
     if ('refused' in got) return stop([got.refused])
+    hold = async (folder) => {
+      const h = await take(g.data, { ...lock, repo: folder, touchedAt: new Date(now()).toISOString(), beside: lock.repo })
+      if ('refused' in h) throw new Error(`${folder}: ${h.refused}`)
+      beside.push(h)
+    }
+    const moved: string[] = []
+    for (const folder of o.own?.beside?.() ?? []) await hold(folder).catch((e: unknown) => moved.push(message(e)))
     // The last look at what was seen, now that no other run can work here.
-    const moved = o.confirm?.() ?? []
+    if (!moved.length) moved.push(...(o.confirm?.() ?? []))
     if (moved.length) {
-      const back = await release(got)
-      return stop([...moved, ...(back.how === 'failed' ? [`the checkout is not given back: ${back.error}. See it with "npm run engine -- clear ${o.runId}"`] : [])], checked.top)
+      for (const h of [...beside, got]) {
+        const back = await release(h)
+        if (back.how === 'failed') moved.push(`the checkout is not given back: ${back.error}. See it with "npm run engine -- clear ${o.runId}"`)
+      }
+      return stop(moved, checked.top)
     }
     holding = got
   } else {
@@ -499,12 +516,13 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
   const held = holding
   let beat: NodeJS.Timeout | null = null
   let asked: NodeJS.Timeout | null = null
-  let lost = false
+  const lost = new Set<Holding>()
+  const nameOf = (h: Holding): string => (h === held ? 'the checkout' : `the second folder ${h.lock.repo}`)
   let ended!: () => void
   const engineEnd = new Promise<void>((done) => (ended = done))
   const st: State = {
     o, seatMap: checked?.seatMap ?? o.seatMap, away: new Map(checked?.fell.map((v) => [v, checked?.[v]?.until ?? null])), shut: new Map(), asked: new Set(vendorsIn(checked?.seatMap ?? o.seatMap)), journal, reserved: 0, calls: 0, ending: null, reason: null, error: null, fail: () => {}, closing: false, stop: new AbortController(),
-    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false,
+    pending: 0, flying: 0, active: 0, waiting: [], idle: [], ended, root: '', unended: 0, kept: 0, replay: o.replay ?? (o.walk || o.branch ? new Map() : null), interrupt: () => {}, finish: { commits: [], left: [] }, meter, signals, treeUnread: false, claim: hold,
   }
   // The seats running are ended, and no new call is made. By the developer, or with a reason when
   // the engine does it on its own account. A run already at its cap and ended by the developer
@@ -560,23 +578,26 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       }
     }
     if (!held) return
-    let m: string | null = null
-    const clear = `See it with "npm run engine -- clear ${o.runId}${lost ? ` --cwd "${held.lock.repo}"` : ''}", then release it with --release`
+    const clear = `See it with "npm run engine -- clear ${o.runId}${lost.has(held) ? ` --cwd "${held.lock.repo}"` : ''}", then release it with --release`
     const mayRun = st.unended > 0
       ? `${st.unended} ${o.own ? '' : 'seat '}process(es) the engine could not end may still be running`
       : st.flying > 0 ? `${st.flying} call(s) were still out when the engine broke, and their processes may still be running` : null
-    if (mayRun) {
-      const unwritten = await keep(held, mayRun)
-      const marker = unwritten ? ` Its marker could not be rewritten (${unwritten}); the one written when the run began is left.` : ''
-      m = lost
-        ? `the checkout is not given back: ${mayRun}, and its lock file was lost (deleted or replaced by hand). The marker in the checkout's git folder is left, so the checkout is not taken until it is cleared.${marker} ${clear}`
-        : `the checkout is not given back: ${mayRun}.${marker} ${clear}`
-    } else {
-      const r = await release(held)
-      if (r.how === 'failed') m = `the checkout is not given back: ${r.error}. ${clear}`
-      else if (r.how === 'not held' && !lost) m = `the checkout's lock was not this run's at its end (${r.why}; changed by hand), so nothing was removed`
+    // The checkout last: a run that has let go of it holds nothing any more.
+    for (const h of [...beside, held]) {
+      let m: string | null = null
+      if (mayRun) {
+        const unwritten = await keep(h, mayRun)
+        const marker = unwritten ? ` Its marker could not be rewritten (${unwritten}); the one written when the run began is left.` : ''
+        m = lost.has(h)
+          ? `${nameOf(h)} is not given back: ${mayRun}, and its lock file was lost (deleted or replaced by hand). The marker in the checkout's git folder is left, so the checkout is not taken until it is cleared.${marker} ${clear}`
+          : `${nameOf(h)} is not given back: ${mayRun}.${marker} ${clear}`
+      } else {
+        const r = await release(h)
+        if (r.how === 'failed') m = `${nameOf(h)} is not given back: ${r.error}. ${clear}`
+        else if (r.how === 'not held' && !lost.has(h)) m = `${nameOf(h)}'s lock was not this run's at its end (${r.why}; changed by hand), so nothing was removed`
+      }
+      if (m !== null) noted(m)
     }
-    if (m !== null) noted(m)
   }
 
   try {
@@ -624,16 +645,20 @@ async function runOnce(o: RunSpec): Promise<RunEnd> {
       // stops all the same. A touch that only failed to write is said, and is not counted as a touch.
       let failing = false
       beat = setInterval(() => {
-        const t = touch(held, now())
-        if (t === 'lost') {
-          if (beat) clearInterval(beat)
-          lost = true
-          interrupt("the checkout was taken: its lock is no longer this run's (deleted or replaced by hand), and it is not touched from here")
-          return
+        let failed = false
+        for (const h of [held, ...beside]) {
+          const t = touch(h, now())
+          if (t === 'lost') {
+            if (beat) clearInterval(beat)
+            lost.add(h)
+            interrupt(`${nameOf(h)} was taken: its lock is no longer this run's (deleted or replaced by hand), and it is not touched from here`)
+            return
+          }
+          failed ||= t === 'failed'
         }
-        if (t === 'failed' && !failing) o.say("the checkout's lock could not be touched; it is tried again at each touch. While it fails, the lock's last touch grows old")
-        if (t === 'touched' && failing) o.say("the checkout's lock is touched again")
-        failing = t === 'failed'
+        if (failed && !failing) o.say("the checkout's lock could not be touched; it is tried again at each touch. While it fails, the lock's last touch grows old")
+        if (!failed && failing) o.say("the checkout's lock is touched again")
+        failing = failed
       }, o.touchMs ?? TOUCH_MS)
       journal.write('preflight_ok', {
         repo: held.lock.repo, head: checked.head, branch: checked.branch, seatMap: checked.seatMap,
@@ -1411,7 +1436,7 @@ async function runWorkflow(st: State, scriptPath: string, args: unknown, depth: 
       if (!write('step_start', { key, trail: here, name, cwd: place(name).cwd })) return hang()
       let got: StepEnd & { error?: string }
       try {
-        got = await act(name, input, { signal: st.stop.signal, started: (pid, command, cwd) => void write('step_process', { key, pid, command, cwd }), log })
+        got = await act(name, input, { signal: st.stop.signal, started: (pid, command, cwd) => void write('step_process', { key, pid, command, cwd }), log, claim: st.claim })
       } catch (e) {
         got = { output: { failed: message(e) }, known: false, error: message(e) }
       }

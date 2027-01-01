@@ -14,7 +14,7 @@ import { PAIR_SCRIPT, pairArgs, pairSeatMap } from '../src/pair.ts'
 import type { Answer, PairArgs } from '../src/pair.ts'
 import { pairSteps } from '../src/pairsteps.ts'
 import { run } from '../src/runtime.ts'
-import type { RunEnd, RunSpec } from '../src/runtime.ts'
+import type { Own, RunEnd, RunSpec } from '../src/runtime.ts'
 import type { runProcess } from '../src/seats/proc.ts'
 import type { Seat, SeatRequest } from '../src/seats/types.ts'
 import type { Vendor } from '../src/seats/vendors.ts'
@@ -137,7 +137,7 @@ export function players(plays: Record<string, Play> = {}): { seats: Record<strin
 // ---------- a run of it ----------
 export type Ran = { end: RunEnd; result: Record<string, unknown>; lines: Line[]; of: (type: string, name?: string) => Line[]; calls: Asked[]; runDir: string; runId: string; args: PairArgs; logs: string; w: World }
 let made = 0
-export async function pair(o: { w?: World; plays?: Record<string, Play>; builds?: Vendor; build?: string; check?: string; answers?: Answer[]; after?: Ran; over?: Partial<RunSpec>; each?: (lines: Line[]) => void } = {}): Promise<Ran> {
+export async function pair(o: { w?: World; plays?: Record<string, Play>; builds?: Vendor; build?: string; check?: string; answers?: Answer[]; after?: Ran; over?: Partial<RunSpec>; own?: (own: Own) => Own; each?: (lines: Line[]) => void } = {}): Promise<Ran> {
   const w = o.w ?? o.after?.w ?? world()
   const runId = `en_pair${++made}`
   const runDir = path.join(w.dir, 'sandbox', 'engine', runId)
@@ -146,9 +146,11 @@ export async function pair(o: { w?: World; plays?: Record<string, Play>; builds?
   // `each`: told of the journal as it is, again and again while the run goes.
   const file = path.join(runDir, JOURNAL_FILE)
   const watch = o.each && setInterval(() => fs.existsSync(file) && o.each?.(readJournal(fs.readFileSync(file, 'utf8'))), 50)
+  const steps = pairSteps({ args, cwd: w.dir, runDir, runId, data: w.data })
+  // `own`: something of it otherwise.
   const end = await run({
     runId, script: PAIR_SCRIPT, args, argsFile: null, seats, seatMap: pairSeatMap(args.builds), cap: 20, runDir, cwd: w.dir, extraDirs: [], timeoutMs: 60_000, say: () => {},
-    guard: guard(w.data, { codexLimits: () => limits(Date.now(), 10, 10) }), own: pairSteps({ args, cwd: w.dir, runDir, runId, data: w.data }),
+    guard: guard(w.data, { codexLimits: () => limits(Date.now(), 10, 10) }), own: o.own?.(steps) ?? steps,
     ...(o.after ? { follows: o.after.runId, replay: resultsOf(o.after.lines).results } : {}), ...o.over,
   }).finally(() => clearInterval(watch))
   const lines = readJournal(fs.readFileSync(file, 'utf8'))

@@ -132,7 +132,7 @@ It ends:
 - **parked** (exit 3): the build is on the branch and its checks pass, and something of that could not be shown. The account says what. Nothing goes on from there: take it as it is, or start a new pair.
 - **stopped** (exit 3) at `readings`, `checks` or `build`, with its questions. `continue <run id> --answer "<text>"` goes on. At `readings` one answer goes to all the questions and into every later call, and a line `leave out D3` in it takes a demand out. At `checks` it is one more call to who writes them, at `build` one more round for the builder. What was paid for is answered from the journal.
 
-A run goes on only when both folders are on the branch and at the commit that the run before left, with nothing uncommitted, and the sealed checks are the same bytes. Leave the step's folder alone while a pair runs: with a change of yours in it the pair stops before the checks are laid there, names the files, and goes on once they are gone. What you change there just while the checks are written or run is moved into the run's folder, and the log says where.
+A run goes on only when both folders are on the branch and at the commit that the run before left, with nothing uncommitted, and the sealed checks are the same bytes. Leave the step's folder alone while a pair runs: with a change of yours in it the pair stops before the checks are laid there, names the files, and goes on once they are gone. What you change there just while the checks are written or run is moved into the run's folder, and the log says where. While a pair runs no other run can take either of its folders.
 
 The second folder and its branch are never removed by the engine: the end prints the commands. It does not where a link in that folder leads out of it, since git can empty what is behind one: it names the links, and they come off first.
 
@@ -266,7 +266,7 @@ npm run engine -- clear <run id> [--release]
 npm run engine -- clear --cwd <dir> [--release]
 ```
 
-Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. A run that died never reached its own end, so `clear` keeps a copy of its folder in the data folder, as a run's end would (see [Files a run leaves](#files-a-run-leaves)). `--release` gives the checkout back, on the developer's word only, and never while a process still holds it.
+Free. Lists what a run that is no longer running left: the calls its journal says were started and never ended. It ends nothing. A run that died never reached its own end, so `clear` keeps a copy of its folder in the data folder, as a run's end would (see [Files a run leaves](#files-a-run-leaves)). `--release` gives the checkout back, on the developer's word only, and never while a process still holds it. A pair holds two folders: `clear` names both, and gives both back or says which it did not.
 
 ### wait
 
@@ -431,7 +431,7 @@ Each is held by tests in `engine/test/`. The sensitive paths these fall under (S
 - **`folder` never touches what is there.** Proved by `folder.test.ts`, on real git with a bare `origin`.
 - **What goes along into a step's folder comes from the main checkout alone, through no link, and leaves the tree clean.** No link is a junction, so removing the folder leaves what is behind it. Proved by `bring.test.ts`, on real git with real links.
 - **Run folders and declared checkout outputs are checked for containment.** The run folder and every output must land inside the worked repo and be ignored by git, through links and junctions, and a refused launch writes nothing in the folder. Proved by `runfolder.test.ts`, `shortpath.test.ts`, `preflight.test.ts` and `guarded.test.ts`.
-- **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. Proved by `guarded.test.ts`, `lifecycle.test.ts` and `checkout.test.ts`.
+- **One checkout has one owner.** A second run on a checkout is refused while the first runs. A run that died leaves its record until `clear --release`, and a live run is never released. A pair holds its second folder in the same way. Proved by `guarded.test.ts`, `lifecycle.test.ts`, `checkout.test.ts` and `pairclaims.test.ts`.
 - **The journal is append only and survives a torn write.** Lines are numbered from 1 with no gaps, and a write cut short is mended on open. Proved by `journal.test.ts`.
 - **Matching successful calls replay until the first difference.** A continued run answers a call from the journal when its label, prompt and place match, and from the first call that differs every call runs. A failed call is made again. Proved by `continue.test.ts`.
 - **The engine's own failure ends the run, not the script.** A journal that will not take a line ends the run as broke, the seats are ended, and the checkout is given back or left held with a reason. Proved by `lifecycle.test.ts`.

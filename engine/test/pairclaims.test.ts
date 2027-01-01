@@ -1,0 +1,97 @@
+// A pair works in two folders, and holds both as every run holds its one (runtime.ts, checkout.ts, pairsteps.ts). Real
+// git and real `node --test`, stand-ins for both vendors.
+
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { beforeEach, test } from 'node:test'
+import { heldReason, readLock, lockFile, whoHolds } from '../src/checkout.ts'
+import type { Lock } from '../src/checkout.ts'
+import { clearCommand, seams } from '../src/main.ts'
+import { run } from '../src/runtime.ts'
+import type { Own, RunEnd, StepEnd } from '../src/runtime.ts'
+import { fakeSeat } from '../src/seats/fake.ts'
+import { builds, labels, pair, world } from './pair-rig.ts'
+import type { Ran } from './pair-rig.ts'
+import { guard, sh } from './helpers.ts'
+
+beforeEach(() => {
+  for (const k of Object.keys(seams)) delete seams[k as keyof typeof seams]
+})
+
+// Another run, of somebody's own script, that is started in a folder.
+let nth = 0
+const another = (cwd: string, data: string): Promise<RunEnd> => {
+  const runId = `en_other${++nth}`
+  return run({ runId, script: path.join(import.meta.dirname, '..', 'workflows', 'brief.js'), args: { brief: 'x', answers: [] }, argsFile: null, seats: { claude: fakeSeat('claude', () => ({ output: 'ok' })) }, seatMap: {}, cap: 1, runDir: path.join(cwd, 'sandbox', 'engine', runId), cwd, extraDirs: [], timeoutMs: 5000, say: () => {}, guard: guard(data) })
+}
+const why = (end: RunEnd): string => (end.how === 'precondition' ? end.reasons.join('\n') : end.how)
+const holders = async (r: Ran): Promise<Array<string | null>> => Promise.all([r.w.dir, r.args.folder].map((f) => heldReason(r.w.data, f)))
+
+test('no other run takes the second folder while a pair is at work in it, and a run that goes on holds it from its start', async () => {
+  const w = world()
+  const seen: string[] = []
+  // A seat answers at once here, so what is asked of the folder meanwhile is asked as a step begins.
+  const asks = (at: string) => (own: Own): Own => ({ ...own, step: async (name, input, c) => {
+    if (name === at && !seen.length) {
+      const [folder] = own.beside?.() as [string]
+      const holder = (await whoHolds(w.data, folder)) as Lock | null
+      seen.push(`${holder?.runId} ${holder?.repo === folder}`, why(await another(folder, w.data)))
+    }
+    return own.step(name, input, c)
+  } })
+  const r = await pair({ w, own: asks('judge the build'), plays: { implementer: builds(), faults: () => ({ fail: 'broke off' }) } })
+  assert.equal(seen[0], `${r.runId} true`)
+  assert.match(seen[1] ?? '', new RegExp(`the checkout is owned by run ${r.runId}, which is running`))
+  assert.deepEqual(await holders(r), [null, null])
+
+  // Nothing makes the folder in the run that goes on, so it is held from the start.
+  seen.length = 0
+  const next = await pair({ after: r, own: asks('original') })
+  assert.equal(seen[0], `${next.runId} true`)
+  assert.match(seen[1] ?? '', new RegExp(`owned by run ${next.runId}, which is running`))
+  assert.deepEqual([next.result.status, labels(next), await holders(next)], ['complete', ['faults'], [null, null]])
+  assert.equal(readLock(lockFile(w.data, r.args.folder)), null)
+})
+
+test('a command that would not go leaves both folders held, each with why, and clear names both and gives both back', async () => {
+  const stays = (own: Own): Own => ({ ...own, step: async (name, input, c): Promise<StepEnd> => {
+    if (name !== 'judge the base') return own.step(name, input, c)
+    c.started(4242, 'npm test', 'there')
+    return { output: { unknown: 'it would not go' }, known: false, unended: true }
+  } })
+  const r = await pair({ own: stays, over: { keep: true } })
+  assert.equal(r.result.stopPoint, 'checks')
+  assert.match(r.logs, /the second folder \S+ is not given back: 1 process\(es\) the engine could not end may still be running\. See it with/)
+  for (const held of await holders(r)) assert.match(String(held), new RegExp(`left by run ${r.runId}, which is not running`))
+  assert.match(why(await another(r.args.folder, r.w.data)), new RegExp(`left by run ${r.runId}`))
+  // Nor is it gone on from so.
+  const next = await pair({ after: r })
+  assert.match(why(next.end), new RegExp(`${path.basename(r.args.folder)}: the checkout's lock was left by run ${r.runId}`))
+
+  const out: string[] = []
+  seams.say = (l) => void out.push(l)
+  process.env.CENTIMANUS_DATA = r.w.data
+  const clear = async (...argv: string[]): Promise<[number, string]> => {
+    out.length = 0
+    return [await clearCommand(argv), out.join('\n')]
+  }
+  const [code, said] = await clear(r.runId)
+  assert.equal(code, 0)
+  assert.ok(said.startsWith(`run ${r.runId} holds ${r.w.dir}\n`), said)
+  assert.ok(said.includes(`it holds ${r.args.folder} too, on purpose: 1 process(es) the engine could not end may still be running`), said)
+  assert.deepEqual([(await holders(r)).every((h) => h !== null)], [true])
+  const [gave, told] = await clear(r.runId, '--release')
+  assert.deepEqual([gave, await holders(r)], [0, [null, null]], told)
+  assert.ok(told.includes(`Released ${r.args.folder}.\nReleased. Going again`), told)
+  assert.match((await clear(r.runId))[1], /no checkout is held by run/)
+  sh(r.args.folder, 'status')
+})
+
+test('where somebody holds the second folder that a pair made, the pair stops and leaves it as it is', async () => {
+  const r = await pair({ own: (own) => ({ ...own, step: (name, input, c) => own.step(name, input, { ...c, claim: async (folder) => {
+    throw new Error(`${folder}: the checkout is owned by somebody`)
+  } }) }) })
+  assert.deepEqual([r.result.stopPoint, labels(r)], ['readings', []])
+  assert.match(String(r.result.problem), /owned by somebody$/)
+  assert.match(r.logs, /is there and is not held by this run, so it is left as it is/)
+})

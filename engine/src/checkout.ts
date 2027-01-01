@@ -24,6 +24,7 @@ export type Lock = {
   pid: number
   startedAt: string // when the owning process started
   touchedAt: string // rewritten every TOUCH_MS while the owner lives
+  beside?: string // the checkout that the same run holds along with this one (a pair's second folder)
 }
 
 // What the owner keeps in the checkout's git folder while it holds the pipe. `reason`: why it was
@@ -444,13 +445,15 @@ export async function keep(h: Holding, reason: string): Promise<string | null> {
 // ---------- finding what a run left ----------
 
 // A run's checkout, found by its lock file under this data folder or, with `repo`, by the checkout
-// itself. Null `runId`: whatever run the checkout's records name, or none that can be read.
+// itself. Null `runId`: whatever run the checkout's records name, or none that can be read. Of two that a run
+// holds it is the one it works in. `alone`: no other than `repo` is looked at.
 type Located = Records | { none: string } | { failed: string }
 
-function locate(data: string, runId: string | null, repo: string | null): Located {
+function locate(data: string, runId: string | null, repo: string | null, alone = false): Located {
   let top: string | null = null
+  let beside: string | null = null
   const unread: string[] = []
-  if (runId !== null) {
+  if (runId !== null && !alone) {
     let names: string[] = []
     try {
       names = fs.readdirSync(locksDir(data))
@@ -463,8 +466,11 @@ function locate(data: string, runId: string | null, repo: string | null): Locate
       const seen = look(file, parseLock)
       if (seen.is === 'failed') unread.push(`${file}: ${seen.error}`)
       if (seen.is === 'found' && seen.v.runId === runId) {
-        top = seen.v.repo
-        break
+        if (seen.v.beside === undefined) {
+          top = seen.v.repo
+          break
+        }
+        beside = seen.v.repo
       }
     }
   }
@@ -473,6 +479,7 @@ function locate(data: string, runId: string | null, repo: string | null): Locate
     if (!g.ok || !g.out) return { failed: `${repo} is not a git checkout: ${g.out}` }
     top = path.resolve(g.out)
   }
+  top ??= beside
   if (top === null) {
     if (unread.length) return { failed: `a checkout's lock could not be read, so whether it is run ${runId}'s is not known: ${unread.join('; ')}` }
     return { none: `no checkout's lock names run ${runId}` }
@@ -494,8 +501,8 @@ function locate(data: string, runId: string | null, repo: string | null): Locate
 // pipe, stalled or not. It holds the pipe itself while it does, so no run takes the checkout
 // meanwhile and no other clear acts at the same time, and looks at the records again under it:
 // what it removes is what is there then, a damaged record included.
-export async function releaseIfGone(data: string, runId: string | null, repo: string | null = null): Promise<Released> {
-  const found = locate(data, runId, repo)
+export async function releaseIfGone(data: string, runId: string | null, repo: string | null = null, alone = false): Promise<Released> {
+  const found = locate(data, runId, repo, alone)
   if ('failed' in found) return { how: 'failed', error: found.failed }
   if ('none' in found) return { how: 'not held', why: found.none }
   const pipe = pipeOf(data, found.key)
@@ -503,7 +510,7 @@ export async function releaseIfGone(data: string, runId: string | null, repo: st
   if (got === 'held') return { how: 'alive', says: ownerSays((await ask(pipe)) ?? 'silent') }
   if ('error' in got) return { how: 'failed', error: `the checkout's pipe could not be listened on: ${got.error}` }
   try {
-    const now = locate(data, runId, found.repo)
+    const now = locate(data, runId, found.repo, alone)
     if ('failed' in now) return { how: 'failed', error: now.failed }
     if ('none' in now) return { how: 'not held', why: now.none }
     for (const { what, file, seen } of each(now)) {
@@ -624,8 +631,8 @@ export type ClearReport = {
 }
 
 // What a run left, for the developer to look at. It lists and ends nothing. Null: nothing found.
-export async function clearReport(data: string, runId: string | null, repo: string | null = null): Promise<ClearReport | { failed: string } | null> {
-  const found = locate(data, runId, repo)
+export async function clearReport(data: string, runId: string | null, repo: string | null = null, alone = false): Promise<ClearReport | { failed: string } | null> {
+  const found = locate(data, runId, repo, alone)
   if ('failed' in found) return found
   if ('none' in found) return null
   const lock = [found.lock, found.away].map((x) => (x?.seen.is === 'found' ? x.seen.v : null)).find((v) => v !== null) ?? null
