@@ -126,8 +126,14 @@ test('a pair goes on only from both folders and the sealed checks as it left the
   const refused = await does(d, continueCommand, go)
   assert.deepEqual([refused.code, refused.paid], [1, []])
   assert.match(refused.text, /start a new pair/)
-  // What `clear` says of a pair that died with such a thing left.
-  assert.match(leftOfPair(dir, d.w.dir).join('\n'), /the pair's checks lie in .*: test\/slug\.pair\.test\.mjs\. The sealed ones are in .*\n.*second folder is .*, on branch centimanus\/build-.*, with changes in no commit: src\/new\.mjs/)
+  // What `clear` says of a pair that died with such a thing left, also where git knows the check but no commit has it.
+  sh(d.w.dir, 'add', TEST)
+  assert.match(leftOfPair(dir, d.w.dir).join('\n'), /the pair's checks lie in .*: test\/slug\.pair\.test\.mjs\. The sealed ones are in .*\n.*second folder is .*, on branch centimanus\/build-.*, with changes in no commit: src\/new\.mjs$/)
+  sh(d.w.dir, 'rm', '-q', '--cached', TEST)
+  // And of one that died with a fault in: nobody is to take that for the builder's.
+  fs.writeFileSync(path.join(dir, 'planted.json'), JSON.stringify({ id: 'F2', file: 'src/new.mjs' }))
+  assert.match(leftOfPair(dir, d.w.dir).join('\n'), /\nthe change in src\/new\.mjs there is no work of the builder's: the engine had put the fault F2 into it on purpose/)
+  fs.rmSync(path.join(dir, 'planted.json'))
   fs.rmSync(path.join(args.folder, 'src/new.mjs'))
   fs.rmSync(path.join(d.w.dir, 'test'), { recursive: true })
   d.plays.fixer = builds(GOOD)

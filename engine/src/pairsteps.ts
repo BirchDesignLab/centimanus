@@ -38,6 +38,7 @@ export type Sealed = Seal & { copy: string } // `copy`: the folder that holds th
 export type Draft = { folder: string | null; files: string[] }
 
 const known = (output: unknown): StepEnd => ({ output, known: true })
+const PLANTED_FILE = 'planted.json' // the fault that is in the second folder now
 const LONGEST_DIFF = 120_000
 const LARGEST_READ = 1024 * 1024
 const ALL_READ = 256 * 1024 * 1024
@@ -354,8 +355,14 @@ export function pairSteps(o: StepsOptions): Own {
       while (tail < Math.min(find.length, replace.length) - from && find.at(-1 - tail) === replace.at(-1 - tail)) tail += 1
 
       const counts = own('counts')
+      // For `clear`, where the engine dies with it in.
+      const note = path.join(o.runDir, PLANTED_FILE)
+      fs.writeFileSync(note, JSON.stringify({ id: fault.id, file: fault.file }))
       fs.writeFileSync(file, wrong)
-      const r = await inBuild(input.seal, input.checks, c, counts, () => fs.writeFileSync(file, bytes))
+      const r = await inBuild(input.seal, input.checks, c, counts, () => {
+        fs.writeFileSync(file, bytes)
+        fs.rmSync(note)
+      })
       const line = lineRan(counts, { file, text: wrong, from: at + from, to: at + replace.length - tail, before: input.loaded.includes(fault.file) })
       const onlyLoads = input.ran && !functionRan(counts, files.map((f) => path.join(build, f)))
       fs.rmSync(counts, { recursive: true, force: true })
@@ -597,11 +604,15 @@ export function leftOfPair(runDir: string, step: string): string[] {
     if (!isPairScript(String(lines.find((l) => l.type === 'run_start')?.script))) return []
     const { folder, made } = JSON.parse(fs.readFileSync(path.join(runDir, KEPT_ARGS), 'utf8')) as PairArgs
     const seal = lastSeal(lines)
-    const lie = seal?.files.filter((f) => fs.existsSync(path.join(step, f.path)) && !git(step, ['ls-files', '--error-unmatch', '--', f.path]).ok).map((f) => f.path) ?? []
-    const all = git(folder, ['status', '--porcelain', '--untracked-files=all']).out.split('\n').filter(Boolean)
+    // Staged ones are known to git and are in no commit.
+    const lie = seal?.files.filter((f) => fs.existsSync(path.join(step, f.path)) && !git(step, ['cat-file', '-e', `HEAD:${f.path}`]).ok).map((f) => f.path) ?? []
+    const all = git(folder, ['status', '--porcelain', '--untracked-files=all']).out.split('\n').filter(Boolean).map((l) => l.trim().replace(/^\S+\s+/, ''))
+    const note = path.join(runDir, PLANTED_FILE)
+    const fault = fs.existsSync(note) ? (JSON.parse(fs.readFileSync(note, 'utf8')) as { id: string; file: string }) : null
     return [
       ...(lie.length ? [`the pair's checks lie in ${step}, in no commit: ${lie.join(', ')}. The sealed ones are in ${seal?.copy}`] : []),
-      ...(fs.existsSync(folder) ? [`the pair's second folder is ${folder}, on branch ${made}, at ${first(headOf(folder))}, ${all.length ? `with changes in no commit: ${all.slice(0, 5).map((l) => l.trim().replace(/^\S+\s+/, '')).join(', ')}` : 'with nothing uncommitted in it'}`] : []),
+      ...(fs.existsSync(folder) ? [`the pair's second folder is ${folder}, on branch ${made}, at ${first(headOf(folder))}, ${all.length ? `with changes in no commit: ${all.slice(0, 5).join(', ')}` : 'with nothing uncommitted in it'}`] : []),
+      ...(fault && all.includes(fault.file) ? [`the change in ${fault.file} there is no work of the builder's: the engine had put the fault ${fault.id} into it on purpose. As it was built it is in the last commit there`] : []),
     ]
   } catch {
     return [] // What cannot be read is said by what reads the journal.

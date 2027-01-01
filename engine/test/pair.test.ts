@@ -39,6 +39,23 @@ test('other examples of one demand, a difference, and what a reader asks are que
   assert.deepEqual(got.questions, ['D1: a. The two give other examples of it. Codex: x. Claude: other. Does each hold?', 'D2: p or q?', 'Codex asks: how long?'])
 })
 
+test('a word that says that there is no example is none, and none is a question that shows what each reader took from it', () => {
+  const ask = (a: string, b: string): string[] => cover({ check: reading(['it is refused', a]), build: reading(['it gives nothing', b]), sorted: { demands: [{ says: 'an empty text', from: ['C1', 'B1'] }], differ: [] }, answers: [], names: NAMES }).questions
+  for (const none of ['', 'none', 'None.', 'n/a', 'N/A', '-', '\u2014', '`none`', '"none"', 'no example', 'No example given', 'No example is given in the contract.', '(not applicable)']) {
+    assert.deepEqual(ask(none, none), ['D1: an empty text. Not every line of it has an example, so whether the two mean the same cannot be told. Codex: it is refused (example: none). Claude: it gives nothing (example: none). Does each hold?'], none)
+  }
+  assert.match(ask('a b gives a-b', 'none').join(), /Codex: it is refused \(example: a b gives a-b\)\. Claude: it gives nothing \(example: none\)/)
+  // What only has such a word in it is an example.
+  assert.deepEqual(ask('none of the words is kept', 'None of the words is kept'), [])
+})
+
+test('marks around an example, or around a part of it, make it no other one, and quotes that say what it is stay', () => {
+  const same = (a: string, b: string): boolean => !cover({ check: reading(['a', a]), build: reading(['a', b]), sorted: { demands: [{ says: 'a', from: ['C1', 'B1'] }], differ: [] }, answers: [], names: NAMES }).questions.length
+  for (const other of ['`Hello World` gives `hello-world`', '"Hello World" gives "hello-world"', "'Hello World' gives 'hello-world'", '"Hello World gives hello-world"', '\u201cHello World\u201d gives hello-world']) assert.ok(same('Hello World gives hello-world', other), other)
+  assert.ok(same("it's gives its", "`it's` gives its"))
+  for (const [a, b] of [['"1" gives 1', '1 gives 1'], ['"" is refused', 'is refused'], ["'null' is kept", 'null is kept'], ['a gives b', 'a gives c'], ["it's", 'its']] as const) assert.ok(!same(a, b), a)
+})
+
 test('an answer settles the questions and may leave demands out, and more than twelve are never gone on with', () => {
   const lines = Array.from({ length: 13 }, (_, i): [string, string] => [`n${i}`, `e${i}`])
   const all = { check: reading(...lines), build: reading(...lines), sorted: { demands: lines.map(([says], i) => ({ says, from: [`C${i + 1}`, `B${i + 1}`] })), differ: [] }, names: NAMES }

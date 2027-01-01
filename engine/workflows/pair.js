@@ -42,7 +42,7 @@ const READ = [
   'You read a contract for a piece of work before anything is built. Somebody else reads it too, apart from you, and the two readings are then laid beside each other. Build nothing, run nothing and change no file. You may read the project in this folder to understand the words.',
   CONTRACT,
   'Give back:',
-  '- `lines`: what must be true when it is done, one thing in each line, in `says`. In `example` one input and what comes out of it, or what is done and what is then seen. Where the contract gives an example for it, give that one, word for word. At most 12 lines. Only what the contract asks for: nothing that would merely be nice.',
+  '- `lines`: what must be true when it is done, one thing in each line, in `says`. In `example` one input and what comes out of it, or what is done and what is then seen. Where the contract gives an example for it, give that one, word for word. Where there is none to give leave it empty: no "none" and no dash. At most 12 lines. Only what the contract asks for: nothing that would merely be nice.',
   '- `asks`: what the contract leaves open and cannot be built without knowing, each as a question. None is fine: `[]`.',
 ].join('\n\n')
 const check = await agent(READ, { label: 'reading-check', schema: READING })

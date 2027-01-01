@@ -190,10 +190,16 @@ export type Demand = { id: string; says: string; check: Line[]; build: Line[] }
 // `left`: the demands that the person's answer left out.
 export type Covered = { demands: Demand[]; questions: string[]; left: Demand[]; problem: string | null }
 
-const words = (s: string): string => s.toLowerCase().replace(/\s+/g, '')
+// Marks around a part of an example make it no other one. Quotes around a number, a word of code or nothing stay: "1" is not 1.
+const unmarked = (s: string): string => s.replace(/`/g, '').replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'").replace(/"([^"]*)"|(?<![\p{L}\p{N}])'([^']*)'(?![\p{L}\p{N}])/gu, (all: string, a?: string, b?: string) => (/^\s*(?:[\d.,+-]*|true|false|null|undefined)\s*$/i.test(a ?? b ?? '') ? all : (a ?? b ?? '')))
+// An example's words, and '' where there is none, however that is said.
+const words = (s: string): string => {
+  const out = unmarked(s).toLowerCase().replace(/\s+/g, '')
+  return saysNothing(out) || /^\(?(?:noexamples?|noneexamples?|notapplicable|notgiven|nonegiven)(?:(?:is|are|was|were)?(?:given|named|provided|there))?(?:(?:in|by)thecontract)?\)?\.?$/.test(out) ? '' : out
+}
 const sameExamples = (a: Line[], b: Line[]): boolean => {
   const [x, y] = [a, b].map((lines) => [...new Set(lines.map((l) => words(l.example)))].sort()) as [string[], string[]]
-  return !x.includes('') && x.length === y.length && x.every((e, i) => e === y[i])
+  return x.length === y.length && x.every((e, i) => e === y[i])
 }
 
 // The demands that an answer leaves out: a line of its own, `leave out D3, D5`.
@@ -214,12 +220,15 @@ export function cover(o: { check: Reading; build: Reading; sorted: Sorted; answe
     all.push(d)
     return d
   }
-  const example = (lines: Line[]): string => lines.map((l) => l.example.trim() || 'none').join(' / ')
+  const given = (l: Line): string => (words(l.example) ? l.example.trim() : 'none')
+  const example = (lines: Line[]): string => lines.map(given).join(' / ')
+  const line = (lines: Line[]): string => lines.map((l) => `${l.says} (example: ${given(l)})`).join(' / ')
   const only = (d: Demand): string => `${d.id}: only ${d.check.length ? o.names.check : o.names.build} took the contract to ask for this: ${d.says} (example: ${example([...d.check, ...d.build])}). Is it asked for?`
   for (const s of o.sorted.demands) {
     const d = add(s.says, s.from)
     if (!d.check.length && !d.build.length) questions.push(`${d.id}: neither reading has this, and it came up as they were compared: ${d.says}. Is it asked for?`)
     else if (!d.check.length || !d.build.length) questions.push(only(d))
+    else if ([...d.check, ...d.build].some((l) => !words(l.example))) questions.push(`${d.id}: ${d.says}. Not every line of it has an example, so whether the two mean the same cannot be told. ${o.names.check}: ${line(d.check)}. ${o.names.build}: ${line(d.build)}. Does each hold?`)
     else if (!sameExamples(d.check, d.build)) questions.push(`${d.id}: ${d.says}. The two give other examples of it. ${o.names.check}: ${example(d.check)}. ${o.names.build}: ${example(d.build)}. Does each hold?`)
   }
   for (const s of o.sorted.differ) questions.push(`${add(s.question, s.from).id}: ${s.question}`)

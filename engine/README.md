@@ -114,7 +114,7 @@ npm run engine -- pair <contract.md | -> --repo <dir> --check <command> --build 
 
 A pair is meant to be blind: who builds does not know the checks, and who writes the checks does not know the build. What is **shown** is that the checks were written and sealed before anything was built, that none was ever in the builder's folder or in git while it worked, and whether what its calls opened has anything of them. What is **only trusted** is that it did not read them in a way its events do not show: nothing on the machine would stop it. So the words at the end are "no access was seen", and no more.
 
-1. Both vendors read the contract, each alone. Whatever only one of them took from it, whatever the two cannot both be right about, and each demand that they give other examples for is a question to you. The engine compares the lines and the examples by itself, so the seat that sorts them cannot leave a difference out.
+1. Both vendors read the contract, each alone. Whatever only one of them took from it, whatever the two cannot both be right about, and each demand that they give other examples for, or that a line gives none for, is a question to you. The engine compares the lines and the examples by itself, so the seat that sorts them cannot leave a difference out.
 2. One writes checks, one or more for each demand, while nothing is built. The engine seals them and runs them: each must fail at its own assertion, or be true already. It has one repair.
 3. The other builds in a second folder, `<repo>-build-<id>` beside the repository, on a branch `centimanus/build-<id>`. The engine commits what it built, takes the step's branch along, runs `--build` and then the checks there, and takes them out again. A builder is told what `--build` printed at its end where that did not pass, or the id and the message of each check that did not, and nothing else of it. It has two rounds of fixing.
 4. The builder's vendor names one fault for each demand, a mistake to be put in on purpose. The engine puts each in, one at a time, runs `--build` and the checks, and takes it out. A fault counts as caught only when it built, a check of its demand failed at its own assertion, and the line it changed is known to have run. One that only broke the file as it loads is no catch: where no check passes and each says what it said before the build, or where no function of what was built ran any more. The account prints what each check said, so that you can tell a wrong result from an error.
@@ -465,6 +465,7 @@ If Git does not already ignore the folder, the engine adds `/sandbox/engine/` or
   result.json             what the script returned (or { "error": ... })
   account.md              a pair's: what was asked, caught, missed and not known, and whether an access was seen
   sealed-<n>/             a pair's checks as they were sealed
+  planted.json            the fault that is in the second folder just now
   draft-<n>/, left-<n>/   what a pair's seat or command left in a folder, moved out of it
   agents/
     01-<label>/           one folder per call, numbered in order

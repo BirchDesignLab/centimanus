@@ -66,7 +66,7 @@ export function accountOf(o: Ended, a: PairArgs, runId: string): Account {
     ['What was asked', [
       list(demands.flatMap((d) => [
         `${d.id}: ${one(d.says)}. Checks: ${o.checks.filter((c) => c.id.startsWith(`${d.id}.`)).map((c) => c.id).join(', ')}`,
-        ...[[checker, d.check], [builder, d.build]].flatMap(([name, lines]) => (lines as typeof d.check).map((l) => `  as ${name as string} read it: ${one(l.says)} (example: ${one(l.example) || 'none'})`)),
+        ...[[checker, d.check], [builder, d.build]].flatMap(([name, lines]) => (lines as typeof d.check).map((l) => `  as ${name as string} read it: ${one(l.says)} (example: ${saysNothing(l.example) ? 'none' : one(l.example)})`)),
       ]), 'Nothing.').replace(/^- {3}/gm, '  - '),
       ...(left.length ? [`Left out by your answer:\n\n${list(left.map((d) => `${d.id}: ${one(d.says)}`), '')}`] : []),
       'That both read it wrong in the same way is not found by anything here. Only you can see that.',

@@ -8,6 +8,7 @@ import path from 'node:path'
 import { test } from 'node:test'
 import type { Told } from '../src/judge.ts'
 import { cameTo } from '../src/pair.ts'
+import { leftOfPair } from '../src/pairsteps.ts'
 import { functionRan, lineRan, loadedIn } from '../src/ran.ts'
 import { GOOD, builds, checksText, faults, keptClean, labels, opened, pair, plants, writes } from './pair-rig.ts'
 import { tmp } from './helpers.ts'
@@ -111,15 +112,22 @@ test('a builder whose calls show a check is said to have come across them, and t
 
 test('a run that is ended while a fault is in takes it out, and both folders are as git knows them', async () => {
   const ac = new AbortController()
+  let left: string | undefined
   // Slow with the fault in, so that it is ended in the middle: once the checks are running on it.
   const slow = "join(Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000) ? '_' : '-')"
-  const first = pair({ plays: faults({ replace: slow }, {}), over: { signal: ac.signal }, each: (lines) => {
+  const first = pair({ plays: faults({ replace: slow }, {}), over: { signal: ac.signal, keep: true }, each: (lines) => {
     const since = lines.findIndex((l) => l.type === 'step_start' && l.name === 'plant F1')
-    if (since >= 0 && lines.slice(since).filter((l) => l.type === 'step_process').length === 2) ac.abort()
+    if (since < 0 || lines.slice(since).filter((l) => l.type === 'step_process').length !== 2) return
+    const start = lines.find((l) => l.type === 'run_start')
+    left ??= leftOfPair(path.join(String(start?.cwd), 'sandbox', 'engine', String(start?.runId)), String(start?.cwd)).join('\n')
+    ac.abort()
   } })
   const r = await first
   assert.equal(r.end.how, 'interrupted', JSON.stringify(r.end))
   assert.deepEqual(r.of('step_end', 'plant F1').map((l) => l.known), [false])
+  // What `clear` would have said, had it died there, and that it says no such thing now.
+  assert.match(left ?? '', /the change in src\/slug\.mjs there is no work of the builder's: the engine had put the fault F1 into it on purpose/)
+  assert.ok(!leftOfPair(r.runDir, r.w.dir).join().includes('fault'))
   assert.equal(fs.readFileSync(path.join(r.args.folder, 'src', 'slug.mjs'), 'utf8'), GOOD)
   assert.match(r.logs, /the second folder is .* with nothing uncommitted in it/)
   keptClean(r)
