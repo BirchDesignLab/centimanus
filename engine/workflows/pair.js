@@ -58,7 +58,7 @@ const sorted = await agent([
   'Give back:',
   '- `demands`: one for each thing that is asked for, in `says`, with the ids of the lines that say it in `from`. Lines of both readings go together only when they ask for the same. A line that only one of them has is a demand of its own.',
   '- `differ`: where the two cannot both be right, one question for the person who wrote the contract in `question`, with the ids of the lines in `from`.',
-  'Every line is in one of the two. Leave none out, also one that you think is wrong.',
+  'Every line is in one of the two, and in one demand or question alone: an id that you name again counts only where it came first. Leave none out, also one that you think is wrong.',
 ].join('\n\n'), { label: 'compare', schema: SORTED })
 if (sorted === null) return failed('readings', 'compare')
 const cover = await step('cover', { check, build, sorted, answers: answered('readings') })

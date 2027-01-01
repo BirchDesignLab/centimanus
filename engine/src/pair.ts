@@ -223,7 +223,9 @@ export function cover(o: { check: Reading; build: Reading; sorted: Sorted; answe
   const used = new Set<string>()
   const all: Demand[] = []
   const questions: string[] = []
-  const add = (says: string, from: string[]): Demand => {
+  // A line that is named again counts where it came first: two demands on one line would hide that it is one.
+  const add = (says: string, ids: string[]): Demand => {
+    const from = ids.filter((id) => !used.has(id))
     for (const id of from) used.add(id)
     const d = { id: `D${all.length + 1}`, says, check: check.filter((l) => from.includes(l.id)), build: build.filter((l) => from.includes(l.id)) }
     all.push(d)

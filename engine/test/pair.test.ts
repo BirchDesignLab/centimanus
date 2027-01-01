@@ -20,6 +20,20 @@ test('two readings that say the same, with the same examples but for spaces and 
   assert.deepEqual([got.questions, got.problem, got.demands.map((d) => d.id)], [[], null, ['D1']])
 })
 
+test('a line of a reading counts once, where it is named first, and what another demand then lacks is a question', () => {
+  const two = { check: reading(['a', 'x'], ['b', 'y']), build: reading(['a', 'x'], ['b', 'y']), answers: [], names: NAMES }
+  // B1 is given to both demands, so that the second one seems to be in both readings. B2 is left out.
+  const got = cover({ ...two, sorted: { demands: [{ says: 'a', from: ['C1', 'C1', 'B1'] }, { says: 'b', from: ['C2', 'B1'] }], differ: [] } })
+  assert.deepEqual(got.demands.map((d) => [d.id, d.check.length, d.build.length]), [['D1', 1, 1], ['D2', 1, 0], ['D3', 0, 1]])
+  assert.deepEqual(got.questions, [
+    'D2: only Codex took the contract to ask for this: b (example: y). Is it asked for?',
+    'D3: only Claude took the contract to ask for this: b (example: y). Is it asked for?',
+  ])
+  // One that a demand has is not had again by a question, which is asked all the same.
+  const differ = cover({ ...two, sorted: { demands: [{ says: 'a', from: ['C1', 'B1'] }, { says: 'b', from: ['C2', 'B2'] }], differ: [{ question: 'x or y?', from: ['C1', 'B2'] }] } })
+  assert.deepEqual([differ.questions, differ.demands.at(-1)], [['D3: x or y?'], { id: 'D3', says: 'x or y?', check: [], build: [] }])
+})
+
 test('whatever only one reader has is a question, whether the comparing seat says so, hides it or makes it up', () => {
   const two = { check: reading(['a', 'x'], ['only Codex', 'y']), build: reading(['a', 'x'], ['only Claude', 'z']), answers: [], names: NAMES }
   const got = cover({ ...two, sorted: { demands: [{ says: 'a', from: ['C1', 'B1'] }, { says: 'made up', from: [] }, { says: 'only Codex', from: ['C2'] }], differ: [] } })
