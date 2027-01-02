@@ -70,6 +70,7 @@ function agent(s: Spec): RunAgent {
     denials: null,
     task: null,
     group: null,
+    unended: false,
   }
 }
 
@@ -89,6 +90,7 @@ function makeRun(specs: Spec[], o: RunSpec = {}): Run {
     source: 'workflow',
     openedAt: null,
     how: null,
+    endedWhy: null,
     name: o.ended ? 'test' : null,
     nameAt: endedAt,
     state: o.ended ? 'ended' : 'running',

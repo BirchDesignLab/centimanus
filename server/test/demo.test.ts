@@ -194,3 +194,30 @@ async function builds(port: number): Promise<void> {
     assert.match(got.reason, why)
   }
 }
+
+test('the demo writes the broke run with its own end time, error and unended last agent, and leaves an ordinary run alone', async () => {
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const demoGo = '../../scripts/demo-go.mjs'
+  const { writeStoppedRuns } = (await import(demoGo)) as { writeStoppedRuns: (data: string, now: number) => void }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-writer-'))
+  try {
+    const now = Date.parse('2027-01-01T12:00:00Z')
+    writeStoppedRuns(dir, now)
+    const lines = (id: string) => fs.readFileSync(path.join(dir, 'engine-run-folders', id, 'journal.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { type: string; t: string; how?: string; error?: string; ok?: boolean; unended?: boolean })
+    const broke = lines('en_demobroke1')
+    const end = broke.find((l) => l.type === 'run_end')!
+    assert.equal(end.how, 'broke')
+    assert.equal(end.error, 'the engine broke: the journal could not be written (no space left on the disk)')
+    assert.equal(Date.parse(end.t), now - 73 * 60 * 1000)
+    const ends = broke.filter((l) => l.type === 'agent_end')
+    assert.deepEqual([ends.at(-1)!.ok, ends.at(-1)!.unended], [false, true])
+    assert.deepEqual([ends[0]!.ok, ends[0]!.unended], [true, undefined])
+    const plain = lines('en_demoended1')
+    assert.ok(plain.filter((l) => l.type === 'agent_end').every((l) => l.ok === true && l.unended === undefined))
+    assert.equal(Date.parse(plain.find((l) => l.type === 'run_end')!.t), now - 63 * 60 * 1000 + 9 * 60 * 1000)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

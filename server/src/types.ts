@@ -68,7 +68,7 @@ export interface EngineRun {
   then: 'pr' | 'not said' | null
   attempts: number // paid attempts reserved
   // How the run ended, in the engine's word, or null while it has not.
-  how: 'returned' | 'threw' | 'precondition' | 'capped' | 'interrupted' | null
+  how: 'returned' | 'threw' | 'precondition' | 'capped' | 'interrupted' | 'unkept' | 'broke' | null
   // What a reader that knew the script made of its result, and what to do next. Null: no reader
   // knew it, and the script only "returned".
   what: 'complete' | 'parked' | 'stopped' | null
@@ -78,6 +78,9 @@ export interface EngineRun {
   // The task at work, when the script's args name one.
   task: string | null
   calls: EngineCall[]
+  // What the engine could not end, by the call's label or the step's name, in the order it was said.
+  // A process of each may still be running.
+  unended: string[]
   // The session ids the run's seats ran under. A hook session with one of these ids is the run's.
   sessions: string[]
 }
@@ -328,6 +331,8 @@ export interface RunAgent {
   // ran that task: two runs of one task number are two groups. Null outside any task.
   task: string | null
   group: string | null
+  // The engine could not end it: its process may still be running.
+  unended: boolean
 }
 
 // What a run's own record says about where it came from. A workflow run inside Claude Code has no
@@ -339,9 +344,12 @@ export interface Run {
   source: RunSource
   // The run's own start, when its record has one: an engine run's first line. Null for a workflow run.
   openedAt: number | null
-  // How an engine run ended, by its last line: returned, threw, precondition, capped or interrupted.
-  // Null until it has, and for a workflow run.
+  // How an engine run ended, in its last line's own word: returned, threw, precondition, capped,
+  // interrupted, unkept, broke, or one this inbox does not know. Null until it has, and for a workflow run.
   how: string | null
+  // Why the engine ended an engine run, in its own words: the reason of its end, when it gave one.
+  // Null otherwise, and for a workflow run.
+  endedWhy: string | null
   name: string | null
   nameAt: number | null
   state: 'running' | 'ended' | 'unconfirmed'

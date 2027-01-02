@@ -401,7 +401,7 @@ test("a journal the engine wrote reads to the end and reduces to a run that is c
   assert.equal(s?.ended, true)
   assert.equal(s?.need, null)
   assert.equal(s?.title, 'sdd-task.js')
-  assert.deepEqual(s?.engine, { script: 'sdd-task.js', repo: null, cap: 50, then: null, attempts: 8, how: 'returned', what: 'complete', next: 'nothing', stopPoint: null, stoppedTask: null, task: null, calls: [], sessions: [] })
+  assert.deepEqual(s?.engine, { script: 'sdd-task.js', repo: null, cap: 50, then: null, attempts: 8, how: 'returned', what: 'complete', next: 'nothing', stopPoint: null, stoppedTask: null, task: null, calls: [], unended: [], sessions: [] })
   // Halfway, it is at work on the task its args name, with the seats its journal says are open.
   const half = new Store(':memory:')
   const cut = lines.findIndex((l) => l.type === 'agent_reserved' && l.label === 'fixer-r1')

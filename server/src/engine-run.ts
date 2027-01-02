@@ -52,13 +52,17 @@ export interface EngineRunInput {
 type Usage = { input: number; output: number; cacheRead: number; cacheWrite: number }
 
 // How the engine's way of ending reads as a run's status.
-const STATUS: Record<string, Run['status']> = {
+const STATUS: Record<string, NonNullable<Run['status']>> = {
   returned: 'completed',
   threw: 'failed',
   precondition: 'failed',
   capped: 'failed',
   interrupted: 'killed',
+  unkept: 'failed',
+  broke: 'failed',
 }
+// A way that is not known, or none, is a failure. Only the names above count, and not what every object has.
+const statusOf = (how: string | null): NonNullable<Run['status']> => (how !== null && Object.hasOwn(STATUS, how) ? STATUS[how]! : 'failed')
 
 const word = (v: unknown): string | null => (typeof v === 'string' && v ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null)
 
@@ -225,7 +229,7 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
   // A run may name itself in its first line (a brief does): that is the row's name, from the start. Else
   // the script's own name, known once the run has ended.
   const own = word(p.open?.name)
-  const wake: RunWake | null = closedAt === null ? null : { at: closedAt, status: STATUS[how ?? ''] ?? 'completed', name: p.root }
+  const wake: RunWake | null = closedAt === null ? null : { at: closedAt, status: statusOf(how), name: p.root }
 
   // A run's slices count from its own start; with none read yet, from its first agent's.
   const starts = p.attempts.map((a) => time(a.reserved))
@@ -266,8 +270,9 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
     }
     if (a.end && end !== null) {
       const denials = num(a.end.denials)
-      if (a.end.ok === true) return { ...base, state: 'returned', seenAt: end, end, ...outcomeOf(a.end.output), denials }
-      return { ...base, state: 'failed', seenAt: end, end, denials }
+      const unended = a.end.unended === true
+      if (a.end.ok === true) return { ...base, state: 'returned', seenAt: end, end, ...outcomeOf(a.end.output), denials, unended }
+      return { ...base, state: 'failed', seenAt: end, end, denials, unended }
     }
     // No end for it: lost once the run ended, or was found not running.
     if (lostAt !== null) return { ...base, state: 'lost', seenAt: lostAt, end: lostAt }
@@ -282,6 +287,7 @@ export function buildEngineRun(input: EngineRunInput): RunPicture {
     taskEnds: Object.fromEntries(p.taskEnds),
     openedAt,
     how: closedAt === null ? null : how,
+    endedWhy: closedAt !== null && typeof p.close?.reason === 'string' && p.close.reason ? p.close.reason : null,
     name: own ?? wake?.name ?? null,
     nameAt: wake?.at ?? (own === null ? null : openedAt),
     ...run,

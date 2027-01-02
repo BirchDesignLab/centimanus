@@ -9,7 +9,9 @@ import type { CodexLane, EngineRun, HookEvent, Need, NeedKind, SessionState } fr
 // 10: a branch review's outcomes (12-23-26): findings left to adjudicate, an approval without its artifact,
 //     a stray artifact; and a next this inbox does not know asks for the developer.
 // 11: what a run's launch was to do once it is complete is kept.
-export const REDUCER_VERSION = 11
+// 12: a run's end by the engine's own break or an unkept result is a failure, an end this inbox does not know is said
+//     so, and what the engine could not end (a call or a step left running) always needs the developer.
+export const REDUCER_VERSION = 12
 
 const text = (v: unknown): string => (typeof v === 'string' ? v : '')
 
@@ -285,7 +287,7 @@ function turnEnd(message: string, at: number): Need {
 // work from its start to its end, and its end says how it ended and, when a reader knew the
 // script, what that means and what to do next. Nothing here is taken from an agent's words.
 
-const freshRun = (): EngineRun => ({ script: null, repo: null, cap: null, then: null, attempts: 0, how: null, what: null, next: null, stopPoint: null, stoppedTask: null, task: null, calls: [], sessions: [] })
+const freshRun = (): EngineRun => ({ script: null, repo: null, cap: null, then: null, attempts: 0, how: null, what: null, next: null, stopPoint: null, stoppedTask: null, task: null, calls: [], unended: [], sessions: [] })
 const label = (v: unknown): string | null => (typeof v === 'string' && v ? v : typeof v === 'number' ? String(v) : null)
 const bag = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {})
 const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
@@ -301,7 +303,7 @@ const NEXT: Record<string, string> = {
 
 function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
   const s = prev
-  const run: EngineRun = s.engine ? { ...s.engine, calls: s.engine.calls.map((c) => ({ ...c })), sessions: [...s.engine.sessions] } : freshRun()
+  const run: EngineRun = s.engine ? { ...s.engine, calls: s.engine.calls.map((c) => ({ ...c })), unended: [...(s.engine.unended ?? [])], sessions: [...s.engine.sessions] } : freshRun()
   s.engine = run
   s.lastEventAt = at
   s.lastEvent = e.hook_event_name
@@ -353,7 +355,12 @@ function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
       break
     }
     case 'agent_end':
+      // A call the engine could not end (engine/src/runtime.ts): its process may still be running.
+      if (e.unended === true) run.unended.push(run.calls.find((c) => c.id === id)?.label ?? 'agent')
       run.calls = run.calls.filter((c) => c.id !== id)
+      break
+    case 'step_end':
+      if (e.unended === true) run.unended.push(text(e.name) || 'step')
       break
 
     // The seat's own session id. A hook session under it is this run's seat, not a row of its own.
@@ -363,8 +370,8 @@ function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
 
     case 'run_end': {
       const how = text(e.how)
-      run.how = how === 'returned' || how === 'threw' || how === 'precondition' || how === 'capped' || how === 'interrupted' ? how : 'threw'
-      const end = ended(run, e, at, s.lastMessage ?? '')
+      run.how = how === 'returned' || how === 'threw' || how === 'precondition' || how === 'capped' || how === 'interrupted' || how === 'unkept' || how === 'broke' ? how : 'threw'
+      const end = unendedAdded(run, e.session_id, at, ended(run, e, at, s.lastMessage ?? '', how))
       s.ended = true
       s.endReason = run.how
       s.need = end.need
@@ -377,10 +384,32 @@ function engine(prev: SessionState, e: HookEvent, at: number): SessionState {
   return s
 }
 
+const KNOWN_ENDS = new Set(['returned', 'threw', 'precondition', 'capped', 'interrupted'])
+
+// What the engine could not end always asks for the developer, whatever the end said.
+function unendedAdded(run: EngineRun, id: string, at: number, end: { need: Need | null; said: string }): { need: Need | null; said: string } {
+  if (run.unended.length === 0) return end
+  const paragraph = `The engine could not end: ${run.unended.join(', ')}. Its checkout may still be held. See it with: npm run engine -- clear ${id}`
+  if (end.need) return { ...end, need: { ...end.need, detail: [end.need.detail, paragraph].filter(Boolean).join('\n\n') } }
+  const headline = `${end.said}, but ${run.unended.length === 1 ? 'one process' : `${run.unended.length} processes`} may still be running`
+  return { need: { kind: 'failure', since: at, headline, detail: paragraph, agent: null }, said: headline }
+}
+
+// The first line with words in it, as written and cut at max: a filename, an error code or an ending's name keeps its punctuation.
+function literalLine(s: string, max: number): string {
+  const first = s.split(/\r\n|\r|\n/).map((l) => l.trim()).find((l) => l !== '') ?? ''
+  return first.length <= max ? first : `${first.slice(0, max - 1).trimEnd()}…`
+}
+
 // What a run's end asks of the developer, and what it says. Returned is not passed: only a reader
 // that knew the script says complete, and a script with no reader is only said to have returned.
-function ended(run: EngineRun, e: HookEvent, at: number, reasons: string): { need: Need | null; said: string } {
+function ended(run: EngineRun, e: HookEvent, at: number, reasons: string, how: string): { need: Need | null; said: string } {
   const failure = (headline: string, detail: string): { need: Need; said: string } => ({ need: { kind: 'failure', since: at, headline, detail, agent: null }, said: headline })
+  // The engine's own words for these two (engine/src/runtime.ts RunEnd) are taken off the headline, not said twice.
+  const why = (opening: string): string => literalLine(text(e.error).startsWith(opening) ? text(e.error).slice(opening.length) : text(e.error), 200) || 'no reason given'
+  if (how === 'broke') return failure(`The engine broke: ${why('the engine broke: ')}`, text(e.error))
+  if (how === 'unkept') return failure(`The script returned, but its result could not be kept: ${why("the script's result could not be kept: ")}`, text(e.error))
+  if (!KNOWN_ENDS.has(how)) return failure(how ? `Ended in a way this inbox does not know: ${literalLine(how, 80)}` : 'Ended without saying how', [text(e.error), "The engine may be newer than the inbox. Read the run's journal."].filter(Boolean).join('\n\n'))
   if (run.how === 'precondition') return failure(`Stopped before it started: ${firstLine(reasons, 200) || 'no reason given'}`, reasons)
   if (run.how === 'threw') return failure(`The script failed: ${firstLine(text(e.error), 200) || 'no reason given'}`, text(e.error))
   if (run.how === 'capped') return failure(`Ended at its cap of ${count(run.cap ?? run.attempts, 'paid attempt', 'paid attempts')}`, 'The run was ended when it reached the cap it was given. Its script did not finish and returned nothing.')
