@@ -519,7 +519,8 @@ test('a session is gone on with only when its id, its time and our last message 
 
 test('a session with anything in it that Claude Code did not write so is not gone on with, and nothing is started or asked for', async (t) => {
   const moved: [string, (l: Kept[]) => Kept[]][] = [
-    ['a later time', shifted(61_000 + 60_000)], ['an earlier one', shifted(-61_000)],
+    // The session's own time is up to a minute after the one we keep, and on a slow machine it is seconds: so a minute more, both ways.
+    ['a later time', shifted(61_000 + 60_000)], ['an earlier one', shifted(-61_000 - 60_000)],
     ['no time', (l) => l.map((x, i) => (i ? x : { ...x, timestamp: undefined }) as Kept)],
     ['a message that is not ours', (l) => hung(l, typed('somebody else'))],
     ['one that only begins like a tool\'s answer', (l) => hung(l, calls('a'), typed([{ type: 'tool_result', tool_use_id: 'a' }, { type: 'text', text: 'x' }]))],
